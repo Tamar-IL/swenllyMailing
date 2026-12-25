@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { commit, db as current, load, useData } from '../data/db'
-import { addressError, suggestion } from '../data/email'
+import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
 import type { Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
@@ -39,7 +39,7 @@ function GroupManager() {
       <div className="groupList">{db.groups.map((g) => {
         const planned = db.campaigns.filter((c) => c.audience === g.id && c.status === 'scheduled').length
         return removing === g.id
-          ? <div key={g.id} className="ask"><span className="grow">למחוק את ״{g.name}״? המנויים יישארו ברשימה{planned ? `, ו${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `־${planned} דיוורים מתוזמנים יחזרו`} לטיוטה` : ''}.</span><span className="row"><Button onClick={() => setRemoving('')}>ביטול</Button><Button cls="red" onClick={() => { commit(ops.deleteGroup(db, g.id)); setRemoving('') }}>מחיקה</Button></span></div>
+          ? <div key={g.id} className="ask"><span className="grow">למחוק את ״{g.name}״? המנויים יישארו ברשימה{planned ? `, ו${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `־${planned} דיוורים מתוזמנים יחזרו`} לטיוטה בלי קהל` : ''}.</span><span className="row"><Button onClick={() => setRemoving('')}>ביטול</Button><Button cls="red" onClick={() => { commit(ops.deleteGroup(current(), g.id), 'הקבוצה נמחקה', true); setRemoving('') }}>מחיקה</Button></span></div>
           : <div key={g.id}><InlineEdit value={g.name} label="שם הקבוצה" validate={(v) => ops.nameError(db, v, g.id)} onSave={(v) => commit(ops.renameGroup(db, g.id, v))} /><small>{people(db.subscribers.filter((s) => s.groups.includes(g.id) && s.status === 'active').length)}</small><IconButton icon="trash" label={`מחיקת ${g.name}`} onClick={() => setRemoving(g.id)} /></div>
       })}{!db.groups.length && <p>קבוצה עוזרת לכתוב רק למי שהנושא נוגע לו.</p>}</div>
       <form className="addLine" onSubmit={(e) => { e.preventDefault(); create() }}><input data-autofocus="" value={name} placeholder="שם לקבוצה חדשה" aria-label="שם לקבוצה חדשה" maxLength={40} aria-invalid={!!error} onChange={(e) => { setName(e.target.value); setError(undefined) }} /><Button type="submit" cls="dark">יצירה</Button></form>
@@ -68,9 +68,9 @@ function AddOne() {
 }
 const addMenu = (el: HTMLElement) => openMenu(el, [{ icon: 'person', label: 'כתובת אחת', run: () => openDialog({ title: 'הוספת מנוי', body: <AddOne /> }) }, { icon: 'import', label: 'ייבוא רשימה', run: () => navigate('import') }])
 
-const removeOne = (ids: string[], done?: () => void) => {
-  const n = ids.length
-  confirmDialog({ title: n === 1 ? 'להסיר את המנוי?' : `להסיר ${people(n)}?`, text: 'אחרי ההסרה לא יישלחו אליהם דיוורים. כדי לחזור לרשימה הם יצטרכו להירשם מחדש.', action: 'הסרה', run: () => { commit(ops.removeSubscribers(current(), ids), n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.() } })
+const removeOne = (chosen: string[], done?: () => void) => {
+  const set = new Set(chosen), ids = current().subscribers.filter((s) => set.has(s.id) && (s.status === 'active' || s.status === 'pending')).map((s) => s.id), n = ids.length
+  confirmDialog({ title: n === 1 ? 'להסיר את המנוי?' : `להסיר ${people(n)}?`, text: n === 1 ? 'לא יישלחו עוד דיוורים לכתובת הזאת. כדי לחזור, הנמען יצטרך להירשם מחדש.' : 'לא יישלחו אליהם עוד דיוורים. כדי לחזור לרשימה, הנמענים יצטרכו להירשם מחדש.', action: 'הסרה', run: () => { commit(ops.removeSubscribers(current(), ids), n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.() } })
 }
 function rowMenu(s: Subscriber, el: HTMLElement) {
   const can = s.status === 'active' || s.status === 'pending'
@@ -158,11 +158,12 @@ function More({ onSeen }: { onSeen: () => void }) {
 function Detail({ s }: { s: Subscriber }) {
   const { db } = useData(), can = s.status === 'active' || s.status === 'pending', hint = s.status === 'pending' ? suggestion(s.email) : undefined, mails = ops.deliveries(db, s), [all, setAll] = useState(false), close = () => navigate('subscribers')
   const address = (v: string) => {
+    if (clean(v) === s.email) return
     const go = () => { const r = ops.changeAddress(current(), s.id, v); if ('error' in r) toast(r.error); else commit(r.db, 'הכתובת עודכנה וממתינה לאישור', true) }
     if (s.status !== 'active') return go()
     confirmDialog({ title: 'לשנות את הכתובת?', text: 'הכתובת החדשה תצטרך לאשר את ההצטרפות. עד אז לא יישלחו אליה דיוורים.', action: 'שינוי הכתובת', tone: 'dark', run: go })
   }
-  const check = (v: string) => addressError(v) ?? (db.subscribers.some((x) => x.id !== s.id && x.email === v.trim().toLowerCase()) ? 'הכתובת כבר קיימת ברשימה' : undefined)
+  const check = (v: string) => addressError(v) ?? (db.subscribers.some((x) => x.id !== s.id && x.email === clean(v)) ? 'הכתובת כבר קיימת ברשימה' : undefined)
   return (
     <section className="art detail" aria-label="פרטי המנוי">
       <PanelHead title="פרטי המנוי" onClose={close}><IconButton icon="copy" label="העתקת הכתובת" onClick={() => void copyString(s.email)} />{can && <IconButton icon="trash" label="הסרה מהרשימה" onClick={() => removeOne([s.id])} />}</PanelHead>
@@ -176,14 +177,15 @@ function Detail({ s }: { s: Subscriber }) {
         {can && <section><h3>קבוצות</h3><div className="chips">{s.groups.map((g) => <Chip key={g} label={`הסרה מ${ops.groupName(db, g)}`} onRemove={() => commit(ops.setGroup(db, [s.id], g, false), 'הוסר מהקבוצה', true)}>{ops.groupName(db, g)}</Chip>)}<Button icon="plus" cls="chipAdd" aria-haspopup="true" onClick={(e) => pickGroups(e.currentTarget, [s.id])}>{s.groups.length ? 'עריכה' : 'הוספה לקבוצה'}</Button></div></section>}
         <section><h3>אישור הדיוור</h3>
           <ol className="trail">
+            {s.consent.past?.map((p, i) => <li key={i} className="done"><span>כתובת קודמת</span><small><bdi dir="ltr">{p.email}</bdi> · {p.confirm ? `אושרה בתשובת ״${p.confirm.text}״` : 'לא אושרה'}</small><time dateTime={(p.confirm ?? p.request).at}>{ops.when((p.confirm ?? p.request).at, true)}</time></li>)}
             <li><span>{SOURCES[s.source]}</span><small>{s.consent.request.text}</small><time dateTime={s.consent.request.at}>{ops.when(s.consent.request.at, true)}</time></li>
-            {s.consent.confirm ? <li className="done"><span>ההצטרפות אושרה</span><small>התשובה שהתקבלה: ״{s.consent.confirm.text}״</small><time dateTime={s.consent.confirm.at}>{ops.when(s.consent.confirm.at, true)}</time></li> : <li className="open"><span>ממתין לתשובת ״כן״</span><small>עד לאישור לא יישלחו דיוורים. בקשה שלא נענית נמחקת אחרי 7 ימים.</small></li>}
+            {s.consent.confirm ? <li className="done"><span>ההצטרפות אושרה</span><small>התשובה שהתקבלה: ״{s.consent.confirm.text}״</small><time dateTime={s.consent.confirm.at}>{ops.when(s.consent.confirm.at, true)}</time></li> : s.status === 'pending' && <li className="open"><span>ממתין לתשובת ״כן״</span><small>עד לאישור לא יישלחו דיוורים. בקשה שלא נענית נמחקת אחרי 7 ימים.</small></li>}
             {s.ended && <li className="ended"><span>{STATUS[s.status]}</span><small>{s.ended.reason}</small><time dateTime={s.ended.at}>{ops.when(s.ended.at, true)}</time></li>}
           </ol>
           {s.status === 'pending' && <Button cls="line" icon="repeat" onClick={() => toast('הדגמה: בקשת האישור הייתה נשלחת שוב')}>שליחת הבקשה שוב</Button>}
           {s.status === 'removed' && <p className="quiet">רק בקשה חדשה מהנמען תחזיר אותו לרשימה.</p>}
         </section>
-        {s.status !== 'pending' && <section><h3>דיוורים שנשלחו</h3>{mails.length ? <ul className="plain">{(all ? mails : mails.slice(0, 5)).map((c) => <li key={c.id}><button type="button" onClick={() => navigate('campaigns/' + c.id)}><span>{c.title}</span><small>{ops.when(c.at!)}</small></button></li>)}</ul> : <p className="quiet">עוד לא נשלח דיוור מאז ההצטרפות.</p>}{mails.length > 5 && !all && <Button cls="link" onClick={() => setAll(true)}>הצגת כל {mails.length} הדיוורים</Button>}</section>}
+        {(s.status !== 'pending' || !!mails.length) && <section><h3>דיוורים שנשלחו</h3>{mails.length ? <ul className="plain">{(all ? mails : mails.slice(0, 5)).map((c) => <li key={c.id}><button type="button" onClick={() => navigate('campaigns/' + c.id)}><span>{c.title}</span><small>{ops.when(c.at!)}</small></button></li>)}</ul> : <p className="quiet">עוד לא נשלח דיוור מאז ההצטרפות.</p>}{mails.length > 5 && !all && <Button cls="link" onClick={() => setAll(true)}>הצגת כל {mails.length} הדיוורים</Button>}</section>}
       </div>
     </section>
   )

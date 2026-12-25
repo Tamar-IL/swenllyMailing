@@ -1,5 +1,5 @@
 /** The frame every list screen shares: header, body, and a detail panel in the workspace's split pane. */
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppShell, DemoBadge, Divider, MenuButton } from '../shell/AppShell'
 import { resetDemo } from '../data/db'
 import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
@@ -10,6 +10,12 @@ type FrameProps = { title: string; actions?: ReactNode; children: ReactNode; det
 export function ListFrame({ title, actions, children, detail, pane = 'detail', onClose }: FrameProps) {
   shell.split = !!detail; shell.key = detail ? pane : 'workspace' // read by the shell below, in this same render
   useEffect(() => () => { shell.split = false; shell.key = 'workspace' }, [])
+  // Focus follows the panel: into it when it covers the list, and back to the row when it closes.
+  const frame = useRef<HTMLDivElement>(null), row = useRef<HTMLElement | null>(null), open = !!detail
+  useLayoutEffect(() => {
+    if (open) { row.current = frame.current!.querySelector('.tr.selected .rowMain'); if (innerWidth <= 850) frame.current!.querySelector<HTMLElement>('.detail header .mini')?.focus() }
+    else if (row.current) { if (document.activeElement === document.body && row.current.isConnected) row.current.focus({ preventScroll: true }); row.current = null }
+  }, [open])
   useEffect(() => {
     if (!detail) return
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !dialogOpen() && !popOpen()) onClose?.() }
@@ -18,7 +24,7 @@ export function ListFrame({ title, actions, children, detail, pane = 'detail', o
   })
   return (
     <AppShell cls={detail ? 'split view' : 'solo'}>
-      <div className="pair">
+      <div className="pair" ref={frame}>
         <section className="chat page" aria-label={title}>
           <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b><MockBadge /></div><div className="row">{actions}</div></header>
           {children}

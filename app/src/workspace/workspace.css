@@ -110,6 +110,8 @@
 .caption8 { display: flex; flex-direction: column; align-items: start; min-width: 0; gap: 1px; }
 .art header .saveMark { color: var(--text-muted); font-size: var(--text-10); padding: 0; line-height: 17px; gap: 4px; white-space: nowrap; cursor: default; }
 .art header .saveMark:hover { background: none; }
+.art header .mailState { cursor: pointer; }
+.art header .mailState:hover { color: var(--text); }
 .saveMark svg { width: 13px; height: 13px; }
 .art header .saveMark.fail { color: var(--danger); cursor: pointer; }
 .favStar.on svg { fill: var(--lime); }

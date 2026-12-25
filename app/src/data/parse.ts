@@ -1,7 +1,9 @@
 /** Reads a contact list from CSV, TSV, text or XLSX into rows of strings. Runs entirely in the browser. */
+import { isHeader } from './importer'
+
 export const LIMITS = { bytes: 10_000_000, rows: 50_000, cols: 60 }
 export class FileProblem extends Error {}
-export type Sheet = { rows: string[][]; name: string }
+export type Sheet = { rows: string[][]; name: string; /** Title lines above the table that were skipped. */ top?: number }
 
 /** UTF-8 first; Hebrew files saved by older Excel versions are windows-1255. */
 export function decode(buf: ArrayBuffer): string {
@@ -11,18 +13,30 @@ export function decode(buf: ArrayBuffer): string {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('windows-1255').decode(buf) }
 }
 export function delimiter(text: string) {
-  const line = text.split(/\r?\n/).find((l) => l.trim()) ?? '', bare = line.replace(/"[^"]*"/g, '')
-  return [',', '\t', ';', '|'].map((d) => ({ d, n: bare.split(d).length })).sort((a, b) => b.n - a.n)[0].d
+  // The one that cuts most of the first lines into the same number of columns.
+  const lines = text.split(/\r?\n/, 40).filter((l) => l.trim()).slice(0, 20).map((l) => l.replace(/"[^"]*"/g, ''))
+  return [',', '\t', ';', '|'].map((d) => {
+    const n = new Map<number, number>()
+    for (const l of lines) { const c = l.split(d).length; if (c > 1) n.set(c, (n.get(c) ?? 0) + 1) }
+    const [cols, hits] = [...n].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0] ?? [1, 0]
+    return { d, cols, hits }
+  }).sort((a, b) => b.hits - a.hits || b.cols - a.cols)[0].d
 }
-/** RFC 4180: quoted fields may hold delimiters, line breaks and doubled quotes. */
+/** RFC 4180: quoted fields may hold delimiters, line breaks and doubled quotes.
+    A quote that never closes properly is ordinary text, so one stray mark cannot swallow the people after it. */
 export function parseText(raw: string, d = delimiter(raw)): string[][] {
   const text = raw.replace(/^\ufeff/, ''), rows: string[][] = []
-  let row: string[] = [], cell = '', quoted = false
+  let row: string[] = [], cell = '', quoted = false, open = 0, breaks = 0
   const endCell = () => { row.push(cell.trim()); cell = '' }, endRow = () => { endCell(); if (row.some(Boolean)) rows.push(row); row = [] }
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
-    if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += '"'; i++ } else quoted = false }
-    else if (c === '"' && !cell.trim()) { quoted = true; cell = '' }
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++ }
+      else if (c === '"' && /^[ ]*$/.test(text.slice(i + 1, i + 40).split(/[\r\n]/)[0].split(d)[0])) quoted = false
+      else if (c === '"' || i === text.length - 1 || (c === '\n' && ++breaks > 20)) { quoted = false; cell = '"'; i = open }
+      else cell += c
+    }
+    else if (c === '"' && !cell.trim()) { quoted = true; open = i; breaks = 0; cell = '' }
     else if (c === d) endCell()
     else if (c === '\n') endRow()
     else if (c !== '\r') cell += c
@@ -34,8 +48,11 @@ export function parseText(raw: string, d = delimiter(raw)): string[][] {
 export function parsePaste(text: string): string[][] {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
   if (lines.some((l) => l.includes('\t'))) return parseText(text, '\t')
+  const cut = (l: string, d: string) => l.split(new RegExp(`[${d}](?=(?:[^"]*"[^"]*")*[^"]*$)`))
+  // Copied CSV: the same three or more columns in every line, one address in each.
+  if (lines.length > 1) { const rows = parseText(text); if (rows[0].length > 2 && rows.every((r) => r.length === rows[0].length && r.filter((c) => c.includes('@')).length <= 1)) return rows }
   return lines.flatMap((l) => {
-    const parts = l.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+    const bySemi = cut(l, ';'), parts = (bySemi.length > 1 && bySemi.every((p) => p.split('@').length <= 2) ? bySemi : cut(l, ',;')).map((s) => s.trim()).filter(Boolean)
     const pair = (s: string) => { const m = s.match(/^"?(.*?)"?\s*<([^<>]+)>$/); return m ? [m[1], m[2]] : null }
     if (parts.every((p) => pair(p))) return parts.map((p) => pair(p)!)
     if (parts.length === 2 && parts.filter((p) => p.includes('@')).length === 1) return [parts[0].includes('@') ? [parts[1], parts[0]] : parts]
@@ -113,6 +130,10 @@ export function check(s: Sheet): Sheet {
   if (!s.rows.length) throw new FileProblem('לא נמצאו שורות')
   if (s.rows.length > LIMITS.rows + 1) throw new FileProblem('יש בקובץ יותר מ־50,000 שורות. אפשר לחלק אותו לכמה קבצים')
   if (!s.rows.some((r) => r.some((c) => c.includes('@')))) throw new FileProblem('לא נמצאו כתובות מייל')
+  // A title such as "רשימת לקוחות" above the table.
+  // Skipped only when a row of column titles follows, so a person without an address is never mistaken for a title.
+  const titles = s.rows.slice(0, 6).findIndex(isHeader), top = titles > 0 && s.rows.slice(0, titles).every((r) => r.filter(Boolean).length <= 2 && !r.some((c) => c.includes('@'))) && s.rows[titles].filter(Boolean).length > 1 ? titles : 0
+  s = { ...s, rows: s.rows.slice(top), top }
   const cols = Math.min(LIMITS.cols, s.rows.reduce((m, r) => Math.max(m, r.length), 0))
   return { ...s, rows: s.rows.map((r) => Array.from({ length: cols }, (_, i) => r[i] ?? '')) }
 }

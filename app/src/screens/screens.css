@@ -237,3 +237,5 @@ dialog.planDlg { width: min(384px, 94vw); padding: 22px 24px; }
   .fixRow .row { width: 100%; padding-inline-start: 48px; }
   .stepBar { padding-inline: 16px; }
 }
+
+.mailDetail .facts + :is(.note, .warnings) { margin-top: 14px; }

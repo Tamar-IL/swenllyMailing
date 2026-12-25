@@ -6,7 +6,7 @@ import { importBatch, type Role, type Row } from './importer'
 import type { Sheet } from './parse'
 
 export type Step = 'file' | 'columns' | 'review' | 'confirm' | 'run'
-export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; skipped: Row[]; dropped?: boolean }
+export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; known: number; skipped: Row[]; dropped?: boolean }
 export type Job = { step: Step; sheet?: Sheet; header: boolean; roles: Role[]; fixes: Record<number, string | null>; kept: number[]; group: string; origin: string; note: string; agreed: boolean; run?: Run }
 const KEY = 'laiby.import.v1'
 const fresh = (): Job => ({ step: 'file', header: true, roles: [], fixes: {}, kept: [], group: '', origin: '', note: '', agreed: false })
@@ -25,7 +25,9 @@ function setRun(p: Partial<Run>) {
   put({ run: { ...job.run!, ...p } })
   try { if (job.run!.state === 'done') localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify(job.run)) } catch { /* too large to keep: the import still finishes in this tab */ }
 }
-export function begin(rows: Row[], group: string, source: string, skipped: Row[]) { put({ step: 'run' }); setRun({ rows, done: 0, group, source, at: new Date().toISOString(), state: 'running', skipped }); tick() }
+export function begin(rows: Row[], group: string, source: string, skipped: Row[]) {
+  const known = rows.filter((r) => r.verdict === 'known').length
+  put({ step: 'run' }); setRun({ rows, done: 0, group, source, at: new Date().toISOString(), state: 'running', known, skipped }); tick() }
 /** MOCK upload: one batch at a time. `?fail` drops the connection once, at about 40%, to show recovery. */
 function tick() {
   clearTimeout(timer)

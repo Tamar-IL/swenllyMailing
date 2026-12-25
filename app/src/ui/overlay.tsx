@@ -129,7 +129,9 @@ export function OverlayHost() {
     window.addEventListener('keydown', key, true)
     document.addEventListener('scroll', scroll, true)
     window.addEventListener('resize', closePop)
-    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true); document.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', closePop) }
+    const leave = () => { closePop(); closeDialog() } // a layer belongs to the screen it was opened on
+    window.addEventListener('hashchange', leave)
+    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true); document.removeEventListener('scroll', scroll, true); window.removeEventListener('resize', closePop); window.removeEventListener('hashchange', leave) }
   }, [])
   const floating = spec && <div ref={pop} className={'float ' + spec.cls} role={spec.cls.includes('context') ? 'menu' : undefined}>{spec.body}</div>
   const noteEl = note && <div className="toast" role="status">{note.text}{note.action && <button type="button" onClick={() => { const run = note.action!.run; dismissToast(); run() }}>{note.action.label}</button>}</div>

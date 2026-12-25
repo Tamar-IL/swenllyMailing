@@ -3,23 +3,33 @@ import { Button, IconButton, Logo } from '../ui/core'
 import { openMenu, confirmDialog, toast, closeDialog, onDialogOpen, openDialog } from '../ui/overlay'
 import * as d from '../workspace/dialogs'
 import type { Doc } from '../workspace/model'
+import { fullDate, hour } from '../data/calendar'
+import { db, useData } from '../data/db'
 import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
 import { navigate, useRoute } from './router'
 
 const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }] as const
-const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
+export const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
 const go = (to: string) => { ws.overlay = false; navigate(to) }
+
+/** A conversation with a scheduled mail cannot be deleted, so nothing is cancelled silently. */
+function removeChat(doc: Doc) {
+  const mail = db().campaigns.find((c) => c.docId === doc.id && c.status === 'scheduled')
+  if (mail) return confirmDialog({ title: 'הדיוור מתוזמן לשליחה', text: `״${doc.title}״ יישלח ב${fullDate(new Date(mail.at!))}, ${hour(mail.at!)}. כדי למחוק את השיחה צריך קודם לבטל את התזמון.`, action: 'לדיוור המתוזמן', tone: 'dark', run: () => go('campaigns/' + mail.id) })
+  confirmDialog({ title: 'למחוק את השיחה?', text: `השיחה ״${doc.title}״ תימחק מההיסטוריה במכשיר הזה.`, action: 'מחיקת השיחה', run: () => { const back = removeDoc(doc); toast('השיחה נמחקה', { label: 'ביטול', run: back }) } })
+}
 
 function chatMenu(doc: Doc, el: HTMLElement) {
   openMenu(el, [
     { icon: 'pencil', label: 'שינוי שם', run: () => d.rename(doc) },
     { icon: doc.unread ? 'check' : 'envelope', label: doc.unread ? 'סימון כנקראה' : 'סימון כלא נקראה', run: () => { doc.unread = !doc.unread; save(); emit() } },
     { icon: 'pin', label: doc.pin ? 'ביטול נעיצה' : 'נעיצה', run: () => { doc.pin = !doc.pin; save(); emit() } },
-    { icon: 'trash', label: 'מחיקה', danger: true, run: () => confirmDialog({ title: 'למחוק את השיחה?', text: `השיחה ״${doc.title}״ תימחק מההיסטוריה במכשיר הזה.`, action: 'מחיקת השיחה', run: () => { removeDoc(doc); toast('השיחה נמחקה') } }) },
+    { icon: 'trash', label: 'מחיקה', danger: true, run: () => removeChat(doc) },
   ])
 }
 
 function History() {
+  useData() // deleting a conversation needs to know about its scheduled mail
   const { data, current } = useWorkspace(), route = useRoute()
   const groups = ['נעוצות', 'היום', 'אתמול', 'השבוע'].map((day) => ({ day, docs: data.filter((x) => (x.pin ? 'נעוצות' : x.day) === day) })).filter((g) => g.docs.length)
   if (!groups.length) return <small>השיחות שלך יופיעו כאן</small>

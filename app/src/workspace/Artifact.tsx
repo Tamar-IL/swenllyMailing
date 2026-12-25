@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect } from 'react'
+import { when } from '../data/calendar'
+import { hasEdits } from '../data/content'
+import { useData } from '../data/db'
+import { REFERENCE } from '../shell/AppShell'
+import { navigate } from '../shell/router'
 import { onLayout, refreshSoon } from '../ui/behaviors'
 import { Button, Icon, IconButton } from '../ui/core'
 import { toast } from '../ui/overlay'
 import { BlockView } from './Blocks'
 import { historyOpen, linkDialog, settings, testOpen } from './dialogs'
-import { GLYPH, isRich, labelFor, NAMES, readImage, type BlockType } from './model'
+import { GLYPH, isRich, labelFor, NAMES, readImage, type BlockType, type Doc } from './model'
 import { askBlock, blocks, deleteBlock, duplicateBlock, edit, editChosen, editing, emit, favoriteNow, finishEdit, insertBlock, isFavorite, moveBlock, panel, reverse, save, saveRich, sourceMode, toggleShelf, useWorkspace, ws } from './store'
 
 const $ = (s: string) => document.querySelector<HTMLElement>(s)
@@ -24,6 +29,14 @@ function positionTools() {
     shelf.style.left = Math.max(5, Math.min(base.width - shelf.offsetWidth - 5, anchor.left - base.left)) + 'px'
     shelf.style.top = (y + tool.offsetHeight + shelf.offsetHeight + 8 > v.bottom ? Math.max(v.top, y - shelf.offsetHeight - 5) : y + tool.offsetHeight + 5) - base.top + 'px'
   }
+}
+
+/** Says when this conversation's mail is already scheduled or sent, and leads to it. */
+function MailState({ doc, children }: { doc: Doc; children: React.ReactNode }) {
+  const c = useData().db.campaigns.find((x) => x.docId === doc.id)
+  if (REFERENCE || !c || c.status === 'draft' || !ws.storageOK) return children
+  const text = c.status === 'scheduled' ? (hasEdits(c) ? 'השינויים לא נכנסו לדיוור המתוזמן' : `מתוזמן: ${when(c.at!, true)}`) : c.status === 'sent' ? `נשלח: ${when(c.at!)}` : 'בשליחה'
+  return <button type="button" className="saveMark mailState" onClick={() => navigate('campaigns/' + c.id)}>{text}</button>
 }
 
 export function format(cmd: string) {
@@ -120,7 +133,7 @@ export function Artifact() {
     <div className={'art ' + (live ? 'designing' : '') + (job ? ' reveal' : '')}>
       <header>
         <div className="row"><IconButton icon="back" label="חזרה לשיחה" cls="mini" onClick={() => panel(0)} />
-          <div className="caption8"><b>{labelFor(cur.kind)}</b><button type="button" className={'saveMark ' + (s.storageOK ? '' : 'fail')} data-tip={s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit() }}>{s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></div></div>
+          <div className="caption8"><b>{labelFor(cur.kind)}</b><MailState doc={cur}><button type="button" className={'saveMark ' + (s.storageOK ? '' : 'fail')} data-tip={s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit() }}>{s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>
         <div className="row act">
           {!flow && <><IconButton icon="pc" label="מחשב" cls={s.phone ? '' : 'active'} onClick={frame(false)} /><IconButton icon="phone" label="נייד" cls={s.phone ? 'active' : ''} onClick={frame(true)} /></>}
           <IconButton icon="star" label={isFavorite() ? 'עדכון המועדף' : 'שמירה במועדפים'} cls={isFavorite() ? 'favStar on' : 'favStar'} onClick={favoriteNow} />

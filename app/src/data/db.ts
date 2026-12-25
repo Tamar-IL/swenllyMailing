@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from '../ui/overlay'
 import { seed } from './seed'
 import type { Db, Repository } from './types'
+import { revert } from './undo'
 
 const KEY = 'laiby.demo.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('state')
@@ -37,11 +38,9 @@ export async function load() {
 /** Saves the new state. With `message` it also shows a toast; `undo` adds the way back. */
 export function commit(next: Db, message?: string, undo = false) {
   const before = store.db
-  // Undo restores only the parts this change touched, so a send in progress is never rolled back with it.
-  const changed = Object.fromEntries((Object.keys(before) as (keyof Db)[]).filter((k) => before[k] !== next[k]).map((k) => [k, before[k]])) as Partial<Db>
   set({ ...store, db: next })
   repo.save(next).then(() => { warned = false }, () => { if (!warned) toast('אין מקום לשמירה במכשיר. השינויים יישמרו רק עד לסגירת העמוד'); warned = true })
-  if (message) toast(message, undo ? { label: 'ביטול', run: () => { commit({ ...store.db, ...changed }, 'השינוי בוטל') } } : undefined)
+  if (message) toast(message, undo ? { label: 'ביטול', run: () => { const back = revert(store.db, before, next); if (back === store.db) toast('הנתונים השתנו מאז, ולכן אי אפשר לבטל'); else commit(back, 'השינוי בוטל') } } : undefined)
 }
 export function resetDemo() { repo.reset(); void load() }
 export function useData(): Store {
@@ -49,5 +48,7 @@ export function useData(): Store {
   useEffect(() => { if (store.status === 'idle') void load() }, [])
   return s
 }
+// Another tab changed the demo data. The real API must save single changes, not the whole database as this mock does.
+window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) set({ ...store, db: JSON.parse(e.newValue) as Db }); else void load() })
 let forced = flag()
 window.addEventListener('hashchange', () => { if (forced !== flag()) { forced = flag(); if (store.status !== 'idle') void load() } })

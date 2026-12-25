@@ -1,5 +1,5 @@
 /** MOCK DATA. Deterministic, dated relative to today, addresses on reserved example domains only. */
-import { dayClosed, isEve } from './calendar'
+import { dayClosed, instant, isEve, wall } from './calendar'
 import type { Block } from '../workspace/model'
 import type { Campaign, Db, Group, Source, Subscriber } from './types'
 
@@ -45,7 +45,7 @@ function people(now: number): Subscriber[] {
   return out.sort((a, b) => b.joined.localeCompare(a.joined))
 }
 
-const FOOT: Block = { type: 'footer', text: 'סטודיו אגוז　·　להסרה השיבו ״הסרה״' }
+export const FOOT: Block = { type: 'footer', text: 'סטודיו אגוז　·　להסרה השיבו ״הסרה״' }
 export const mail = (subject: string, title: string, text: string, cta: string): Block[] => [{ type: 'subject', text: subject }, { type: 'cover', text: title, caption: 'EGOZ　/　STUDIO', photo: true }, { type: 'text', text }, { type: 'cta', text: cta }, structuredClone(FOOT)]
 
 type Sent = [title: string, daysAgo: number, audience: string, sent: number, bounced: number, replies: number, removed: number, archived: boolean, content: Block[]]
@@ -62,14 +62,16 @@ const SENT: Sent[] = [
 ]
 /** Days from `now` to a sendable slot: Sunday to Thursday at the given hour. */
 export function weekday(now: number, days: number, hour: number) {
-  const d = new Date(now + days * DAY); d.setHours(hour, 0, 0, 0)
+  const d = wall(new Date(now + days * DAY)); d.setHours(hour, 0, 0, 0)
   while (d.getDay() > 4 || dayClosed(d) || isEve(d)) d.setDate(d.getDate() + (days < 0 ? -1 : 1))
-  return d.toISOString()
+  return instant(d).toISOString()
 }
 export function seed(now = Date.now()): Db {
+  const all = people(now)
   const sent: Campaign[] = SENT.map(([title, ago, audience, count, bounced, replies, removed, archived, content], i) => {
     const at = weekday(now, -ago, [10, 9, 11, 9, 12, 9, 18, 9, 8][i])
-    return { id: 'c' + i, title, status: 'sent', archived, audience, at, updated: at, content, results: { sent: count, delivered: count - bounced, bounced, replies, removed, complaints: i === 3 ? 1 : 0 } }
+    return { id: 'c' + i, title, status: 'sent', archived, audience, at, updated: at, content, results: { sent: count, delivered: count - bounced, bounced, replies, removed, complaints: i === 3 ? 1 : 0 },
+      to: all.filter((s) => s.consent.confirm && s.consent.confirm.at < at && (!s.ended || s.ended.at > at) && (audience === 'all' || s.groups.includes(audience))).map((s) => s.id) }
   })
   // The workspace's own mail drafts join the list by docId (see syncDrafts); two of them are already scheduled.
   const drafts = ([[0, 3], [1, 7], [4, 70], [5, 96]] as const).map(([docId, hours]): Campaign => ({ id: 'd' + docId, docId, title: '', status: 'draft', audience: 'all', updated: new Date(now - hours * 36e5).toISOString() }))
@@ -77,5 +79,5 @@ export function seed(now = Date.now()): Db {
     { id: 'd3', docId: 3, title: '', status: 'scheduled', audience: 'g2', at: weekday(now, 2, 18), updated: new Date(now - DAY).toISOString() },
     { id: 'd2', docId: 2, title: '', status: 'scheduled', audience: 'all', at: weekday(now, 5, 9), updated: new Date(now - 1.2 * DAY).toISOString() },
   ]
-  return { subscribers: people(now), groups: structuredClone(GROUPS), campaigns: [...planned, ...drafts, ...sent] }
+  return { subscribers: all, groups: structuredClone(GROUPS), campaigns: [...planned, ...drafts, ...sent] }
 }

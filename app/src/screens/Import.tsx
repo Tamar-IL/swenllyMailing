@@ -18,8 +18,8 @@ const ORIGINS = { form: 'טופס הרשמה באתר או בדף', event: 'הר
 
 export function Import() {
   const { status, db } = useData(), job = useImport(), ready = status === 'ready'
-  const rows = useMemo(() => (job.sheet && job.roles.includes('email') ? review(job.sheet.rows, job.header, job.roles, job.fixes, db) : []), [job.sheet, job.header, job.roles, job.fixes, db])
-  const at = STEPS.findIndex(([s]) => s === job.step), fits = rows.filter((r) => r.verdict === 'new')
+  const rows = useMemo(() => (job.sheet && job.roles.includes('email') ? review(job.sheet.rows, job.header, job.roles, job.fixes, db, job.kept, job.sheet.top) : []), [job.sheet, job.header, job.roles, job.fixes, job.kept, db])
+  const at = STEPS.findIndex(([s]) => s === job.step), fits = rows.filter((r) => r.verdict === 'new'), join = job.group ? rows.filter((r) => r.verdict === 'known') : []
   const start = (sheet: Sheet) => { const g = guess(sheet.rows); put({ sheet, header: g.header, roles: g.roles, fixes: {}, kept: [], step: 'columns' }) }
   const problem = job.step === 'confirm' && (!job.origin ? 'יש לציין מאיפה הרשימה' : job.origin === 'other' && !job.note.trim() ? 'יש לתאר את המקור' : !job.agreed ? 'יש לאשר שהנמענים ביקשו לקבל דיוורים' : '')
   const [tried, setTried] = useState(false)
@@ -27,7 +27,7 @@ export function Import() {
     if (job.step === 'columns') put({ step: 'review' })
     else if (job.step === 'review') { setTried(false); put({ step: 'confirm' }) }
     else if (problem) setTried(true)
-    else begin(fits, job.group, job.origin === 'other' ? job.note.trim() : ORIGINS[job.origin as keyof typeof ORIGINS], rows.filter((r) => r.verdict !== 'new'))
+    else begin([...fits, ...join], job.group, job.origin === 'other' ? job.note.trim() : ORIGINS[job.origin as keyof typeof ORIGINS], rows.filter((r) => r.verdict !== 'new' && !join.includes(r)))
   }
   return (
     <AppShell cls="solo">
@@ -67,7 +67,7 @@ function FileStep({ onSheet, sample }: { onSheet: (s: Sheet) => void; sample: ()
           </form>
         : <Dropzone accept=".csv,.tsv,.txt,.xlsx" title="אפשר לגרור לכאן קובץ" hint="CSV, ‏XLSX או TXT, עד 10MB. הקובץ נקרא במכשיר הזה ואינו נשלח." error={error} onFile={(f) => void attempt(f.name, () => readFile(f))} />}
       <div className="tryRow"><span>אין רשימה בהישג יד?</span><Button cls="link" onClick={sample}>ניסיון עם רשימה לדוגמה</Button></div>
-      <ul className="promise"><li>אחרי הבדיקה כל נמען יקבל בקשת אישור אחת.</li><li>דיוורים יישלחו רק למי שיענו ״כן״.</li><li>מי שביקשו הסרה בעבר לא יתווספו שוב.</li></ul>
+      <ul className="promise"><li>אחרי הבדיקה כל נמען יקבל בקשת אישור אחת.</li><li>דיוורים יישלחו רק למי שיענו ״כן״.</li><li>מי שהוסרו בעבר לא יתווספו שוב.</li></ul>
     </>
   )
 }
@@ -88,10 +88,10 @@ function Columns({ job }: { job: Job }) {
 
 type Bucket = 'fix' | 'new' | 'known' | 'left' | 'repeat'
 const BUCKET: Record<Bucket, string> = { fix: 'לבדיקה', new: 'לייבוא', known: 'כבר ברשימה', repeat: 'כפולות', left: 'לא ייובאו' }
-const ABOUT: Record<Bucket, string> = { fix: 'שורות שלא יתוקנו לא ייובאו.', new: '', known: 'המצב שלהן לא ישתנה. אם תיבחר קבוצה, הן יצורפו אליה.', repeat: 'כל כתובת תיובא פעם אחת.', left: 'ביקשו הסרה או נחסמו. רק בקשה חדשה מהנמען תחזיר אותם.' }
+const ABOUT: Record<Bucket, string> = { fix: 'שורות שלא יתוקנו לא ייובאו.', new: '', known: 'המצב שלהן לא ישתנה. אם תיבחר קבוצה, הן יצורפו אליה.', repeat: 'כל כתובת תיובא פעם אחת.', left: 'הוסרו או נחסמו בעבר. רק בקשה חדשה מהנמען תחזיר אותם.' }
 function Review({ rows, job }: { rows: Row[]; job: Job }) {
-  const n = tally(rows), doubt = (r: Row) => r.verdict === 'invalid' || (!!r.hint && !job.kept.includes(r.line)), inBucket = (r: Row, b: Bucket) => (b === 'fix' ? doubt(r) : r.verdict === b)
-  const fix = rows.filter(doubt), hints = fix.filter((r) => r.hint), sizes: Record<Bucket, number> = { fix: fix.length, new: n.new, known: n.known, repeat: n.repeat, left: n.left }
+  const n = tally(rows), inBucket = (r: Row, b: Bucket) => r.verdict === (b === 'fix' ? 'invalid' : b)
+  const fix = rows.filter((r) => r.verdict === 'invalid'), hints = fix.filter((r) => r.hint), sizes: Record<Bucket, number> = { fix: fix.length, new: n.new, known: n.known, repeat: n.repeat, left: n.left }
   const [bucket, setBucket] = useState<Bucket>(fix.length ? 'fix' : 'new'), [limit, setLimit] = useState(60), list = rows.filter((r) => inBucket(r, bucket))
   const change = (p: Job['fixes'], message: string, kept = job.kept) => { const before = { fixes: job.fixes, kept: job.kept }; put({ fixes: { ...job.fixes, ...p }, kept }); toast(message, { label: 'ביטול', run: () => put(before) }) }
   return (
@@ -113,9 +113,9 @@ function FixRow({ r, onFix, onKeep, onDrop }: { r: Row; onFix: (v: string) => vo
   const save = () => { if (v.trim() === r.email) return; const bad = addressError(v); if (bad) { setError(bad); return } onFix(v) }
   return (
     <div className="fixRow"><small className="line1">{r.line}</small>
-      <div className="grow">{r.name && <b>{r.name}</b>}<input ref={ref} dir="ltr" value={v} aria-label={`כתובת בשורה ${r.line}`} aria-invalid={r.verdict === 'invalid' || !!error} placeholder="name@example.com" onChange={(e) => { set(e.target.value); setError(undefined) }} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') { set(r.email); setError(undefined) } }} />
-        <small className={r.verdict === 'invalid' || error ? 'error' : undefined} role={error ? 'alert' : undefined}>{error ?? r.reason ?? 'ייתכן שיש שגיאת הקלדה'}</small></div>
-      <div className="row">{r.hint && <Button cls="line" onMouseDown={(e) => e.preventDefault()} onClick={() => onFix(r.hint!)}><span>תיקון ל־<bdi dir="ltr">{r.hint.slice(r.hint.indexOf('@'))}</bdi></span></Button>}{r.verdict === 'new' && <Button onClick={onKeep}>להשאיר</Button>}<IconButton icon="trash" label={`הסרת שורה ${r.line}`} onMouseDown={(e) => e.preventDefault()} onClick={onDrop} /></div>
+      <div className="grow">{r.name && <b>{r.name}</b>}<input ref={ref} dir="ltr" value={v} aria-label={`כתובת בשורה ${r.line}`} aria-invalid={!r.soft || !!error} placeholder="name@example.com" onChange={(e) => { set(e.target.value); setError(undefined) }} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') { set(r.email); setError(undefined) } }} />
+        <small className={!r.soft || error ? 'error' : undefined} role={error ? 'alert' : undefined}>{error ?? r.reason}</small></div>
+      <div className="row">{r.hint && <Button cls="line" onMouseDown={(e) => e.preventDefault()} onClick={() => onFix(r.hint!)}><span>תיקון ל־<bdi dir="ltr">{r.hint.slice(r.hint.indexOf('@'))}</bdi></span></Button>}{r.soft && <Button onClick={onKeep}>להשאיר</Button>}<IconButton icon="trash" label={`הסרת שורה ${r.line}`} onMouseDown={(e) => e.preventDefault()} onClick={onDrop} /></div>
     </div>
   )
 }
@@ -153,13 +153,13 @@ function Running() {
       <div className="row">{r.state === 'running' ? <Button cls="line" icon="pauseIcon" onClick={pause}>השהיה</Button> : <><Button cls="dark" onClick={resume}>המשך הייבוא</Button><Button onClick={restart}>סיום כאן</Button></>}</div>
     </div>
   )
-  const skipped = tally(r.skipped)
+  const skipped = tally(r.skipped), fresh = total - r.known
   return (
     <div className="running done">
-      <Icon name="check" /><h2>{count(total)} {total === 1 ? 'נוספה' : 'נוספו'} לרשימת הממתינים</h2>
-      <p>{r.group && <>צורפו לקבוצה ״{ops.groupName(db, r.group)}״. </>}בהדגמה לא נשלחות בקשות אישור.</p>
+      <Icon name="check" /><h2>{count(fresh)} {fresh === 1 ? 'נוספה' : 'נוספו'} לרשימת הממתינים</h2>
+      <p>{r.group && <>צורפו לקבוצה ״{ops.groupName(db, r.group)}״{r.known > 0 && `, יחד עם ${r.known === 1 ? 'מנוי אחד שכבר היה' : `${ops.num(r.known)} שכבר היו`} ברשימה`}. </>}בהדגמה לא נשלחות בקשות אישור.</p>
       <div className="row"><Button cls="dark" onClick={() => { restart(); showPending() }}>לרשימת הממתינים</Button><Button onClick={restart}>ייבוא נוסף</Button></div>
-      {!!r.skipped.length && <section><h3>לא יובאו</h3><dl className="facts">{([['invalid', 'לא תקינות'], ['repeat', 'כפולות'], ['known', 'כבר ברשימה'], ['left', 'הוסרו או נחסמו בעבר']] as const).filter(([k]) => skipped[k]).map(([k, l]) => <div key={k}><dt>{l}</dt><dd>{ops.num(skipped[k])}</dd></div>)}</dl><Button cls="link" onClick={() => download(r.skipped)}>הורדת השורות שלא יובאו</Button></section>}
+      {!!r.skipped.length && <section><h3>לא יובאו</h3><dl className="facts">{([['invalid', 'לא תוקנו'], ['repeat', 'כפולות'], ['known', 'כבר ברשימה'], ['left', 'הוסרו או נחסמו בעבר']] as const).filter(([k]) => skipped[k]).map(([k, l]) => <div key={k}><dt>{l}</dt><dd>{ops.num(skipped[k])}</dd></div>)}</dl><Button cls="link" onClick={() => download(r.skipped)}>הורדת השורות שלא יובאו</Button></section>}
     </div>
   )
 }

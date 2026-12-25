@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { contentOf, copyToDraft, docOf, subjectOf } from '../data/content'
+import { contentOf, copyToDraft, docOf, hasEdits, liveContent, subjectOf } from '../data/content'
 import { commit, db as current, load, useData } from '../data/db'
 import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
@@ -22,11 +22,15 @@ const matches = (c: Campaign, v: View) => (v === 'archive' ? !!c.archived : !c.a
 /* Commands */
 const edit = (c: Campaign) => { openChat(c.docId!); if (innerWidth <= 850) panel(1) }
 function duplicate(c: Campaign) { const d = copyToDraft(c); commit(ops.syncDrafts(current(), [d, ...docs()])); openChat(d.id); toast('נוצרה טיוטה חדשה') }
-const cancelPlan = (c: Campaign) => commit(ops.unschedule(current(), c.id), 'התזמון בוטל והדיוור חזר לטיוטות', true)
+/** Applies a send transition, or says why it is no longer possible. */
+const attempt = (next: Db, message: string, undo = true) => (next === current() ? toast('מצב הדיוור השתנה, והפעולה לא בוצעה') : commit(next, message, undo))
+const cancelPlan = (c: Campaign) => attempt(ops.unschedule(current(), c.id), 'התזמון בוטל והדיוור חזר לטיוטות')
+const refresh = (c: Campaign) => attempt(ops.updateContent(current(), c.id, liveContent(c)), 'הדיוור המתוזמן עודכן')
 const setArchived = (c: Campaign, on: boolean) => commit(ops.archive(current(), c.id, on), on ? 'הועבר לארכיון' : 'הוחזר מהארכיון', true)
 function remove(c: Campaign) {
   confirmDialog({ title: 'למחוק את הטיוטה?', text: `הטיוטה ״${c.title}״ והשיחה שיצרה אותה יימחקו מהמכשיר הזה.`, action: 'מחיקת הטיוטה', run: () => {
     const doc = docOf(c), here = location.hash
+    if (current().campaigns.find((x) => x.id === c.id)?.status !== 'draft') return toast('מצב הדיוור השתנה, והפעולה לא בוצעה')
     if (doc) { removeDoc(doc); if (location.hash !== here) location.hash = here }
     commit(ops.removeCampaign(current(), c.id)); toast('הטיוטה נמחקה'); navigate('campaigns')
   } })
@@ -36,7 +40,7 @@ let docs = () => [] as { id: number; kind?: string; title: string }[]
 
 function rowMenu(c: Campaign, el: HTMLElement) {
   const items: MenuItem[] = c.status === 'draft' ? [{ icon: 'draft', label: 'עריכה עם לייבי', run: () => edit(c) }, { icon: 'schedule', label: 'תזמון', run: () => plan(c) }]
-    : c.status === 'scheduled' ? [{ icon: 'draft', label: 'עריכה עם לייבי', run: () => edit(c) }, { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
+    : c.status === 'scheduled' ? [...(docOf(c) ? [{ icon: 'draft' as const, label: 'עריכה עם לייבי', run: () => edit(c) }] : []), { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
       : c.status === 'sent' ? [{ icon: 'bubble', label: 'דיוור המשך', run: () => followUp(c) }, { icon: 'archive', label: c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון', run: () => setArchived(c, !c.archived) }] : []
   openMenu(el, [...items, ...(c.status === 'sending' ? [] : [{ icon: 'copy' as const, label: 'שכפול', run: () => duplicate(c) }]), ...(c.status === 'draft' ? [null, { icon: 'trash' as const, label: 'מחיקה', danger: true, run: () => remove(c) }] : [])])
 }
@@ -45,47 +49,57 @@ function rowMenu(c: Campaign, el: HTMLElement) {
 const audienceOptions = (db: Db) => [{ value: 'all', label: 'כל המנויים', hint: ops.num(ops.recipients(db, 'all').length) }, ...db.groups.map((g) => ({ value: g.id, label: g.name, hint: ops.num(ops.recipients(db, g.id).length) }))]
 function Audience({ value, onChange, db }: { value: string; onChange: (v: string) => void; db: Db }) {
   const wait = ops.waitingIn(db, value)
-  return <Field label="קהל" hint={wait ? `${wait === 1 ? 'מנוי אחד שממתין' : `${ops.num(wait)} שממתינים`} לאישור לא ${wait === 1 ? 'יקבל' : 'יקבלו'} את הדיוור` : undefined}>{(id) => <Select id={id} labelledBy={id + 'l'} value={value} onChange={onChange} options={audienceOptions(db)} />}</Field>
+  return <Field label="קהל" hint={wait ? `${wait === 1 ? 'מנוי אחד שממתין' : `${ops.num(wait)} שממתינים`} לאישור לא ${wait === 1 ? 'יקבל' : 'יקבלו'} את הדיוור` : undefined}>{(id) => <Select id={id} labelledBy={id + 'l'} value={value} onChange={onChange} placeholder="בחירת קהל" options={audienceOptions(db)} />}</Field>
 }
 const HOURS = Array.from({ length: 28 }, (_, i) => { const h = 8 + Math.floor(i / 2); return { value: `${h}:${i % 2 ? '30' : '00'}`, label: `${h}:${i % 2 ? '30' : '00'}` } })
 const at = (day: Date, hour: string) => { const [h, m] = hour.split(':').map(Number), d = new Date(day); d.setHours(h, m, 0, 0); return d }
 /** The next open morning: a safe default that is never a closed day. */
-function firstSlot() { const d = at(new Date(), '9:00'); d.setDate(d.getDate() + 1); while (ops.slotError(d)) d.setDate(d.getDate() + 1); return d }
+function firstSlot() { const d = at(ops.wall(new Date()), '9:00'); d.setDate(d.getDate() + 1); while (ops.slotError(ops.instant(d))) d.setDate(d.getDate() + 1); return d }
 
-function Plan({ c }: { c: Campaign }) {
-  const { db } = useData(), begin = c.at ? new Date(c.at) : firstSlot(), [day, setDay] = useState(begin), [hour, setHour] = useState(`${begin.getHours()}:${begin.getMinutes() ? '30' : '00'}`), [audience, setAudience] = useState(c.audience)
-  const slot = at(day, hour), bad = ops.slotError(slot), count = ops.recipients(db, audience).length, warnings = ops.filterCheck(contentOf(c))
+function Plan({ c: { id } }: { c: Campaign }) {
+  const { db } = useData(), c = db.campaigns.find((x) => x.id === id), [begin] = useState(() => (c?.at ? ops.wall(new Date(c.at)) : firstSlot())), [day, setDay] = useState(begin), [hour, setHour] = useState(`${begin.getHours()}:${begin.getMinutes() ? '30' : '00'}`), [audience, setAudience] = useState(c?.audience ?? '')
+  if (!c || !ops.canPlan(c)) return <Gone />
+  const slot = ops.instant(at(day, hour)), bad = ops.slotError(slot), count = ops.recipients(db, audience).length, content = contentOf(c), warnings = ops.filterCheck(content), missing = ops.sendError(db, audience, content, slot)
+  const go = () => { if (ops.sendError(current(), audience, content, slot)) return toast('המועד כבר אינו פתוח לשליחה'); closeDialog(); attempt(ops.schedule(current(), id, slot, audience, content), `הדיוור תוזמן ל${ops.fullDate(slot)}, ${hour}`) }
   return (
     <div className="plan">
       <Audience db={db} value={audience} onChange={setAudience} />
-      <Calendar value={day} onChange={setDay} min={new Date()} blocked={ops.dayClosed} />
-      <Field label="שעה" error={bad}>{(id) => <Select id={id} labelledBy={id + 'l'} value={hour} onChange={setHour} invalid={!!bad} options={HOURS.map((h) => ({ ...h, disabled: !!ops.slotError(at(day, h.value)) }))} />}</Field>
+      <Calendar value={day} onChange={setDay} min={ops.wall(new Date())} blocked={ops.dayClosed} />
+      <Field label="שעה" error={bad}>{(id) => <Select id={id} labelledBy={id + 'l'} value={hour} onChange={setHour} invalid={!!bad} options={HOURS.map((h) => ({ ...h, disabled: !!ops.slotError(ops.instant(at(day, h.value))) }))} />}</Field>
       {!!warnings.length && <Warnings list={warnings} />}
-      <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!bad || !count} onClick={() => { closeDialog(); commit(ops.schedule(current(), c.id, slot, audience), `הדיוור תוזמן ל${ops.fullDate(slot)}, ${hour}`, true) }}>{c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
+      <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : missing ? <span className="quiet">{missing}.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!missing} onClick={go}>{c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
     </div>
   )
 }
 const plan = (c: Campaign) => openDialog({ title: c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון הדיוור', cls: 'planDlg', body: <Plan c={c} /> })
-function SendNow({ c }: { c: Campaign }) {
-  const { db } = useData(), [audience, setAudience] = useState(c.audience), count = ops.recipients(db, audience).length, warnings = ops.filterCheck(contentOf(c)), closed = ops.slotError(new Date())
+const Gone = () => <><p>השליחה כבר התחילה, ולכן אי אפשר לשנות את הדיוור.</p><Button cls="dark" onClick={closeDialog}>סגירה</Button></>
+function SendNow({ c: { id } }: { c: Campaign }) {
+  const { db } = useData(), c = db.campaigns.find((x) => x.id === id), [audience, setAudience] = useState(c?.audience ?? ''), [, recheck] = useState(0)
+  if (!c || !ops.canPlan(c)) return <Gone />
+  const content = contentOf(c), count = ops.recipients(db, audience).length, warnings = ops.filterCheck(content), closed = ops.slotError(new Date()), missing = ops.sendError(db, audience, content)
+  // The dialog can stay open past closing time, so everything is checked again at the click.
+  const go = () => { const next = ops.beginSend(current(), id, audience, content); if (next === current()) return recheck((n) => n + 1); closeDialog(); commit(next, 'השליחה לדוגמה התחילה') }
   return (
     <div className="plan">
       <Audience db={db} value={audience} onChange={setAudience} />
       <dl className="facts"><dt>נושא</dt><dd>{subjectOf(c)}</dd><dt>הסרה</dt><dd>תשובת ״הסרה״ מסירה מיד מהרשימה</dd></dl>
       {!!warnings.length && <Warnings list={warnings} />}
       {closed ? <p className="blockedNow"><Icon name="alert" /><span>{closed}. אפשר לתזמן למועד הפתוח הבא.</span></p> : <p className="quiet">אי אפשר לבטל דיוור אחרי שהשליחה התחילה.</p>}
-      <div className="planEnd">{closed ? <Button cls="dark" onClick={() => plan(c)}>בחירת מועד</Button> : <Button cls="dark" disabled={!count} onClick={() => { closeDialog(); const d = ops.setAudience(current(), c.id, audience); commit(ops.beginSend(d, c.id, contentOf(c), c.title), 'השליחה לדוגמה התחילה') }}>{count ? `שליחה ל־${to(count)}` : 'אין נמענים בקבוצה'}</Button>}<Button onClick={closeDialog}>ביטול</Button></div>
+      <div className="planEnd">{closed ? <Button cls="dark" onClick={() => plan(c)}>בחירת מועד</Button> : <Button cls="dark" disabled={!!missing} onClick={go}>{missing ?? `שליחה ל־${to(count)}`}</Button>}<Button onClick={closeDialog}>ביטול</Button></div>
     </div>
   )
 }
 const send = (c: Campaign) => openDialog({ title: 'שליחה עכשיו', body: <SendNow c={c} /> })
 const Warnings = ({ list }: { list: ops.Warning[] }) => <div className="warnings"><Icon name="alert" /><div><b>ייתכן שהסינון יחסום חלק מהתוכן</b><ul>{[...new Set(list.map((w) => w.text))].map((t) => <li key={t}>{t}</li>)}</ul></div></div>
 
+/** The seeded schedule has no frozen content yet; it gets the conversation as it is now. */
+const freeze = (db: Db) => db.campaigns.reduce((d, c) => (c.status === 'scheduled' && !c.content && docOf(c) ? ops.updateContent(d, c.id, liveContent(c)) : d), db)
+
 /* List */
 export function Campaigns() {
   const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q)
   docs = () => w.data
-  useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? ops.syncDrafts(db, w.data) : db; if (next !== db) commit(next); runSender() }, [status, db, w.n])
+  useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? freeze(ops.syncDrafts(db, w.data)) : db; if (next !== db) commit(next); runSender() }, [status, db, w.n])
   const ready = status === 'ready', open = db.campaigns.find((c) => c.id === id)
   const found = useMemo(() => { const s = q.trim().toLowerCase(); return s ? db.campaigns.filter((c) => (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s)) : db.campaigns }, [db, q, w.n])
   const list = found.filter((c) => matches(c, view))
@@ -113,8 +127,8 @@ function Row({ c, db, selected }: { c: Campaign; db: Db; selected: boolean }) {
     <div className={'tr' + (selected ? ' selected' : '')} onClick={(e) => { if (!(e.target as Element).closest('button')) go() }}>
       <span className="cIcon"><Icon name={ICON[c.status]} /></span>
       <span className="cName"><button type="button" className="rowMain" aria-current={selected || undefined} onClick={go}>{c.title}</button><small>{subjectOf(c)}</small></span>
-      <span className="cGroups">{ops.groupName(db, c.audience)}</span>
-      <span className="cResult">{c.status === 'sending' ? <><Status tone="busy">{ops.num(r!.delivered)} מתוך {ops.num(r!.sent)}</Status><Progress value={r!.delivered} max={r!.sent} label={`שליחת ${c.title}`} /></> : r ? `${ops.num(r.delivered)} נמסרו · ${r.replies === 1 ? 'תשובה אחת' : `${ops.num(r.replies)} תשובות`}` : c.status === 'scheduled' ? `יישלח ל־${to(ops.recipients(db, c.audience).length)}` : ''}</span>
+      <span className="cGroups">{ops.audienceOf(db, c)}</span>
+      <span className="cResult">{c.status === 'sending' ? <><Status tone="busy">{ops.num(r!.delivered)} מתוך {ops.num(r!.sent)}</Status><Progress value={r!.delivered} max={r!.sent} label={`שליחת ${c.title}`} /></> : r ? `${ops.num(r.delivered)} נמסרו · ${r.replies === 1 ? 'תשובה אחת' : `${ops.num(r.replies)} תשובות`}` : c.missed ? 'לא נשלח במועד' : c.status === 'scheduled' ? `יישלח ל־${to(ops.recipients(db, c.audience).length)}` : ''}</span>
       <span className="cDate">{c.status === 'draft' ? ops.when(c.updated) : ops.when(c.at!, c.status === 'scheduled')}</span>
       <span className="cDots">{c.status !== 'sending' && <IconButton icon="dots" cls="dots" label={`פעולות עבור ${c.title}`} aria-haspopup="menu" onClick={(e) => rowMenu(c, e.currentTarget)} />}</span>
     </div>
@@ -136,17 +150,19 @@ function Detail({ c }: { c: Campaign }) {
   return (
     <section className="art detail mailDetail" aria-label="פרטי הדיוור">
       <PanelHead title={c.title} onClose={() => navigate('campaigns')} meta={<Status tone={TONE[c.status]}>{STATUS[c.status]}</Status>}>
-        {(c.status === 'draft' || c.status === 'scheduled') && <IconButton icon="draft" label="עריכה עם לייבי" onClick={() => edit(c)} />}
+        {ops.canPlan(c) && docOf(c) && <IconButton icon="draft" label="עריכה עם לייבי" onClick={() => edit(c)} />}
         {c.status !== 'sending' && <IconButton icon="copy" label="שכפול" onClick={() => duplicate(c)} />}
         {c.status === 'sent' && <IconButton icon="archive" label={c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון'} onClick={() => setArchived(c, !c.archived)} />}
         {c.status === 'draft' && <IconButton icon="trash" label="מחיקת הטיוטה" onClick={() => remove(c)} />}
       </PanelHead>
       <div className="detailBody" data-scroll="">
         <dl className="facts">
-          <dt>קהל</dt><dd>{ops.groupName(db, c.audience)}{!r && <small> · {to(count)}</small>}</dd>
-          {c.status !== 'draft' && <><dt>{c.status === 'scheduled' ? 'מועד' : 'נשלח'}</dt><dd>{ops.fullDate(new Date(c.at!))}, {new Date(c.at!).toLocaleTimeString('he-IL', { hour: 'numeric', minute: '2-digit' })}</dd></>}
+          <dt>קהל</dt><dd>{ops.audienceOf(db, c)}{!r && c.audience && <small> · {to(count)}</small>}</dd>
+          {c.status !== 'draft' && <><dt>{c.status === 'scheduled' ? 'מועד' : 'נשלח'}</dt><dd>{ops.fullDate(new Date(c.at!))}, {ops.hour(c.at!)}</dd></>}
           {!r && <><dt>סינון</dt><dd>{warnings.length ? 'נמצא תוכן שעלול להיחסם' : 'אין קישורים חיצוניים או תמונות כבדות'}</dd></>}
         </dl>
+        {c.missed && <div className="warnings"><Icon name="alert" /><div><b>הדיוור לא נשלח במועד</b><p>הוא היה מתוזמן ל{ops.fullDate(new Date(c.missed))}, {ops.hour(c.missed)}. אפשר לבחור מועד חדש.</p></div></div>}
+        {hasEdits(c) && <LaibyNote action="עדכון הדיוור" onAction={() => refresh(c)}>בשיחה יש שינויים שעוד לא נכנסו לדיוור המתוזמן.</LaibyNote>}
         {!r && !!warnings.length && <Warnings list={warnings} />}
         {c.status === 'sending' && <div className="sendingNow"><Progress value={r!.delivered} max={r!.sent} label="התקדמות השליחה" /><small role="status">{ops.num(r!.delivered)} מתוך {ops.num(r!.sent)} נמסרו</small></div>}
         {c.status === 'sent' && <dl className="figures"><Figure n={r!.delivered} label="נמסרו" /><Figure n={r!.replies} label="תשובות" /><Figure n={r!.removed} label="ביקשו הסרה" /><Figure n={r!.bounced} label="לא נמסרו" /><Figure n={r!.complaints} label="סומנו כזבל" /></dl>}

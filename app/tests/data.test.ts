@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { addressError, distance, suggestion } from '../src/data/email'
 import { assign, guess, importBatch, leftoverCsv, review, tally } from '../src/data/importer'
 import * as ops from '../src/data/ops'
-import { decode, parsePaste, parseText, readFile } from '../src/data/parse'
+import { check, decode, parsePaste, parseText, readFile } from '../src/data/parse'
 import { COUNTS, seed } from '../src/data/seed'
+import type { Db } from '../src/data/types'
+import { revert } from '../src/data/undo'
+import type { Block } from '../src/workspace/model'
 
-const NOW = new Date('2026-12-23T10:00:00').getTime(), db = seed(NOW)
+const NOW = new Date('2026-12-23T10:00:00+02:00').getTime(), db = seed(NOW)
 
 describe('addresses', () => {
   it('accepts normal addresses and explains bad ones', () => {
@@ -95,6 +98,61 @@ describe('import', () => {
   it('neutralises spreadsheet formulas in the leftover file', () => { expect(leftoverCsv([{ line: 1, email: '=1+1', name: '', verdict: 'invalid', reason: 'x' }])).toContain(`"'=1+1"`) })
 })
 
+const MAIL = [{ type: 'subject', text: 'נושא' }, { type: 'text', text: 'שלום' }] as Block[], OPEN = new Date('2026-12-23T10:00:00+02:00'), SHABBAT = new Date('2026-12-26T11:00:00+02:00')
+const camp = (d: Db, id: string) => d.campaigns.find((c) => c.id === id)!
+describe('sending', () => {
+  it('never starts twice and never leaves the sending state backwards', () => {
+    const d = ops.beginSend(db, 'd2', 'all', MAIL, OPEN)
+    expect(camp(d, 'd2')).toMatchObject({ status: 'sending' }); expect(camp(d, 'd2').to).toHaveLength(COUNTS.active)
+    expect(ops.beginSend(d, 'd2', 'all', MAIL, OPEN)).toBe(d); expect(ops.unschedule(d, 'd2')).toBe(d)
+    expect(ops.schedule(d, 'd2', new Date('2027-01-05T10:00:00+02:00'), 'all', MAIL, OPEN)).toBe(d); expect(camp(ops.removeCampaign(d, 'd2'), 'd2').status).toBe('sending')
+  })
+  it('refuses closed days, a missing audience and an empty mail', () => {
+    expect(ops.beginSend(db, 'd2', 'all', MAIL, SHABBAT)).toBe(db); expect(ops.beginSend(db, 'd2', '', MAIL, OPEN)).toBe(db); expect(ops.beginSend(db, 'd2', 'all', [], OPEN)).toBe(db)
+  })
+  it('always carries the way out', () => { expect(camp(ops.beginSend(db, 'd2', 'all', MAIL, OPEN), 'd2').content!.at(-1)!.text).toContain('הסרה'); expect(ops.withExit(ops.withExit(MAIL))).toHaveLength(3) })
+  it('holds mail whose time passed while sending was closed', () => {
+    const due = (at: string) => ({ ...db, campaigns: db.campaigns.map((c) => (c.id === 'd2' ? { ...c, at: new Date(at).toISOString(), content: MAIL } : c)) })
+    expect(camp(ops.runDue(due('2026-12-23T10:00:00+02:00'), 'd2', new Date('2026-12-23T10:00:05+02:00')), 'd2').status).toBe('sending')
+    for (const now of [SHABBAT, new Date('2026-12-24T10:00:00+02:00')]) expect(camp(ops.runDue(due('2026-12-23T10:00:00+02:00'), 'd2', now), 'd2')).toMatchObject({ status: 'draft', missed: expect.any(String) })
+  })
+  it('keeps a sent conversation from becoming a new draft', () => {
+    let d = ops.beginSend(db, 'd2', 'all', MAIL, OPEN); while (camp(d, 'd2').status === 'sending') d = ops.advanceSend(d, 'd2')
+    expect(ops.syncDrafts(d, [{ id: 2, title: 'שם חדש' }]).campaigns.filter((c) => c.docId === 2)).toHaveLength(1)
+  })
+  it('records recipients, so later group changes do not rewrite history', () => {
+    const s = db.subscribers.find((x) => x.status === 'active' && !x.groups.length)!, n = ops.deliveries(db, s).length
+    let d = db; for (const g of db.groups) d = ops.setGroup(d, [s.id], g.id, true)
+    expect(ops.deliveries(d, d.subscribers.find((x) => x.id === s.id)!)).toHaveLength(n)
+  })
+})
+describe('undo', () => {
+  it('reverses only its own change', () => {
+    const [a, b] = db.subscribers.filter((s) => s.status === 'active'), removed = ops.removeSubscribers(db, [a.id]), later = importBatch(ops.renameSubscriber(removed, b.id, 'אחר'), [{ line: 1, email: 'late@example.com', name: '', verdict: 'new' }], '', 'x')
+    const back = revert(later, db, removed), get = (id: string) => back.subscribers.find((s) => s.id === id)!
+    expect(get(a.id)).toMatchObject({ status: 'active' }); expect(get(b.id).name).toBe('אחר'); expect(back.subscribers).toHaveLength(db.subscribers.length + 1)
+  })
+  it('never pulls back a send that started', () => {
+    const at = new Date(ops.instant(new Date(2027, 0, 5, 10))), planned = ops.schedule(db, 'd0', at, 'all', MAIL, OPEN), started = ops.beginSend(planned, 'd0', 'all', MAIL, OPEN)
+    expect(camp(planned, 'd0').status).toBe('scheduled'); expect(revert(started, db, planned)).toBe(started)
+    const archived = ops.archive(db, 'c1', true), sending = ops.beginSend(archived, 'd2', 'all', MAIL, OPEN), back = revert(sending, db, archived)
+    expect(camp(back, 'd2').status).toBe('sending'); expect(camp(back, 'c1').archived).toBeFalsy()
+  })
+  it('restores a deleted group with its people and its scheduled mail', () => { const gone = ops.deleteGroup(db, 'g2'), back = revert(gone, db, gone); expect(back.groups).toEqual(db.groups); expect(back.subscribers).toEqual(db.subscribers); expect(camp(back, 'd3')).toEqual(camp(db, 'd3')) })
+})
+describe('messy lists', () => {
+  const read = (rows: string[][]) => { const s = check({ rows, name: 'x' }), g = guess(s.rows); return review(s.rows, g.header, g.roles, {}, { subscribers: [], groups: [], campaigns: [] }, [], s.top).map((r) => [r.line, r.email, r.name, r.verdict]) }
+  it('reads Outlook recipients and copied CSV', () => {
+    expect(read(parsePaste('"Levi, Dana" <dana@example.com>; "Cohen, Sara" <sara@example.com>'))).toEqual([[1, 'dana@example.com', 'Levi, Dana', 'new'], [2, 'sara@example.com', 'Cohen, Sara', 'new']])
+    expect(read(parsePaste('שם,מייל,עיר\nדנה,dana@example.com,אלעד\nשרה,sara@example.com,צפת'))).toEqual([[2, 'dana@example.com', 'דנה', 'new'], [3, 'sara@example.com', 'שרה', 'new']])
+  })
+  it('extracts addresses from Name <address> and mailto', () => { expect(read(parseText('מייל,עיר\nDana <dana@example.com>,א\nmailto:sara@example.com,ב'))).toEqual([[2, 'dana@example.com', 'Dana', 'new'], [3, 'sara@example.com', '', 'new']]) })
+  it('skips a title line above the table', () => { expect(read(parseText('רשימת לקוחות, דצמבר\nשם;מייל\nדנה;dana@example.com\nשרה;sara@example.com'))).toEqual([[3, 'dana@example.com', 'דנה', 'new'], [4, 'sara@example.com', 'שרה', 'new']]) })
+  it('does not let a stray quote swallow people', () => { expect(read(parseText('שם,מייל\n"דנה,a@example.com\nשרה,b@example.com\n"לאה, כהן",c@example.com')).map((r) => r[1])).toEqual(['a@example.com', 'b@example.com', 'c@example.com']); expect(parseText('"a ""b"" c","x\ny"')).toEqual([['a "b" c', 'x\ny']]) })
+  it('does not mistake a person without an address for a header', () => { expect(read([['דנה לוי', ''], ['שרה כהן', 'sara@example.com']])[0]).toEqual([1, '', 'דנה לוי', 'invalid']) })
+  it('holds a suspected typo until the owner decides', () => { const rows = [['a@example.con']], e = { subscribers: [], groups: [], campaigns: [] }; expect(review(rows, false, ['email'], {}, e)[0]).toMatchObject({ verdict: 'invalid', soft: true }); expect(review(rows, false, ['email'], {}, e, [1])[0].verdict).toBe('new') })
+})
+
 describe('rules', () => {
   it('sends only to confirmed subscribers', () => { expect(ops.recipients(db, 'g2').every((s) => s.status === 'active' && s.groups.includes('g2'))).toBe(true) })
   it('adds as pending and refuses known addresses', () => {
@@ -106,32 +164,34 @@ describe('rules', () => {
     const id = db.subscribers.find((s) => s.status === 'active')!.id, r = ops.changeAddress(db, id, 'moved@example.com')
     const s = 'db' in r && r.db.subscribers.find((x) => x.id === id)!
     expect(s).toMatchObject({ status: 'pending' }); expect(s && s.consent.confirm).toBeUndefined()
+    expect(s && s.consent.past![0]).toMatchObject({ confirm: { text: 'כן' } })
+    expect(ops.changeAddress(db, id, db.subscribers.find((x) => x.id === id)!.email.toUpperCase())).toEqual({ db })
   })
   it('returns a scheduled campaign to draft when its group is deleted', () => {
     const next = ops.deleteGroup(db, 'g2')
-    expect(next.campaigns.find((c) => c.id === 'd3')).toMatchObject({ status: 'draft', at: undefined })
+    expect(next.campaigns.find((c) => c.id === 'd3')).toMatchObject({ status: 'draft', at: undefined, audience: '' })
     expect(next.subscribers.some((s) => s.groups.includes('g2'))).toBe(false)
   })
   it('completes a send with consistent numbers', () => {
-    let d = ops.beginSend(db, 'd2', [], 'x'), n = 0
+    let d = ops.beginSend(db, 'd2', 'all', MAIL, OPEN), n = 0
     while (d.campaigns.find((c) => c.id === 'd2')!.status === 'sending' && n++ < 50) d = ops.advanceSend(d, 'd2')
     const c = d.campaigns.find((x) => x.id === 'd2')!
-    expect(c).toMatchObject({ status: 'sent', title: 'x' }); expect(c.results!.delivered + c.results!.bounced).toBe(COUNTS.active)
+    expect(c).toMatchObject({ status: 'sent', docId: 2 }); expect(c.results!.delivered + c.results!.bounced).toBe(COUNTS.active)
   })
   it('keeps drafts in step with the workspace', () => {
     const docs = [{ id: 2, title: 'ב' }, { id: 0, title: 'א' }, { id: 9, title: 'ט', kind: 'form' }], next = ops.syncDrafts(db, docs)
-    expect(next.campaigns.filter((c) => c.docId != null).map((c) => [c.docId, c.title, c.status])).toEqual([[2, 'ב', 'scheduled'], [0, 'א', 'draft']])
+    expect(next.campaigns.filter((c) => c.docId != null).map((c) => [c.docId, c.title, c.status])).toEqual([[3, '', 'scheduled'], [2, 'ב', 'scheduled'], [0, 'א', 'draft']]) // scheduled mail outlives its conversation
     expect(ops.syncDrafts(next, docs)).toBe(next)
     expect(ops.syncDrafts(next, [...docs, { id: 11, title: 'חדש' }]).campaigns[0]).toMatchObject({ docId: 11, status: 'draft', audience: 'all' })
   })
   it('closes sending on Shabbat, festivals and their eves from 14:00', () => {
-    const now = new Date('2026-12-23T10:00:00')
-    expect(ops.slotError(new Date('2026-12-25T13:00:00'), now)).toBeUndefined()
-    expect(ops.slotError(new Date('2026-12-25T14:00:00'), now)).toContain('ערב שבת')
-    expect(ops.slotError(new Date('2026-12-26T21:00:00'), now)).toContain('שבת')
+    const now = new Date('2026-12-23T10:00:00+02:00')
+    expect(ops.slotError(new Date('2026-12-25T13:00:00+02:00'), now)).toBeUndefined()
+    expect(ops.slotError(new Date('2026-12-25T14:00:00+02:00'), now)).toContain('ערב שבת')
+    expect(ops.slotError(new Date('2026-12-26T21:00:00+02:00'), now)).toContain('שבת')
     for (const d of ['2026-09-13', '2026-09-21', '2027-04-22', '2027-04-28', '2027-06-11']) expect(ops.dayClosed(new Date(d + 'T12:00:00')), d).toContain('חג')
-    expect(ops.slotError(new Date('2027-04-21T15:00:00'), now)).toContain('ערב')
-    expect(ops.slotError(new Date('2026-12-22T10:00:00'), now)).toContain('עברה')
+    expect(ops.slotError(new Date('2027-04-21T15:00:00+03:00'), now)).toContain('ערב')
+    expect(ops.slotError(new Date('2026-12-22T10:00:00+02:00'), now)).toContain('עברה')
   })
   it('flags links, HTML and heavy images', () => {
     expect(ops.filterCheck([{ type: 'text', text: 'שלום' }])).toEqual([])

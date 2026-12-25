@@ -1,6 +1,12 @@
 /** Address checks shared by manual entry, inline edit and import. Pure functions. */
 export const clean = (s: string) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim().replace(/^<|>$|[,;]$/g, '').trim().toLowerCase()
 
+/** Reads `Name <address>` and `mailto:address`, the forms address books copy. */
+export function extract(raw: string): { email: string; name: string } {
+  const m = raw.match(/^\s*"?([^"<>]*)"?\s*<\s*([^<>\s]+)\s*>\s*$/), s = m ? m[2] : raw.trim()
+  return { email: s.replace(/^mailto:([^?]*).*$/i, '$1'), name: m && !m[1].includes('@') ? m[1].trim() : '' }
+}
+
 export function addressError(raw: string): string | undefined {
   const s = clean(raw)
   if (!s) return 'חסרה כתובת'

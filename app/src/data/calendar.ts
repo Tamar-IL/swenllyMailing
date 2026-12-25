@@ -2,7 +2,17 @@
    This is a product default for this audience, to be confirmed by the owner. */
 export const EVE_CLOSE = 14
 const FESTIVALS: Record<string, number[]> = { Tishri: [1, 2, 10, 15, 22], Nisan: [15, 21], Sivan: [6] }
+
+/* Every send time is Israel time, wherever the owner's computer is. A "wall" date is a Date whose local fields show the Israeli clock. */
+const IL = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' })
+export function wall(d: Date) { const p = Object.fromEntries(IL.formatToParts(d).map((x) => [x.type, Number(x.value)])); return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) }
+export function instant(w: Date) {
+  const utc = Date.UTC(w.getFullYear(), w.getMonth(), w.getDate(), w.getHours(), w.getMinutes(), w.getSeconds())
+  const offset = (t: number) => { const x = wall(new Date(t)); return Date.UTC(x.getFullYear(), x.getMonth(), x.getDate(), x.getHours(), x.getMinutes(), x.getSeconds()) - Math.floor(t / 1000) * 1000 }
+  return new Date(utc - offset(utc - offset(utc)))
+}
 const hebrew = new Intl.DateTimeFormat('en-u-ca-hebrew', { day: 'numeric', month: 'long' })
+/** Takes a wall date. */
 export function dayClosed(d: Date) {
   if (d.getDay() === 6) return 'אין שליחה בשבת'
   const p = hebrew.formatToParts(d), day = Number(p.find((x) => x.type === 'day')!.value), month = p.find((x) => x.type === 'month')!.value
@@ -10,22 +20,23 @@ export function dayClosed(d: Date) {
 }
 export const isEve = (d: Date) => { const t = new Date(d); t.setDate(t.getDate() + 1); return !dayClosed(d) && !!dayClosed(t) }
 export function slotError(d: Date, now = new Date()) {
-  const closed = dayClosed(d)
+  const w = wall(d), closed = dayClosed(w)
   if (closed) return closed
-  if (isEve(d) && d.getHours() >= EVE_CLOSE) return `בערב שבת וחג שולחים עד ${EVE_CLOSE}:00`
+  if (isEve(w) && w.getHours() >= EVE_CLOSE) return `בערב שבת וחג שולחים עד ${EVE_CLOSE}:00`
   if (d.getTime() < now.getTime() - 6e4) return 'השעה הזאת כבר עברה'
 }
 
 const DAY = 864e5, dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 /** Short relative date for lists: "היום, 10:20", "אתמול, 9:00", "23 בדצמבר", and the year when it differs. */
 export function when(iso: string, time = false, now = new Date()) {
-  const d = new Date(iso), days = Math.round((dayStart(d) - dayStart(now)) / DAY), clock = `, ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+  const d = wall(new Date(iso)), today = wall(now), days = Math.round((dayStart(d) - dayStart(today)) / DAY), clock = ', ' + hour(iso)
   const word = { 0: 'היום', [-1]: 'אתמול', 1: 'מחר' }[days]
   if (word) return word + clock
-  return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }) + (time ? clock : '')
+  return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) }) + (time ? clock : '')
 }
-export const fullDate = (d: Date) => d.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })
+export const hour = (iso: string) => { const d = wall(new Date(iso)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }
+export const fullDate = (d: Date) => wall(d).toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })
 const UNITS = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט']
 const letters = (n: number) => { const s = n === 15 ? 'טו' : n === 16 ? 'טז' : ['', 'י', 'כ', 'ל'][Math.floor(n / 10)] + UNITS[n % 10]; return s.length > 1 ? s[0] + '״' + s[1] : s + '׳' }
-export const hebrewDate = (d: Date) => new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long' }).format(d).replace(/\d+/, (n) => letters(Number(n)))
+export const hebrewDate = (d: Date) => new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long' }).format(wall(d)).replace(/\d+/, (n) => letters(Number(n)))
 export const num = (n: number) => n.toLocaleString('he-IL')

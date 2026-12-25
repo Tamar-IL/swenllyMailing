@@ -1,14 +1,19 @@
-/** Where a campaign's content lives: the workspace conversation while it is editable, a frozen copy once sent. */
+/** Where a campaign's content lives: the workspace conversation while it is editable, a frozen copy once scheduled or sent. */
 import { initBlocks, makeDoc, type Block, type Doc } from '../workspace/model'
 import { emit, save, ws } from '../workspace/store'
+import { withExit } from './ops'
 import type { Campaign } from './types'
 
 export const docOf = (c: Campaign): Doc | undefined => (c.docId == null ? undefined : ws.data.find((d) => d.id === c.docId))
 export function contentOf(c: Campaign): Block[] {
-  if (c.content) return c.content
-  const d = docOf(c)
-  return d ? d.blocks ?? initBlocks(undefined, d.versions.at(-1)!) : []
+  return c.content ?? liveContent(c)
 }
+/** The conversation as it is now, which can be ahead of a scheduled mail. */
+export function liveContent(c: Campaign): Block[] {
+  const d = docOf(c)
+  return d ? withExit(d.blocks ?? initBlocks(undefined, d.versions.at(-1)!)) : []
+}
+export const hasEdits = (c: Campaign) => c.status === 'scheduled' && !!c.content && !!docOf(c) && JSON.stringify(liveContent(c)) !== JSON.stringify(c.content)
 export const subjectOf = (c: Campaign) => contentOf(c).find((b) => b.type === 'subject')?.text ?? ''
 /** A copy becomes a new conversation, so it can be edited with Laiby like any other draft. */
 export function copyToDraft(c: Campaign): Doc {

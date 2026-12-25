@@ -5,62 +5,13 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createTenant, createTestApp, type TestApp, type TestTenant } from '../helpers/app.ts';
-import { manualClock, type ManualClock } from '../../src/lib/clock.ts';
-import { configureSender, subscribeAndConfirm } from '../helpers/broadcast.ts';
-import { api, signIn, type Session } from '../helpers/dashboard.ts';
+import { createTenant } from '../helpers/app.ts';
 import { scenarios } from '../../src/adapters/fakes/scenarios.ts';
 import { deliverInbound } from '../helpers/inbound.ts';
-import { sweepAutomations, type AutomationStep, type AutomationView } from '../../src/domain/automations/service.ts';
+import type { AutomationView } from '../../src/domain/automations/service.ts';
 import type { Trial } from '../../src/domain/automations/trial.ts';
 import type { FormView } from '../../src/domain/forms/service.ts';
-import { writeValues } from '../../src/domain/people/fields.ts';
-import type { FieldKind } from '../../src/domain/people/values.ts';
-
-const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, D = 1440;
-type World = { t: TestApp; clock: ManualClock; shop: TestTenant; s: Session };
-type On = { ok: boolean; reason?: string; problems?: { stepId: string | null; code: string; through?: string[] }[]; automation: AutomationView };
-
-/** A Tuesday morning, far from Shabbat unless a test goes there. */
-async function inWorld(label: string, fn: (w: World) => Promise<void>, start = '2026-11-10T09:00:00.000Z'): Promise<void> {
-  const clock = manualClock(start), t = await createTestApp({ label, clock, env: {} });
-  try {
-    const shop = await createTenant(t.db, 'shop'); await configureSender(t.db, shop.id);
-    await fn({ t, clock, shop, s: await signIn(t, shop) });
-  } finally { await t.drop(); }
-}
-const sql = <T extends object>(w: World, q: string, p: unknown[] = []) => w.t.db.withTenant(w.shop.id, (tx) => tx.query<T>(q, p));
-const tick = async (w: World): Promise<void> => {
-  await sweepAutomations(w.t.db, w.t.app.queue, w.clock.now(), { billingEnabled: false, restPause: true, onError: (_id, e) => { throw e; } });
-  await w.t.app.worker.drain();
-};
-const pass = async (w: World, ms: number): Promise<void> => { await w.clock.advance(ms); w.s = await signIn(w.t, w.shop, { email: `o${w.clock.now().getTime()}@shop.example` }); };
-const until = async (w: World, iso: string): Promise<void> => { const ms = Date.parse(iso) - w.clock.now().getTime(); assert.ok(ms > 0, iso); await pass(w, ms); await tick(w); };
-const call = async (w: World, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown) => { const r = await api<Record<string, unknown>>(w.t, w.s, method, url, body); assert.ok(r.status < 500, `${url}: ${JSON.stringify(r.body)}`); return r; };
-const ok = async <T,>(w: World, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown): Promise<T> => { const r = await call(w, method, url, body); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body as T; };
-const error = async (w: World, method: 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown): Promise<string> => { const r = await call(w, method, url, body); assert.ok(r.status >= 400, JSON.stringify(r.body)); return r.body['error'] as string; };
-
-const make = async (w: World, trigger: object, name = 'סדרה'): Promise<AutomationView> => (await ok<{ automation: AutomationView }>(w, 'POST', '/api/automations', { name, trigger })).automation;
-const read = async (w: World, id: string): Promise<AutomationView> => (await ok<{ automation: AutomationView }>(w, 'GET', `/api/automations/${id}`)).automation;
-async function add(w: World, a: { id: string }, body: Record<string, unknown>): Promise<string> {
-  const before = new Set((await read(w, a.id)).steps.map((s) => s.id));
-  return (await ok<{ automation: AutomationView }>(w, 'POST', `/api/automations/${a.id}/steps`, body)).automation.steps.find((s) => !before.has(s.id))!.id;
-}
-const message = (subject: string, delayMinutes: number, place: object = {}) => ({ kind: 'message', subject: `סדרה-${subject}`, delayMinutes, bodyText: `שלום, ${subject}`, ...place });
-const turnOn = async (w: World, id: string): Promise<On> => ok<On>(w, 'POST', `/api/automations/${id}/activate`, { reviewDigest: (await read(w, id)).reviewDigest, acknowledgeWarnings: true });
-const start = async (w: World, id: string): Promise<void> => { const r = await turnOn(w, id); assert.equal(r.ok, true, JSON.stringify(r)); await w.clock.advance(MIN); };
-const newGroup = async (w: World, name: string): Promise<string> => (await ok<{ group: { id: string } }>(w, 'POST', '/api/groups', { name })).group.id;
-const newField = async (w: World, name: string, kind: FieldKind): Promise<string> => (await ok<{ id: string }>(w, 'POST', '/api/subscriber-fields', { name, kind })).id;
-const setField = (w: World, fieldId: string, kind: FieldKind, subscriberId: string, value: string | null) =>
-  w.t.db.withTenant(w.shop.id, (tx) => writeValues(tx, w.shop.id, [{ subscriberId, fieldId, kind, value }], w.clock.now()));
-const valueOf = async (w: World, field: string, id: string): Promise<string | null> => (await sql<{ v: string }>(w, `SELECT coalesce(value_text, value_num::text, value_date::text) AS v FROM subscriber_field_values WHERE field_id = $1 AND subscriber_id = $2`, [field, id])).rows[0]?.v ?? null;
-const join = (w: World, group: string, id: string) => sql(w, `INSERT INTO group_members (tenant_id, group_id, subscriber_id, source, added_at) VALUES ($1,$2,$3,'manual',$4) ON CONFLICT DO NOTHING`, [w.shop.id, group, id, w.clock.now()]);
-const unjoin = (w: World, group: string, id: string) => sql(w, `DELETE FROM group_members WHERE group_id = $1 AND subscriber_id = $2`, [group, id]);
-const inGroup = async (w: World, group: string): Promise<string[]> => (await sql<{ e: string }>(w, `SELECT split_part(s.email::text, '@', 1) AS e FROM group_members m JOIN subscribers s ON s.id = m.subscriber_id WHERE m.group_id = $1 ORDER BY 1`, [group])).rows.map((x) => x.e);
-const person = (w: World, name: string): Promise<string> => subscribeAndConfirm(w.t, w.shop, `${name}@reader.example`);
-const got = (w: World, name: string): string[] => w.t.outbound.to(`${name}@reader.example`).filter((m) => /סדרה-/.test(m.subject) && !String(m.tag ?? '').startsWith('dashboard')).map((m) => /סדרה-\S+/.exec(m.subject)![0].slice(5));
-const step = (a: AutomationView, id: string): AutomationStep => a.steps.find((s) => s.id === id)!;
-const reasons = async (w: World, id: string): Promise<string[]> => (await sql<{ r: string }>(w, `SELECT left_reason AS r FROM automation_runs WHERE automation_id = $1 AND status = 'left' ORDER BY started_at`, [id])).rows.map((x) => x.r);
+import { MIN, HOUR, DAY, D, inWorld, sql, tick, pass, until, call, ok, error, make, read, add, message, turnOn, start, newGroup, newField, setField, valueOf, join, unjoin, inGroup, person, got, step, reasons } from '../helpers/automations.ts';
 
 describe('start: leaving a group', () => {
   it('once for each person who leaves after it is on; whoever comes back stops, and leaving again goes on without repeating', async () => {
@@ -169,7 +120,7 @@ describe('start: a sign-up form', () => {
 });
 
 describe('start: N days from a date', () => {
-  it('before and after, for whoever is on the list already too; a date that moves is another event, and the old one stops', async () => {
+  it('before and after, for whoever is on the list already too; a date that moves by more than a week is another event, and the old one stops', async () => {
     await inWorld('startdate', async (w) => {
       const f = await newField(w, 'חידוש', 'date'); const dana = await person(w, 'dana'), avi = await person(w, 'avi'), late = await person(w, 'late');
       await setField(w, f, 'date', dana, '2026-11-19'); await setField(w, f, 'date', avi, '2026-11-11');
@@ -181,11 +132,11 @@ describe('start: N days from a date', () => {
       // Monday 16 November, 09:00 in Israel.
       await until(w, '2026-11-16T06:59:00Z'); assert.deepEqual([got(w, 'dana'), got(w, 'avi')], [[], ['אחרי']]);
       await until(w, '2026-11-16T07:00:00Z'); await tick(w); assert.deepEqual(got(w, 'dana'), ['לפני']);
-      await setField(w, f, 'date', dana, '2026-11-26'); await until(w, '2026-11-17T08:00:00Z');
+      await setField(w, f, 'date', dana, '2026-11-27'); await until(w, '2026-11-17T08:00:00Z');
       assert.deepEqual([got(w, 'dana'), await reasons(w, a.id)], [['לפני'], ['date_changed']]);
       // Set when the day is behind us already: "three days before" is not said after it.
       await setField(w, f, 'date', late, '2026-11-16'); await tick(w); assert.deepEqual(got(w, 'late'), []);
-      await until(w, '2026-11-23T07:00:00Z'); await until(w, '2026-11-24T07:00:00Z');
+      await until(w, '2026-11-24T07:00:00Z'); await until(w, '2026-11-25T07:00:00Z');
       assert.deepEqual([got(w, 'dana'), got(w, 'late')], [['לפני', 'לפני', 'שוב'], ['אחרי']], 'the new date brings its own two messages');
       assert.equal(await error(w, 'PATCH', `/api/automations/${b.id}`, { repeatMonths: 3 }), 'automation_active');
       const c = await make(w, { kind: 'date_offset', fieldId: f, days: 0 }, 'ג');
@@ -193,7 +144,7 @@ describe('start: N days from a date', () => {
       assert.equal(await error(w, 'POST', '/api/automations', { name: 'ש', trigger: { kind: 'date_offset', fieldId: f, days: 366 } }), 'automation_days_invalid');
       assert.equal(await error(w, 'POST', '/api/automations', { name: 'ש', trigger: { kind: 'date_offset', fieldId: await newField(w, 'עיר', 'text'), days: 1 } }), 'automation_field_not_found');
       const trial = (await ok<{ trial: Trial }>(w, 'GET', `/api/automations/${b.id}/trial?subscriberId=${dana}`)).trial;
-      assert.equal(trial.startsAt, '2026-11-28T07:00:00.000Z', 'two days after her own date');
+      assert.equal(trial.startsAt, '2026-11-29T07:00:00.000Z', 'two days after her own date');
     });
   });
   it('a date changed by mistake and put back goes on, without a message twice', async () => {

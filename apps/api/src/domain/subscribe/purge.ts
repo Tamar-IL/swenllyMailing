@@ -21,6 +21,7 @@
  * this follows.
  */
 import type { Db, Tx } from '../../db/pool.ts';
+import { purgeGroupDepartures } from '../automations/departures.ts';
 import { sweepSubmissions } from '../forms/confirm.ts';
 
 /** AC-S5: forged / never-confirmed sign-ups do not accumulate. */
@@ -100,6 +101,8 @@ export async function purgeAllTenants(
   for (const tenantId of tenants) {
     // Sign-up form requests nobody answered: what a stranger typed goes with the same sweep, on the same clock.
     if (at) await db.withTenant(tenantId, (tx) => sweepSubmissions(tx, tenantId, at));
+    // Who left a group whose leaving starts an automation, once it is too late to start anything.
+    if (at) await db.withTenant(tenantId, (tx) => purgeGroupDepartures(tx, tenantId, at));
     const result = await db.withTenant(tenantId, async (tx) => ({
       subscribers: await purgePendingSubscribers(tx, at),
       consent: await purgeConsentRecords(tx, at),

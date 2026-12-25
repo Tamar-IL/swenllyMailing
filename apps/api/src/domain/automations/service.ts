@@ -24,7 +24,7 @@ import { createDraft, findBroadcast, runLint, type BroadcastRow, type ComposeCon
 import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
-import { conditionsOf, refreshSmartGroup, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
+import { conditionsOf, movedBy, refreshSmartGroup, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
 import { fieldDefs } from '../people/fields.ts';
 import { parseFieldValue, type FieldKind } from '../people/values.ts';
 import { holdField } from './dateFields.ts';
@@ -617,9 +617,8 @@ async function flowProblems(tx: Tx, tenantId: string, a: AutomationView): Promis
         ...(x.kind === 'remove_from_group' ? [{ kind: 'out' as const, group: x.group! }] : x.kind === 'move_to_group' ? [{ kind: 'out' as const, group: x.from! }] : []),
         ...(x.kind === 'set_field' ? [{ kind: 'field' as const, field: x.field!, value: x.value }] : x.kind === 'clear_field' ? [{ kind: 'cleared' as const, field: x.field! }] : []),
       ]) }));
-    // Every id a rule names, wherever in it: a group's, a field's and an automation's never meet a file's or a mailing's.
-    const smart = new Map((await tx.query<{ id: string; rule: unknown }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
-      .map((g) => [g.id, JSON.stringify(g.rule).toLowerCase().match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? []]));
+    const smart = new Map((await tx.query<{ id: string; rule: GroupRule }>(`SELECT id, rule FROM groups WHERE tenant_id = $1 AND rule IS NOT NULL`, [tenantId])).rows
+      .map((g) => [g.id, movedBy(g.rule)]));
     const through = findLoop(nodes.find((n) => n.id === a.id)!, nodes.filter((n) => n.id !== a.id), smart);
     if (through) out.push({ stepId: a.steps.find((s) => ACTS.includes(s.kind))?.id ?? null, code: 'loop', through });
   }
@@ -688,7 +687,7 @@ export async function activateAutomation(
       WHERE tenant_id = $1 AND automation_id = $2 AND status = 'draft'`, [tenantId, input.id, input.at]);
   const carried = await tx.query<{ bodyText: string; bodyHtml: string | null }>(`SELECT body_text AS "bodyText", body_html AS "bodyHtml" FROM broadcasts WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, input.id]);
   await approveFiles(tx, { tenantId, userId: input.userId, ids: carried.rows.flatMap(filesInMessage), at: input.at, by: 'automation' });
-  await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), repeat_since = CASE WHEN repeat_months IS NULL THEN NULL ELSE coalesce(repeat_since, $3) END, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);
+  await tx.query(`UPDATE automations SET status = 'active', activated_at = coalesce(activated_at, $3), repeat_since = CASE WHEN repeat_months IS NULL THEN NULL ELSE coalesce(repeat_since, $3) END, sweep_failures = 0, sweep_retry_at = NULL, updated_at = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, input.id, input.at]);
   await tx.query(`UPDATE tenants SET has_active_automations = true WHERE id = $1`, [tenantId]);
   await log(tx, input, input.id, 'automation.activated', { steps: a.steps.length, exits: a.exits.length, warningsAcknowledged: input.acknowledgeWarnings });
   return { ok: true, automation: (await getAutomation(tx, tenantId, input.id))! };

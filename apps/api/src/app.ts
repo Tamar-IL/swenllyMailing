@@ -345,8 +345,8 @@ export function createApp(options: CreateAppOptions): App {
       });
     },
     sweepAutomations: (now) => sweepAutomations(db, queue, now, {
-      billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause,
-      onError: (tenantId, err) => logger.error({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'automations.sweep_failed'),
+      billingEnabled: config.billing.enabled, restPause: config.broadcast.restPause, alertWindowSeconds: config.alerts.windowSeconds,
+      onError: (tenantId, err, automationId) => logger.error({ tenantId, automationId, err: err instanceof Error ? err.message : String(err) }, 'automations.sweep_failed'),
     }),
     ...(config.billing.enabled ? {
       billingCheckIntervalMs: config.billing.checkIntervalMs,

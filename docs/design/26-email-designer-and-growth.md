@@ -140,7 +140,7 @@ The send job repeats step 2 at the start of every batch and again for each perso
 
 `GET/POST /api/automations` (`GET` also returns `dateFields`), `GET/PATCH/DELETE /api/automations/:id` (`PATCH` takes `name`, `trigger`, `exits`, `repeatMonths`),
 `POST …/steps {kind?, delayMinutes, parentId?, path?, …}`, `PATCH/DELETE …/steps/:stepId`, `POST …/activate {reviewDigest, acknowledgeWarnings}`,
-`POST …/pause`, `GET …/trial?subscriberId=&startAt=&yes=&no=`.
+`POST …/pause`, `POST …/duplicate`, `POST …/steps/:stepId/duplicate`, `GET …/trial?subscriberId=&startAt=&yes=&no=`.
 
 `steps` is one flat list in the order things happen; a step inside a path has `parentId` and `path`. Per step: `sent`, `waiting` (in the send
 queue), `upcoming` (it is their next step), `left` (stopped just before it, by reason), `skipped`, and `answers` for a condition.

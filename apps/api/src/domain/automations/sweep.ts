@@ -320,9 +320,9 @@ export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Da
     await applyExits(tx, tenantId, a.id, at);
     await enter(tx, tenantId, a, steps, at, batch);
     let limited = false;
-    const ownMessages = new Set(steps.filter((x) => x.kind === 'message').map((x) => x.id));
+    const messages = steps.filter((x) => x.kind === 'message'); const ownMessages = new Set(messages.map((x) => x.id));
     for (const step of steps) {
-      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch, ownMessages };
+      const run: Turn = { tx, tenantId, automationId: a.id, step, at, batch, messages, ownMessages };
       await passBy(run);
       if (step.kind === 'message') {
         const added = await sendMessage(run, allowance);
@@ -373,7 +373,7 @@ async function holdGroups(tx: Tx, tenantId: string, active: readonly Active[], f
   return out;
 }
 
-type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; ownMessages: ReadonlySet<string> };
+type Turn = { tx: Tx; tenantId: string; automationId: string; step: FlowStep; at: Date; batch: number; messages: readonly FlowStep[]; ownMessages: ReadonlySet<string> };
 /** The runs standing in front of this step whose time has come. `$1` tenant, `$2` automation, `$3` step, `$4` now, `$5` since when the step exists. */
 const DUE = `automation_runs r JOIN subscribers s ON s.tenant_id = r.tenant_id AND s.id = r.subscriber_id
   WHERE r.tenant_id = $1 AND r.automation_id = $2 AND r.next_step_id = $3 AND r.status = 'active' AND r.next_due_at <= $4`;
@@ -418,7 +418,7 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
       ORDER BY r.next_due_at, r.id LIMIT $6
      -- Dropped when they left, and they came back into the same go: it never went out, so it goes back in the queue.
      ON CONFLICT (broadcast_id, subscriber_id, occurrence) DO UPDATE SET status = 'queued', skip_reason = NULL, queued_at = $4, sending_at = NULL, send_attempts = 0
-       WHERE ${neverWent('broadcast_recipients')}`, [...base(t), Math.min(allowance, t.batch)]);
+       WHERE ${neverWent('broadcast_recipients')}`, [...base(t), Math.min(allowance, t.batch), JSON.stringify(spacing(t))]);
   const added = r.rowCount ?? 0;
   if (added === 0) return 0;
   await record(t, readyFor(t), `'done'`, HAS_MESSAGE);
@@ -431,10 +431,12 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 /**
  * Mail that piled up while nothing could go out (off, waiting for approval, no allowance left) does not reach a person all at
  * once: after one message of the flow the next one waits half of the time that was planned between them, at most half a day.
- * On an ordinary day the planned time is longer than that, so this moves nothing.
+ * On an ordinary day the planned time is longer than that, so this moves nothing. `$7`: the minutes to wait after each earlier
+ * message. Only the run is looked up; joined to the steps, the planner walked the steps of everybody (17 s for 50,000 people).
  */
-const NOT_ON_THE_HEELS = `NOT EXISTS (SELECT 1 FROM automation_run_steps l JOIN automation_steps m ON m.id = l.step_id AND m.kind = 'message' JOIN automation_steps me ON me.id = $3
-    WHERE l.run_id = r.id AND l.outcome = 'done' AND l.at > $4::timestamptz - make_interval(mins => least(greatest(me.delay_minutes - m.delay_minutes, 0), 1440)) / 2)`;
+const NOT_ON_THE_HEELS = `coalesce((SELECT max(l.at + make_interval(mins => ($7::jsonb ->> l.step_id::text)::int)) FROM automation_run_steps l WHERE l.run_id = r.id AND l.outcome = 'done') <= $4::timestamptz, true)`;
+const spacing = (t: Turn): Record<string, number> => Object.fromEntries(t.messages.filter((m) => m.delayMinutes < t.step.delayMinutes)
+  .map((m) => [m.id, Math.floor(Math.min(t.step.delayMinutes - m.delayMinutes, 1440) / 2)]));
 
 const someoneIsStuck = async (t: Turn): Promise<boolean> =>
   ((await t.tx.query(`SELECT 1 FROM ${readyFor(t)} AND ${automationWritesSql('$4', 'r.automation_id')} LIMIT 1`, base(t))).rowCount ?? 0) > 0;

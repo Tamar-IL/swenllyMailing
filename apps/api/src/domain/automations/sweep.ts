@@ -85,20 +85,22 @@ const DAY_ZERO = `DATE '2000-01-01'`;
 /** Does the value row `v` say what the automation `a` waits for? A text is compared as in a smart group: without regard to capitals. */
 const SAYS = `(a.trigger_value IS NULL OR lower(${VALUE_SQL}) = lower(a.trigger_value))`;
 /**
- * The last time we know this person did something: joined, was given a file they asked for, or wrote to one of our addresses
- * (DMARC-verified, or a stranger could write it for them). The same signs as "no sign of life" in a smart group. An answer
- * to a mailing goes to the owner's own mailbox and is not seen here; opens are never measured.
+ * The last time each address did something we know of, later than `after`: was given a file they asked for, or wrote to one of
+ * our addresses (DMARC-verified, or a stranger could write it for them). With the day they joined, these are the same signs as "no
+ * sign of life" in a smart group. An answer to a mailing goes to the owner's own mailbox and is not seen here; opens are never
+ * measured. For everybody at once: `citext =` may not lead an index under row security, so asking per person reads the whole table each time.
  */
-const LAST_SIGN = `greatest(s.activated_at,
-     (SELECT max(fr.resolved_at) FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'),
-     (SELECT max(im.received_at) FROM inbound_messages im WHERE im.tenant_id = s.tenant_id AND im.from_address = s.email AND im.dmarc = 'pass'))`;
+const signsSince = (after: string): string => `(SELECT x.who, max(x.at) AS at FROM (
+       SELECT fr.requester_email AS who, fr.resolved_at AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted' AND fr.resolved_at > ${after}
+       UNION ALL SELECT im.from_address, im.received_at FROM inbound_messages im WHERE im.tenant_id = $1 AND im.dmarc = 'pass' AND im.received_at > ${after}) x GROUP BY x.who)`;
 /** Whole days of 24 hours: a change of the clock in between moves nobody. */
 const QUIET_FOR = `make_interval(hours => 24 * a.trigger_days)`;
 
 /** Has this person been on the list before the stay they are in now? */
 const CAME_BACK = `EXISTS (SELECT 1 FROM subscriber_moves m WHERE m.tenant_id = s.tenant_id AND m.subscriber_id = s.id AND m.kind = 'joined' AND m.at < s.activated_at)`;
-/** This automation already went to its end for them since `then`: coming back to the list does not make the same event a new one. */
-const HAD_IT = (who: string, then: string): string => `EXISTS (SELECT 1 FROM automation_runs q WHERE q.automation_id = $5 AND q.subscriber_id = ${who} AND q.status = 'finished' AND q.started_at >= ${then})`;
+/** This automation already went to its end for them since `then`: coming back to the list does not make the same event a new one.
+ *  A value and not an EXISTS: as a join, one person's runs were compared with everybody's (24 s for 50,000). */
+const HAD_IT = (who: string, then: string): string => `coalesce((SELECT max(q.started_at) FROM automation_runs q WHERE q.automation_id = $5 AND q.subscriber_id = ${who} AND q.status = 'finished') >= ${then}, false)`;
 /** A correction of a date is not another event: this close to a day they already got something for, nothing starts again. */
 const SAME_DAY_NEARLY = 7;
 
@@ -145,19 +147,15 @@ const EVENTS: Record<TriggerKind, () => string> = {
      CROSS JOIN LATERAL (SELECT ((v.value_date + a.trigger_days) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = v.tenant_id AND s.id = v.subscriber_id
      WHERE a.tenant_id = $1 AND a.id = $5 AND d.at > $4 AND s.activated_at <= d.at AND (a.trigger_days >= 0 OR ($2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::date <= v.value_date)
-       AND NOT EXISTS (SELECT 1 FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
+       AND 0 = (SELECT count(*) FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
                          JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
                         WHERE q.automation_id = $5 AND q.subscriber_id = v.subscriber_id AND q.occurrence <> v.value_date - ${DAY_ZERO}
                           AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) <= greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}))`,
-  // Whoever became quiet since it was switched on. First whoever did something in the days that count (`$13` to `$14`, worked out
-  // before: with anything here that belongs to the outer row, the three lists are read again for every person), then whether it was the last thing.
+  // Whoever became quiet since it was switched on: their last sign is in the days that count, `$13` to `$14`.
   quiet: () => `SELECT s.id AS subscriber_id, q.at, 0 AS occurrence FROM automations a
-     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' AND s.id IN (
-       SELECT x.id FROM subscribers x WHERE x.tenant_id = $1 AND x.activated_at > $13::timestamptz AND x.activated_at <= $14::timestamptz
-       UNION SELECT x.id FROM file_requests fr JOIN subscribers x ON x.tenant_id = fr.tenant_id AND x.email = fr.requester_email WHERE fr.tenant_id = $1 AND fr.state = 'granted' AND fr.resolved_at > $13 AND fr.resolved_at <= $14
-       UNION SELECT x.id FROM inbound_messages im JOIN subscribers x ON x.tenant_id = im.tenant_id AND x.email = im.from_address WHERE im.tenant_id = $1 AND im.dmarc = 'pass' AND im.received_at > $13 AND im.received_at <= $14)
-     CROSS JOIN LATERAL (SELECT ${LAST_SIGN} + ${QUIET_FOR} AS at) q
-     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4`,
+     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' LEFT JOIN ${signsSince('$13::timestamptz')} w ON w.who = s.email
+     CROSS JOIN LATERAL (SELECT greatest(s.activated_at, w.at) + ${QUIET_FOR} AS at) q
+     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4 AND greatest(s.activated_at, w.at) > $13 AND greatest(s.activated_at, w.at) <= $14::timestamptz`,
 };
 /** Triggers whose events are told apart by a date, and not by "the first time". */
 const BY_DATE: readonly TriggerKind[] = ['yearly_date', 'date_offset'];
@@ -245,7 +243,9 @@ const WROTE_FIELD = didItself(`x.field_id = a.trigger_field::uuid AND CASE WHEN 
  * (`onlySubscriberId`), and when a paused automation is turned on again. The caller holds the automation's row lock.
  */
 export async function applyExits(tx: Tx, tenantId: string, automationId: string, at: Date, onlySubscriberId: string | null = null): Promise<number> {
-  const exits = (await tx.query<{ kind: 'file' | 'group' }>(`SELECT DISTINCT kind FROM automation_exits WHERE tenant_id = $1 AND automation_id = $2`, [tenantId, automationId])).rows.map((x) => x.kind);
+  const { exits, quiet } = (await tx.query<{ exits: ('file' | 'group')[]; quiet: boolean }>(
+    `SELECT ARRAY(SELECT DISTINCT x.kind FROM automation_exits x WHERE x.tenant_id = $1 AND x.automation_id = $2) AS exits,
+            EXISTS (SELECT 1 FROM automations a WHERE a.tenant_id = $1 AND a.id = $2 AND a.trigger_kind = 'quiet') AS quiet`, [tenantId, automationId])).rows[0]!;
   const r = await tx.query<{ subscriber_id: string; occurrence: number; left_reason: LeftReason }>(
     `UPDATE automation_runs r SET status = 'left', left_reason = g.why, ended_at = $3
        FROM (SELECT q.id, CASE
@@ -261,14 +261,16 @@ export async function applyExits(tx: Tx, tenantId: string, automationId: string,
                 WHEN a.trigger_kind = 'date_offset'
                   AND NOT EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = q.tenant_id AND v.subscriber_id = q.subscriber_id AND v.field_id = a.trigger_field::uuid AND v.value_date = ${DAY_ZERO} + q.occurrence)
                   AND NOT ${WROTE_FIELD} THEN 'date_changed'
-                WHEN a.trigger_kind = 'quiet' AND ${LAST_SIGN} > q.started_at - ${QUIET_FOR} THEN 'active_again'
-                ${exits.includes('file') ? `WHEN EXISTS (SELECT 1 FROM automation_exits x JOIN file_requests fr ON fr.tenant_id = x.tenant_id AND (x.file_id IS NULL OR fr.file_id = x.file_id)
-                                   WHERE x.automation_id = a.id AND x.kind = 'file' AND fr.requester_email = s.email AND fr.state = 'granted' AND fr.resolved_at > q.started_at) THEN 'file'` : ''}
+                ${quiet ? `WHEN greatest(s.activated_at, w.at) > q.started_at - ${QUIET_FOR} THEN 'active_again'` : ''}
+                ${exits.includes('file') ? `WHEN f.at > q.started_at THEN 'file'` : ''}
                 ${exits.includes('group') ? `WHEN EXISTS (SELECT 1 FROM automation_exits x JOIN group_members gm ON gm.tenant_id = x.tenant_id AND gm.group_id = x.group_id
                                    WHERE x.automation_id = a.id AND x.kind = 'group' AND gm.subscriber_id = q.subscriber_id) THEN 'group'` : ''}
               END AS why
                FROM automation_runs q JOIN automations a ON a.tenant_id = q.tenant_id AND a.id = q.automation_id
                JOIN subscribers s ON s.tenant_id = q.tenant_id AND s.id = q.subscriber_id
+               ${quiet ? `LEFT JOIN ${signsSince(`(SELECT min(m.started_at) - (SELECT ${QUIET_FOR} FROM automations a WHERE a.id = $2) FROM automation_runs m WHERE m.tenant_id = $1 AND m.automation_id = $2 AND m.status = 'active')`)} w ON w.who = s.email` : ''}
+               ${exits.includes('file') ? `LEFT JOIN (SELECT fr.requester_email AS who, max(fr.resolved_at) AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'
+                      AND EXISTS (SELECT 1 FROM automation_exits x WHERE x.automation_id = $2 AND x.kind = 'file' AND (x.file_id IS NULL OR x.file_id = fr.file_id)) GROUP BY 1) f ON f.who = s.email` : ''}
               WHERE q.tenant_id = $1 AND q.automation_id = $2 AND q.status = 'active'${onlySubscriberId === null ? '' : ' AND q.subscriber_id = $4::uuid'}) g
       WHERE r.tenant_id = $1 AND r.id = g.id AND g.why IS NOT NULL
       RETURNING r.subscriber_id, r.occurrence, r.left_reason`, onlySubscriberId === null ? [tenantId, automationId, at] : [tenantId, automationId, at, onlySubscriberId]);

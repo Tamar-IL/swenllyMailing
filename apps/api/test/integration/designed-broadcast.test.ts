@@ -139,6 +139,44 @@ describe('designed messages, end to end', () => {
     assert.equal((await get('/api/design-gallery/preview?key=sale-week', s)).statusCode, 200);
   });
 
+  it('sample words left in stop the send, acknowledged or not; a template with them is saved', async () => {
+    const blocks = [{ type: 'prices', title: 'מחירון', rows: [{ name: 'שם הפריט', note: '', price: '00 ₪' }, { name: 'חלה', note: '', price: '00 ₪' }] }, text('לשאלות: מספר הטלפון שלכם')];
+    const d = await draft({ subject: 'לא מוכן', design: { blocks } });
+    const lint = (await post<{ sendable: boolean; blocking: { rule: string; detail: { samples: string[]; places: number } }[] }>(`/api/broadcasts/${d.id}/lint`)).body;
+    assert.equal(lint.sendable, false);
+    assert.deepEqual(lint.blocking.map((x) => [x.rule, x.detail.places, x.detail.samples]), [['L-15', 4, ['שם הפריט', '00 ₪', 'לשאלות: מספר הטלפון שלכם']]]);
+    await post(`/api/broadcasts/${d.id}/acknowledge-warnings`, { contentDigest: (await review(d.id)).contentDigest });
+    const refused = await send(d.id);
+    assert.equal(refused.body.ok, false); assert.equal(refused.body.reason, 'lint_blocking');
+    await t.app.worker.drain();
+    assert.equal(got('a@reader.example', 'לא מוכן').length, 0);
+    const saved = await post<{ template: { id: string }; warnings: { rule: string }[] }>('/api/templates', { name: 'מחירון', subject: 'מחירון', design: { blocks } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body)); assert.deepEqual(saved.body.warnings.map((w) => w.rule), ['L-15']);
+    const full = await api(t, s, 'PATCH', `/api/broadcasts/${d.id}`, { design: { blocks: [{ type: 'prices', title: 'מחירון', rows: [{ name: 'חלה', note: '', price: '100 ₪' }] }, text('לשאלות: 03 616 00 00')] } });
+    assert.equal(full.status, 200); assert.equal((await send(d.id)).body.ok, true);
+  });
+
+  it('a template on screen is drawn before it is saved: by the same renderer, for whoever handed it over, and nothing is stored', async () => {
+    const count = async () => (await t.db.withTenant(shop.id, (tx) => tx.query<{ n: number }>(`SELECT (SELECT count(*) FROM templates)::int + (SELECT count(*) FROM broadcasts)::int AS n`))).rows[0]!.n;
+    const before = await count();
+    const made = await post<{ id: string; bodyText: string }>('/api/design/preview', { subject: 'נושא', design: { palette: 'teal', blocks: [{ type: 'hero', title: 'עוד לא נשמר' }, text('שלום {שם|לקוח יקר}')] } });
+    assert.equal(made.status, 200, JSON.stringify(made.body)); assert.match(made.body.bodyText, /עוד לא נשמר/); assert.equal(await count(), before);
+    const get = (who: Session, q = '') => t.app.http.inject({ method: 'GET', url: `/api/design/preview?id=${made.body.id}${q}`, headers: { cookie: who.cookie } });
+    const r = await get(s);
+    assert.equal(r.statusCode, 200); assert.match(r.body, /עוד לא נשמר/); assert.match(r.body, /ישראל/); assert.match(String(r.headers['content-security-policy']), /default-src 'none'.*sandbox/);
+    assert.match((await get(s, '&name=')).body, /לקוח יקר/);
+    assert.equal((await get(os)).statusCode, 404, 'another business');
+    for (const bad of [{ blocks: [{ type: 'html', html: '<b>' }] }, { blocks: [text('א', { groupId: vip, mode: 'in' })] }, null]) assert.equal((await post('/api/design/preview', { subject: 'א', design: bad })).status, 400);
+  });
+
+  it('every preview says its unsubscribe address is an example; a real message has a real one', async () => {
+    const d = await draft({ design: { blocks: [text('תוכן')] } });
+    const made = await post<{ id: string }>('/api/design/preview', { subject: 'א', design: { blocks: [text('תוכן')] } });
+    const seen = await Promise.all([`/api/broadcasts/${d.id}/preview`, `/api/design/preview?id=${made.body.id}`, '/api/design-gallery/preview?key=price-list'].map(async (url) => (await t.app.http.inject({ method: 'GET', url, headers: { cookie: s.cookie } })).body));
+    seen.push((await api<{ footerPreview: string }>(t, s, 'GET', '/api/templates')).body.footerPreview);
+    for (const page of seen) { assert.match(page, /\+unsub-example@/); assert.match(page, /כתובת לדוגמה/); assert.doesNotMatch(page, /unsub-a{5}/); }
+  });
+
   it('duplicate copies the whole message into a new draft; a sent one can go to whoever missed it', async () => {
     const d = await draft({ subject: 'לכולם', design: { palette: 'plum', blocks: [text('תוכן')] } });
     assert.equal((await post(`/api/broadcasts/${d.id}/resend-missed`)).status, 409, 'a draft has missed nobody yet');

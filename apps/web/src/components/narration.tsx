@@ -239,6 +239,8 @@ export type LintItem = {
   fix: string;
   /** Where the fix is made, when that is another screen. */
   to?: string;
+  /** L-15: the words left over from a ready design, each a way to its place in the editor. */
+  samples?: string[];
 };
 
 /**
@@ -250,7 +252,8 @@ export type LintItem = {
  */
 export function findingToLintItem(finding: LintFinding): LintItem {
   const own = he.lintWords(finding);
-  const at = finding.rule === 'L-10' ? { to: SENDER_DETAILS } : {};
+  const at = finding.rule === 'L-10' ? { to: SENDER_DETAILS }
+    : finding.rule === 'L-15' && Array.isArray(finding.detail?.['samples']) ? { samples: finding.detail['samples'].map(String) } : {};
   if (own) return { id: finding.rule, severity: finding.severity, ...own, ...at };
   const parts = finding.message.split(' · ');
   return {
@@ -263,6 +266,15 @@ export function findingToLintItem(finding: LintFinding): LintItem {
   };
 }
 
+/** The forgotten sample words, each a button to the block it stands in. */
+export function SampleLinks({ samples, onSample }: { samples: string[]; onSample: (words: string) => void }) {
+  return (
+    <span className="strip-actions" role="group" aria-label={he.composer.samplesGo}>
+      {samples.map((s) => <button key={s} type="button" className="btn btn--secondary btn--sm" dir="auto" onClick={() => onSample(s)}>{s}</button>)}
+    </span>
+  );
+}
+
 /**
  * Two severities ask something of the owner (§4.12). The third, `info`, only says something: it is
  * listed last, never counted, and never asks for the acknowledgement.
@@ -273,9 +285,10 @@ export function findingToLintItem(finding: LintFinding): LintItem {
  * Blocking items always sort above warnings, and the panel opens scrolled to the first one.
  */
 export function LintBar({
-  items, acknowledged, onAcknowledge, note = null,
+  items, acknowledged, onAcknowledge, note = null, onSample,
 }: { items: LintItem[]; acknowledged: boolean; onAcknowledge: (next: boolean) => void;
-  /** Said instead of "passed" while nothing has been checked yet. */ note?: string | null }) {
+  /** Said instead of "passed" while nothing has been checked yet. */ note?: string | null;
+  /** Opens the block that has these words. */ onSample?: ((words: string) => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const blocking = items.filter((i) => i.severity === 'block');
   const warnings = items.filter((i) => i.severity === 'warn');
@@ -327,6 +340,7 @@ export function LintBar({
                 </p>
                 <p className="lint-item__why">{item.why}</p>
                 <p className="lint-item__fix">{item.to ? <Link to={item.to}>{item.fix}</Link> : item.fix}</p>
+                {item.samples && onSample ? <SampleLinks samples={item.samples} onSample={onSample} /> : null}
               </li>
             ))}
           </ul>

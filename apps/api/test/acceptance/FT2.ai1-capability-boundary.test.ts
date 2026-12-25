@@ -147,6 +147,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'POST /api/broadcasts/:id/send-lock': ['sendLock'],
   // Writes nothing itself (it answers with blocks); the row its answer is saved to is the owner's draft.
   'POST /api/design/from-text': ['insertScheduled'],
+  'POST /api/design/preview': ['templateOwnerCreate'],
   'POST /api/files': ['files'],
   'POST /api/files/:id/approve': ['files'],
   'POST /api/group-rules/preview': ['groupRule'],

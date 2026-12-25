@@ -38,6 +38,8 @@ import { readConfig } from '../preferences/config.ts';
 import { LIVE_IDENTITY_SQL, type ApprovedIdentity } from '../tenant/approvedIdentity.ts';
 import { countHandedOver } from './received.ts';
 import type { EmailDesign } from '../design/model.ts';
+import { EXAMPLE_ADDRESS_HE } from '../../i18n/writing.he.ts';
+import { inboundAddress } from '../tenant/senderIdentity.ts';
 import { conditionalFacts, designLintHtml } from '../design/content.ts';
 import { knownGroups, prepareDesign, surroundingsOf } from '../design/service.ts';
 import { knownFieldKeys } from '../people/fields.ts';
@@ -396,6 +398,15 @@ export function footerFor(
   });
 }
 
+/**
+ * The footer as a screen shows it, before there is a reader: the address says it is an example, and says so beside it. Only
+ * for eyes: the lint reads the footer with a token of the real shape, and a message is never sent with this one.
+ */
+export function exampleFooter(tenant: TenantRow, config: ComposeConfig): string {
+  const address = inboundAddress(tenant.slug, config.platformMailDomain, { kind: 'unsub', token: 'example' });
+  return footerFor(tenant, config, { unsubscribeToken: 'example', consentAt: null }).replace(address, () => `${address} ${EXAMPLE_ADDRESS_HE}`);
+}
+
 export type LintOutcome = LintResult & {
   /** AC-B6, as three separate facts because the schema stores them as three columns. */
   labelling: { advertisingLabel: boolean; senderIdentification: boolean; optoutInstructions: boolean };
@@ -421,6 +432,8 @@ export async function runLint(
     bodyText: broadcast.bodyText,
     // The HTML that will go out, not a stored copy of it: what is linted is what is rendered.
     designed: broadcast.design !== null,
+    // A list that is already fixed goes on with the text it was approved with: nobody can edit that any more.
+    samplesAllowed: broadcast.isSelfTest || broadcast.materializedAt !== null,
     unfinished: broadcast.unfinishedCount || (broadcast.bodyText.trim() === '' && broadcast.design === null ? 0 : null),
     bodyHtml: broadcast.design ? designLintHtml(broadcast.design, around) : broadcast.bodyHtml,
     replyAddress: around.replyAddress,

@@ -5,7 +5,7 @@
  */
 import { IconLock } from './icons.tsx';
 import { InfoStrip } from './status.tsx';
-import { findingToLintItem } from './narration.tsx';
+import { findingToLintItem, SampleLinks } from './narration.tsx';
 import { designRefusal } from './designer/designErrors.ts';
 import { main as he } from '../i18n/index.ts';
 import { ApiError, type LintFinding } from '../lib/api.ts';
@@ -47,7 +47,7 @@ export function templateRefusal(err: unknown): TemplateRefusal {
   return { ...base, text: fallbackMessage(err, he.tmpl.saveFailed) };
 }
 
-export function FindingList({ findings, title }: { findings: LintFinding[]; title: string }) {
+export function FindingList({ findings, title, onSample }: { findings: LintFinding[]; title: string; onSample?: ((words: string) => void) | undefined }) {
   if (findings.length === 0) return null;
   return (
     <div>
@@ -58,6 +58,7 @@ export function FindingList({ findings, title }: { findings: LintFinding[]; titl
           return (
             <li key={`${f.rule}-${i}`}>
               {item.what}{item.why ? ` ${item.why}` : ''}{item.fix ? ` ${item.fix}` : ''}
+              {item.samples && onSample ? <SampleLinks samples={item.samples} onSample={onSample} /> : null}
             </li>
           );
         })}

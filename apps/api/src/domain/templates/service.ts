@@ -21,7 +21,7 @@ import { NulInTextError, normaliseText } from '../import/decode.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
 import type { TenantRow } from '../tenant/resolveAddress.ts';
 import { broadcastSettings } from '../tenant/settings.ts';
-import { applyAdvertisingLabel, createDraft, footerFor, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
+import { applyAdvertisingLabel, createDraft, exampleFooter, footerFor, type BroadcastRow, type ComposeConfig } from '../broadcast/compose.ts';
 import { designLintHtml } from '../design/content.ts';
 import type { EmailDesign } from '../design/model.ts';
 import { prepareDesign, surroundingsOf } from '../design/service.ts';
@@ -97,8 +97,7 @@ export async function getTemplate(tx: Tx, tenantId: string, id: string, opts: { 
 }
 
 /** The locked footer a template will be surrounded by, for the editor's read-only preview. */
-export const footerPreview = (tenant: TenantRow, config: ComposeConfig): string =>
-  footerFor(tenant, config, { unsubscribeToken: LINT_PREVIEW_TOKEN, consentAt: null });
+export const footerPreview = exampleFooter;
 
 function cleanText(v: unknown, field: string, max: number, opts: { trim: boolean }): string {
   if (typeof v !== 'string') throw new TemplateError(400, `${field}_required`);
@@ -127,9 +126,9 @@ async function checkContent(tx: Tx, tenant: TenantRow, config: ComposeConfig, ra
   const result = lintBroadcast({
     // The composer applies the advertising label to a draft's subject; lint what a draft would carry.
     subject: applyAdvertisingLabel(c.subject, settings.advertisingLabel), bodyText: c.bodyText,
-    designed: c.design !== null, bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
+    designed: c.design !== null, samplesAllowed: true, bodyHtml: c.design ? designLintHtml(c.design, around) : null, replyAddress: around.replyAddress,
     attachmentBytes: [], advertisingLabelRequired: settings.advertisingLabel,
-    senderIdentification: settings.senderIdentification, footerText: footerPreview(tenant, config),
+    senderIdentification: settings.senderIdentification, footerText: footerFor(tenant, config, { unsubscribeToken: LINT_PREVIEW_TOKEN, consentAt: null }),
     linkAllowlist: config.linkAllowlist, attachmentMaxBytes: config.attachmentMaxBytes, fieldKeys: await knownFieldKeys(tx, tenant.id),
   });
   if (!result.sendable) {

@@ -2,7 +2,7 @@
  * apps/web/src/pages/TemplateEditor.tsx — `/broadcasts/templates/new` and `/:id` (doc 21 §9.4,
  * visual 23 §7.5): designed blocks (without files or group conditions) or plain text. In the text form
  * the footer every send appends is shown as a LOCKED block outside the editable body; a designed
- * template shows it inside the server's own preview, which updates when the template is saved.
+ * template shows it inside the server's own preview, which follows the editing before anything is saved.
  *
  * Save is the lint gate (PRD): the server refuses a template that carries a file block, the
  * opt-out line, the label or the sender identity, or that has a blocking lint finding, and each of
@@ -19,7 +19,7 @@ import {
   FindingList, LockedFooter, RefusalStrip, templateRefusal, type TemplateRefusal,
 } from '../components/templateParts.tsx';
 import { LeaveGuard } from '../components/LeaveGuard.tsx';
-import { DesignEditor } from '../components/designer/DesignEditor.tsx';
+import { DesignEditor, type Jump } from '../components/designer/DesignEditor.tsx';
 import { designRefusal, type DesignRefusal } from '../components/designer/designErrors.ts';
 import { GalleryDialog } from '../components/designer/GalleryDialog.tsx';
 import { ModeChoice, type Mode } from '../components/designer/ModeChoice.tsx';
@@ -51,6 +51,7 @@ export function TemplateEditorScreen() {
   const { look } = useBrand();
   const design = history.design;
   const [refused, setRefused] = useState<DesignRefusal | null>(null);
+  const [jump, setJump] = useState<Jump | null>(null);
   // `?designs=1`: "a template from a ready design" on the list of templates.
   const [params] = useSearchParams();
   const [galleryOpen, setGalleryOpen] = useState(isNew && params.get('designs') !== null);
@@ -216,18 +217,18 @@ export function TemplateEditorScreen() {
         ) : (
           <div className="studio studio--template" data-pane="both">
             <div className="studio__edit">
-              <DesignEditor history={history} groups={[]} errors={refused?.blocks ?? {}} templateMode onOpenGallery={() => setGalleryOpen(true)} />
+              <DesignEditor history={history} groups={[]} errors={refused?.blocks ?? {}} templateMode jump={jump} onOpenGallery={() => setGalleryOpen(true)} />
             </div>
             <div className="studio__preview">
               <PreviewPane
                 base={t?.design ? `/api/templates/${t.id}/preview` : null} version={t?.contentVersion ?? 0}
                 design={design} bodyText={t?.design ? t.bodyText : designText(design)} groups={[]}
-                note={dirty ? heD.preview.templateStale : null}
+                unsaved={contentDirty || !t?.design ? { subject } : null}
               />
             </div>
           </div>
         )}
-        {mode === 'designed' && !t?.design ? <LockedFooter text={loaded?.footerPreview ?? newCtx?.footerPreview ?? null} /> : null}
+        {mode === 'designed' && !t?.design && (design?.blocks.length ?? 0) === 0 ? <LockedFooter text={loaded?.footerPreview ?? newCtx?.footerPreview ?? null} /> : null}
 
         {notice ? <InfoStrip><p role="status">{notice}</p></InfoStrip> : null}
         {refusal ? (
@@ -246,7 +247,7 @@ export function TemplateEditorScreen() {
             ) : null}
           </>
         ) : null}
-        {t && t.lintFindings.length > 0 && !refusal ? <FindingList findings={t.lintFindings} title={he.tmpl.findingsWarnings} /> : null}
+        {t && t.lintFindings.length > 0 && !refusal ? <FindingList findings={t.lintFindings} title={he.tmpl.findingsWarnings} onSample={mode === 'designed' ? (text) => setJump((j) => ({ text, n: (j?.n ?? 0) + 1 })) : undefined} /> : null}
         <p className="footnote">{he.tmpl.lintFooter}</p>
 
         <div className="editor-actions">

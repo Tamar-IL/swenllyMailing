@@ -25,11 +25,11 @@
 import {
   anySwenllyTokenPattern, findLanePlaceholders, isWellFormedPlaceholder, lanePlaceholderPattern,
 } from '../delivery/placeholder.ts';
-import { sampleWordsIn } from '../design/gallery.ts';
+import { sampleSpots } from '../design/gallery.ts';
 import { PICTURE_WORDS, REPLY_LINE, WORDS } from '../design/words.ts';
 import { fieldsWithoutFallback, NOBODY, personalise, unknownFields } from '../design/personalize.ts';
 import { LINT_FIELDS_HE } from '../../i18n/people.he.ts';
-import { LINT_UNFINISHED_HE } from '../../i18n/writing.he.ts';
+import { LINT_SAMPLES_HE, LINT_UNFINISHED_HE } from '../../i18n/writing.he.ts';
 
 /** `info` is said once and asks for nothing: it is in `findings`, never in `warnings` or `blocking`. */
 export type LintSeverity = 'block' | 'warn' | 'info';
@@ -58,6 +58,8 @@ export type LintInput = {
   bodyHtml?: string | null;
   /** `bodyHtml` was rendered by `domain/design/render.ts` from blocks, not written by anyone. */
   designed?: boolean;
+  /** Sample words of a ready design are only pointed at (L-15): a template keeps them on purpose, and a test shows them to the owner. */
+  samplesAllowed?: boolean;
   /** Byte sizes of anything physically attached to the broadcast (L-07). */
   attachmentBytes?: readonly number[];
   /** AC-B6: is the `[פרסומת]` subject prefix required for this tenant (Settings §2.9 A)? */
@@ -519,10 +521,13 @@ const RULES: Rule[] = [
   },
   {
     id: 'L-15',
-    // A ready-made design is sent as it stands more easily than an empty page is.
-    severity: 'warn',
-    check: (i) => { const found = i.designed ? sampleWordsIn(i.bodyText) : []; return found.length === 0 ? null : { samples: found }; },
-    message: (d) => `נשארו בהודעה מילים לדוגמה מהעיצוב המוכן: "${(d['samples'] as string[])[0]}". · הנמענים יקבלו אותן כמו שהן. · החליפו אותן, או מחקו את הקטע.`,
+    // A ready-made design is sent as it stands more easily than an empty page is, and nobody means to mail `שם הפריט`.
+    severity: (d) => (d['certain'] === true ? 'block' : 'warn'),
+    check: (i) => {
+      const { samples, places, certain } = i.designed ? sampleSpots(i.bodyText) : { samples: [], places: 0, certain: false };
+      return places === 0 ? null : { samples, places, certain: certain && i.samplesAllowed !== true };
+    },
+    message: (d) => LINT_SAMPLES_HE(d['samples'] as string[], d['places'] as number, d['certain'] === true),
   },
   {
     id: 'L-16',

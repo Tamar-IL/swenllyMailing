@@ -31,6 +31,7 @@ API (all session, writes owner only):
 | `GET /api/templates/:id/preview`, `GET /api/design-gallery/preview?key=` | same document |
 | `GET /api/design-gallery` | the ready designs as a list: name, topic, subject, search words, no design |
 | `GET /api/design-gallery/item?key=` | one of them with its design, also in the owner's brand when there is one |
+| `POST /api/design/preview` `{subject, design}` → `{id, bodyText}`, `GET /api/design/preview?id=` | a template on screen before it is saved. Checked like a saved one, kept in this process's memory for half an hour for the person who sent it, stored nowhere. A second web process does not share it |
 | `POST /api/design/from-text` `{subject, bodyText, palette?}` | `{design}`; deterministic, no model, stores nothing |
 | `POST/PATCH /api/templates` | accept `design` |
 | Errors 400 | `design_invalid {path, problem}`, `design_file_not_found`, `design_file_unavailable`, `design_group_not_found`, `design_too_long`, `template_has_file_block`, `template_has_condition` |
@@ -221,7 +222,7 @@ Loosening the detector means accepting that a number written as prices could pas
 
 ## 7. Lint added here
 
-L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB warns and over 96 KB blocks (Gmail cuts at about 102 KB, footer included, and the way out with it). Merge fields are linted
+L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a ready design left in: every one is counted and listed, and a real send is blocked (a template, a test, a list already fixed, and words only the first fifteen designs had, are warned); L-16 HTML over 90 KB warns and over 96 KB blocks (Gmail cuts at about 102 KB, footer included, and the way out with it). Merge fields are linted
 both as typed and as a reader with no name gets them. L-04 accepts a button only in our own renderer's output, with its whole address printed.
 
 ## 8. Rolling it out

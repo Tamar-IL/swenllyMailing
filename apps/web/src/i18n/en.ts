@@ -267,6 +267,7 @@ export const composer = {
   lintTitle: 'Filter check',
   lintClean: 'Filter check passed',
   lintShow: 'Show',
+  samplesGo: 'Go to the sample words in the editor',
   lintHide: 'Close',
   lintBlocking: { one: '1 blocker', two: '2 blockers', many: '{n} blockers' },
   lintWarnings: { one: '1 warning', two: '2 warnings', many: '{n} warnings' },
@@ -346,7 +347,14 @@ export const lintWords = (f: { rule: string; detail?: Record<string, unknown> })
         : own(`The field ${field} stays empty for readers with no value recorded.`, 'Their sentence will look unfinished.', `Add fallback words after a vertical bar, for example ${field.replace(/\s*\|?\s*\}$/, '|…}')}.`);
     }
     case 'L-14': return d['reason'] === 'group_missing' ? lint.groupGone : lint.onlyConditional;
-    case 'L-15': return own(`Sample words from the ready-made design are still in the email: “${list('samples')[0] ?? ''}”.`, 'Readers would get them as they are.', 'Replace them, or delete that part.');
+    case 'L-15': {
+      const samples = list('samples'), places = Number(d['places'] ?? samples.length), more = samples.length - 8;
+      const named = `${samples.slice(0, 8).map((x) => `“\u2068${x}\u2069”`).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+      const what = `${places === 1 ? 'One place still has' : `${places} places still have`} sample words from the ready-made design: ${named}.`;
+      return d['certain'] === true
+        ? own(what, 'Readers would get them as they are, so the email can’t be sent like this.', 'Replace them, or delete that part. If these really are your words, write them a little differently.')
+        : own(what, 'Readers would get them as they are.', 'Replace them, or delete that part.');
+    }
     case 'L-16': return d['tooLong'] === true
       ? own('The email is too long to be sent like this.', 'Some inboxes would cut off its end, and the unsubscribe instructions wouldn’t be seen.', 'Shorten it, or split it into two emails.')
       : own('The email is very long.', 'Some inboxes cut it in the middle, so the end and the unsubscribe instructions aren’t seen.', 'Shorten it, or split it into two emails.');

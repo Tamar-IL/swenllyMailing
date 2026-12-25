@@ -76,6 +76,7 @@ export const editor = {
   removed: (name: string) => `נמחק: ${name}.`,
   undoRemove: 'ביטול המחיקה',
   duplicated: 'החלק שוכפל.',
+  wordsGone: 'המילים האלה כבר לא בעיצוב.',
   undo: 'ביטול',
   redo: 'ביצוע מחדש',
   toolbarHistory: 'ביטול וביצוע מחדש',
@@ -255,7 +256,7 @@ export const preview = {
   textEmpty: 'אין עדיין טקסט.',
   textCaption: 'כך נראית ההודעה למי שתוכנת הדואר שלו מציגה טקסט בלבד.',
   updating: 'מעדכנים את התצוגה…',
-  templateStale: 'התצוגה מתעדכנת אחרי שמירה.',
+  liveFailed: 'לא הצלחנו להציג את השינוי האחרון. העריכה שלכם לא נפגעה.',
 };
 
 export const gallery = {
@@ -271,7 +272,9 @@ export const gallery = {
   sort: 'סדר',
   sorts: { suggested: 'מומלצים קודם', name: 'לפי שם', short: 'הקצרים קודם' },
   count: { one: 'עיצוב אחד', many: (n: number) => `${n} עיצובים` },
-  none: 'לא נמצא עיצוב כזה. נסו מילה אחרת או נושא אחר.',
+  none: 'לא נמצאה תבנית כזאת. נסו מילה אחרת.',
+  near: (search: string) => `אין עיצוב שמתאים בדיוק ל"${search}". אלה הקרובים ביותר:`,
+  nothing: (search: string) => `לא מצאנו עיצוב ל"${search}". אלה כל העיצובים, ואפשר לבחור נושא למעלה:`,
   clear: 'ניקוי החיפוש',
   view: (n: string) => `תצוגה של ${n}`,
   subject: 'נושא מוצע',

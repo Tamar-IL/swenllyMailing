@@ -1,0 +1,28 @@
+.showcase { max-width: 960px; margin: auto; padding: 14px 0 60px; }
+.showcase > section { padding: 26px 0 32px; border-bottom: 1px solid var(--line); }
+.showcase > section > h2 { font-size: var(--text-17); margin-bottom: 4px; }
+.showcase > section > :is(p, h2:not(:has(+ p))) { margin-bottom: 18px; }
+.showcase code { font: var(--text-12) var(--font-code); color: var(--text-muted); }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px 10px; margin-bottom: 22px; }
+.swatches h3 { grid-column: 1 / -1; }
+.swatches i { display: block; height: 40px; border-radius: var(--r-field); border: 1px solid var(--line-soft); margin-bottom: 5px; }
+.typeRow { display: flex; align-items: baseline; gap: 22px; padding: 8px 0; }
+.typeRow code { width: 74px; flex: none; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 16px 12px; margin-bottom: 26px; }
+.boxes i { display: block; height: 44px; margin-bottom: 7px; background: var(--surface-sunken); border: 1px solid var(--line); max-width: 104px; }
+.boxes .space { height: 14px; background: var(--mint); border: 0; }
+.boxes .lift { background: var(--surface); border-radius: var(--r-pop); border-color: var(--line-soft); }
+.icons { display: grid; grid-template-columns: repeat(auto-fill, 44px); }
+.icons span { height: 44px; display: grid; place-items: center; border-radius: var(--r-control); }
+.icons span:hover { background: var(--fill-hover); }
+.matrix { display: grid; grid-template-columns: 86px repeat(5, minmax(96px, 1fr)); gap: 13px 8px; align-items: center; justify-items: start; overflow-x: auto; padding: 4px; }
+.specs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 26px 30px; }
+.spec { min-width: 0; }
+.spec > small { display: block; font-size: var(--text-12); color: var(--text-subtle); margin-bottom: 9px; }
+.spec > div { display: grid; gap: 9px; justify-items: start; }
+.spec > div > :is(.field, .select, .search, .sTabs, .progress, .note, .skeleton, .drop, .calendar, .pasteBox) { width: 100%; }
+.spec .state { padding: 22px 0; }
+.spec .skeleton > div { width: 100%; }
+.wideSpec { grid-column: 1 / -1; }
+.pasteBox.small { height: 74px; }
+.wrapRow { flex-wrap: wrap; }

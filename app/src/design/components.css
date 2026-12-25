@@ -10,7 +10,7 @@
 .select[aria-expanded=true] { border-color: var(--line-focus); box-shadow: 0 0 0 2px var(--focus-halo); }
 .select[aria-invalid=true] { border-color: var(--danger); }
 .select .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.select .grow[dir=ltr] { text-align: right; }
+.select .grow[dir=ltr] { text-align: end; }
 .select svg { width: 15px; height: 15px; color: var(--text-subtle); transition: transform var(--t); }
 .select[aria-expanded=true] svg { transform: rotate(180deg); }
 .sBody .select { height: var(--control-s); padding: 6px 10px; border-color: var(--line-solid); }
@@ -22,7 +22,7 @@
 .options button:hover { background: none; }
 .options button.on { background: var(--fill-soft); }
 .options button:active { transform: none; }
-.options .grow[dir=ltr] { text-align: right; }
+.options .grow[dir=ltr] { text-align: end; }
 .options small { font-size: var(--text-12); }
 .options svg { width: 15px; height: 15px; }
 .options .none { font-size: var(--text-13); padding: 12px 10px; color: var(--text-subtle); }
@@ -41,7 +41,7 @@ input[role=switch]:checked::before { transform: translateX(-13px); background: v
 
 /* Checkbox and radio: a drawn mark over a real input, with a 36px target. */
 .check, .radio { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-size: var(--text-14); position: relative; min-height: var(--control-s); }
-.check input, .radio input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.check input, .radio input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; z-index: 1; }
 .check i, .radio i { display: grid; place-items: center; width: 17px; height: 17px; flex: none; border: 1.5px solid var(--line-control); border-radius: var(--r-tag); background: var(--surface); transition: var(--t-fast); }
 .check svg { width: 12px; height: 12px; stroke-width: 3; color: var(--lime); opacity: 0; }
 .check:hover i, .radio:hover i { border-color: var(--line-focus); }
@@ -74,7 +74,7 @@ input[role=switch]:checked::before { transform: translateX(-13px); background: v
 .field > label { font-size: var(--text-13); color: var(--text-label); }
 .field > input { margin: 0; font-size: var(--text-14); }
 .field > small { font-size: var(--text-12); line-height: 1.6; }
-.field input[dir=ltr], .inlineBox input[dir=ltr] { text-align: right; }
+.field input[dir=ltr], .inlineBox input[dir=ltr] { text-align: end; }
 .error, .field > small.error { color: var(--danger); }
 input[aria-invalid=true] { border-color: var(--danger); }
 .stack { display: grid; gap: 16px; }
@@ -151,7 +151,7 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .days [aria-pressed=true] { background: var(--pine); color: var(--text-inverse); font-weight: 700; }
 
 .float hr { border: 0; border-top: 1px solid var(--line-soft); margin: 5px 8px; }
-.float.pickerPop { width: 236px; padding: 8px 6px; max-height: min(430px, 80dvh); }
+.float.pickerPop { width: 236px; padding: 8px 6px; max-height: 82dvh; }
 .picker .check, .filterPop .radio { display: flex; padding: 0 10px; border-radius: var(--r-field); }
 .picker .check:hover, .filterPop .radio:hover { background: var(--fill-row); }
 .picker form { display: flex; align-items: center; margin-top: 6px; padding: 6px 4px 0 10px; border-top: 1px solid var(--line-soft); }
@@ -169,6 +169,8 @@ legend, h3 { font-size: var(--text-12); font-weight: 400; color: var(--text-subt
   .search { flex: 1; width: auto; height: var(--control); }
   .search input, .field > input, .inlineBox input, .picker form input { font-size: var(--text-16); } /* below 16px, iOS zooms the page on focus */
   .inline svg { opacity: .7; }
+  .note .link { padding: 9px 8px; }
+  .note button:last-child:not(.link) { padding: 11px; margin-inline-end: -7px; }
   .chip, .toggle, .chipAdd { min-height: 36px; }
   .days button { width: 42px; height: 40px; }
   .picker .check, .filterPop .radio { min-height: 42px; }

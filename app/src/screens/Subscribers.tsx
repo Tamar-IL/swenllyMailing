@@ -18,19 +18,18 @@ const kept: { filter: ops.Filter; sort: { key: 'joined' | 'name'; up: boolean };
 export const showPending = () => { kept.filter = { view: 'pending', q: '', group: '', source: '' }; navigate('subscribers') }
 
 /* Group assignment, shared by the bulk bar and the detail panel */
-function GroupPicker({ ids, close }: { ids: string[]; close: () => void }) {
-  const { db } = useData(), chosen = db.subscribers.filter((s) => ids.includes(s.id)), [name, setName] = useState(''), [error, setError] = useState<string>()
+function GroupPicker({ ids }: { ids: string[] }) {
+  const { db } = useData(), set = useMemo(() => new Set(ids), [ids]), chosen = db.subscribers.filter((s) => set.has(s.id)), [name, setName] = useState(''), [error, setError] = useState<string>()
   const create = () => { const bad = ops.nameError(db, name); if (bad) return setError(bad); const g = ops.createGroup(db, name); commit(ops.setGroup(g.db, ids, g.id, true)); setName('') }
   return (
     <div className="picker">
       {db.groups.map((g) => { const n = chosen.filter((s) => s.groups.includes(g.id)).length; return <Checkbox key={g.id} checked={n === chosen.length} mixed={n > 0 && n < chosen.length} onChange={(on) => commit(ops.setGroup(current(), ids, g.id, on))}>{g.name}</Checkbox> })}
       <form onSubmit={(e) => { e.preventDefault(); create() }}><input value={name} placeholder="קבוצה חדשה" aria-label="שם לקבוצה חדשה" maxLength={40} aria-invalid={!!error} onChange={(e) => { setName(e.target.value); setError(undefined) }} /><IconButton type="submit" icon="plus" label="יצירת קבוצה והוספה" /></form>
       {error && <small className="error" role="alert">{error}</small>}
-      <button type="button" className="visuallyHidden" onClick={close}>סגירה</button>
     </div>
   )
 }
-const pickGroups = (el: HTMLElement, ids: string[]) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <GroupPicker ids={ids} close={closePop} /> }))
+const pickGroups = (el: HTMLElement, ids: string[]) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <GroupPicker ids={ids} /> }))
 
 function GroupManager() {
   const { db } = useData(), [name, setName] = useState(''), [error, setError] = useState<string>(), [removing, setRemoving] = useState('')
@@ -40,7 +39,7 @@ function GroupManager() {
       <div className="groupList">{db.groups.map((g) => {
         const planned = db.campaigns.filter((c) => c.audience === g.id && c.status === 'scheduled').length
         return removing === g.id
-          ? <div key={g.id} className="ask"><span className="grow">למחוק את ״{g.name}״? המנויים יישארו ברשימה{planned ? `, ו${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `־${planned} דיוורים מתוזמנים יחזרו`} לטיוטה` : ''}.</span><Button onClick={() => setRemoving('')}>ביטול</Button><Button cls="red" onClick={() => { commit(ops.deleteGroup(db, g.id)); setRemoving('') }}>מחיקה</Button></div>
+          ? <div key={g.id} className="ask"><span className="grow">למחוק את ״{g.name}״? המנויים יישארו ברשימה{planned ? `, ו${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `־${planned} דיוורים מתוזמנים יחזרו`} לטיוטה` : ''}.</span><span className="row"><Button onClick={() => setRemoving('')}>ביטול</Button><Button cls="red" onClick={() => { commit(ops.deleteGroup(db, g.id)); setRemoving('') }}>מחיקה</Button></span></div>
           : <div key={g.id}><InlineEdit value={g.name} label="שם הקבוצה" validate={(v) => ops.nameError(db, v, g.id)} onSave={(v) => commit(ops.renameGroup(db, g.id, v))} /><small>{people(db.subscribers.filter((s) => s.groups.includes(g.id) && s.status === 'active').length)}</small><IconButton icon="trash" label={`מחיקת ${g.name}`} onClick={() => setRemoving(g.id)} /></div>
       })}{!db.groups.length && <p>קבוצה עוזרת לכתוב רק למי שהנושא נוגע לו.</p>}</div>
       <form className="addLine" onSubmit={(e) => { e.preventDefault(); create() }}><input data-autofocus="" value={name} placeholder="שם לקבוצה חדשה" aria-label="שם לקבוצה חדשה" maxLength={40} aria-invalid={!!error} onChange={(e) => { setName(e.target.value); setError(undefined) }} /><Button type="submit" cls="dark">יצירה</Button></form>
@@ -55,7 +54,7 @@ function AddOne() {
   const go = () => {
     const r = ops.addSubscriber(db, { email, name, groups })
     if ('error' in r) return setError(r.error)
-    closeDialog(); commit(r.db, 'נוסף לרשימת הממתינים. בקשת אישור תישלח לכתובת'); kept.filter = { ...kept.filter, view: 'pending', q: '' }; navigate('subscribers/' + r.id)
+    closeDialog(); commit(r.db, 'נוסף לממתינים לאישור'); kept.filter = { ...kept.filter, view: 'pending', q: '' }; navigate('subscribers/' + r.id)
   }
   return (
     <form className="stack" onSubmit={(e) => { e.preventDefault(); go() }}>
@@ -100,7 +99,7 @@ export function Subscribers() {
     return [...l].sort((a, b) => d * (sort.key === 'joined' ? a.joined.localeCompare(b.joined) : (a.name || a.email).localeCompare(b.name || b.email, 'he')))
   }, [db, filter, sort, onlyTypos, typos])
   const counts = useMemo(() => Object.fromEntries(Object.keys(VIEWS).map((v) => [v, v === 'all' ? db.subscribers.length : db.subscribers.filter((s) => s.status === v).length])), [db])
-  const shown = list.slice(0, limit), open = db.subscribers.find((s) => s.id === id), ids = [...chosen].filter((x) => list.some((s) => s.id === x))
+  const shown = list.slice(0, limit), open = db.subscribers.find((s) => s.id === id), ids = useMemo(() => list.filter((s) => chosen.has(s.id)).map((s) => s.id), [list, chosen])
   const select = (at: number, on: boolean, range: boolean) => {
     const next = new Set(chosen), [a, b] = range && last.current >= 0 ? [Math.min(at, last.current), Math.max(at, last.current)] : [at, at]
     for (const s of list.slice(a, b + 1)) if (on) next.add(s.id); else next.delete(s.id)
@@ -159,7 +158,7 @@ function More({ onSeen }: { onSeen: () => void }) {
 function Detail({ s }: { s: Subscriber }) {
   const { db } = useData(), can = s.status === 'active' || s.status === 'pending', hint = s.status === 'pending' ? suggestion(s.email) : undefined, mails = ops.deliveries(db, s), [all, setAll] = useState(false), close = () => navigate('subscribers')
   const address = (v: string) => {
-    const go = () => { const r = ops.changeAddress(current(), s.id, v); if ('error' in r) toast(r.error); else commit(r.db, 'הכתובת עודכנה. בקשת אישור תישלח לכתובת החדשה', true) }
+    const go = () => { const r = ops.changeAddress(current(), s.id, v); if ('error' in r) toast(r.error); else commit(r.db, 'הכתובת עודכנה וממתינה לאישור', true) }
     if (s.status !== 'active') return go()
     confirmDialog({ title: 'לשנות את הכתובת?', text: 'הכתובת החדשה תצטרך לאשר את ההצטרפות. עד אז לא יישלחו אליה דיוורים.', action: 'שינוי הכתובת', tone: 'dark', run: go })
   }

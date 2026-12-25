@@ -6,7 +6,7 @@ import { importBatch, type Role, type Row } from './importer'
 import type { Sheet } from './parse'
 
 export type Step = 'file' | 'columns' | 'review' | 'confirm' | 'run'
-export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; skipped: Row[] }
+export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; skipped: Row[]; dropped?: boolean }
 export type Job = { step: Step; sheet?: Sheet; header: boolean; roles: Role[]; fixes: Record<number, string | null>; kept: number[]; group: string; origin: string; note: string; agreed: boolean; run?: Run }
 const KEY = 'laiby.import.v1'
 const fresh = (): Job => ({ step: 'file', header: true, roles: [], fixes: {}, kept: [], group: '', origin: '', note: '', agreed: false })
@@ -27,13 +27,12 @@ function setRun(p: Partial<Run>) {
 }
 export function begin(rows: Row[], group: string, source: string, skipped: Row[]) { put({ step: 'run' }); setRun({ rows, done: 0, group, source, at: new Date().toISOString(), state: 'running', skipped }); tick() }
 /** MOCK upload: one batch at a time. `?fail` drops the connection once, at about 40%, to show recovery. */
-let failed = false
 function tick() {
   clearTimeout(timer)
   timer = window.setTimeout(() => {
     const r = job.run
     if (!r || r.state !== 'running') return
-    if (!failed && location.hash.includes('fail') && r.done / r.rows.length > .4) { failed = true; return setRun({ state: 'failed' }) }
+    if (!r.dropped && location.hash.includes('fail') && r.done / r.rows.length > .4) return setRun({ state: 'failed', dropped: true })
     const size = Math.max(12, Math.ceil(r.rows.length / 24)), batch = r.rows.slice(r.done, r.done + size)
     commit(importBatch(db(), batch, r.group, r.source, r.at))
     const done = r.done + batch.length

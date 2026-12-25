@@ -110,9 +110,9 @@ export async function readFile(file: File): Promise<Sheet> {
   return check({ rows, name: file.name })
 }
 export function check(s: Sheet): Sheet {
-  if (!s.rows.length) throw new FileProblem('לא נמצאו שורות בקובץ')
+  if (!s.rows.length) throw new FileProblem('לא נמצאו שורות')
   if (s.rows.length > LIMITS.rows + 1) throw new FileProblem('יש בקובץ יותר מ־50,000 שורות. אפשר לחלק אותו לכמה קבצים')
-  if (!s.rows.some((r) => r.some((c) => c.includes('@')))) throw new FileProblem('לא נמצאו כתובות מייל בקובץ')
+  if (!s.rows.some((r) => r.some((c) => c.includes('@')))) throw new FileProblem('לא נמצאו כתובות מייל')
   const cols = Math.min(LIMITS.cols, s.rows.reduce((m, r) => Math.max(m, r.length), 0))
   return { ...s, rows: s.rows.map((r) => Array.from({ length: cols }, (_, i) => r[i] ?? '')) }
 }

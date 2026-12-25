@@ -5,9 +5,10 @@ import { finder } from './workspace/dialogs'
 import { Workspace } from './workspace/Workspace'
 import { Campaigns } from './screens/Campaigns'
 import { Import } from './screens/Import'
+import { Showcase } from './showcase/Showcase'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { campaigns: Campaigns, subscribers: Subscribers, import: Import }
+const SCREENS: Record<string, () => React.JSX.Element> = { campaigns: Campaigns, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute()

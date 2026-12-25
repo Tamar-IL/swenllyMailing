@@ -129,7 +129,7 @@ export const rules = {
   smartHelp: 'אתם קובעים תנאים, והקבוצה מתעדכנת לפיהם.',
   matchLead: 'אנשים שמתקיימים אצלם',
   matchLabel: 'כמה מהתנאים צריכים להתקיים',
-  match: { all: 'כל התנאים', any: 'לפחות אחד מהתנאים' },
+  match: { all: 'כל התנאים', any: 'לפחות אחד מהתנאים', none: 'אף אחד מהתנאים' },
   condition: 'תנאי {n}',
   kindLabel: 'תנאי',
   opLabel: 'איך',

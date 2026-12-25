@@ -9,6 +9,7 @@ const { MemoryRouter, Route, Routes } = router;
 const hg = await import('../src/i18n/heGrowth.ts');
 const t = await import('../src/i18n/heRules.ts');
 const hp = await import('../src/i18n/hePeople.ts');
+const ac = await import('../src/i18n/heAccount.ts');
 const { SmartGroupsScreen } = await import('../src/pages/SmartGroups.tsx');
 const { SmartGroupPanel } = await import('../src/components/smartGroup.tsx');
 type Group = Parameters<typeof SmartGroupPanel>[0]['group'];
@@ -55,6 +56,31 @@ describe('the smart group builder', () => {
     await waitFor(() => assert.deepEqual(saved(log), { rule: { match: 'any', conditions: [
       { kind: 'set', match: 'all', conditions: [{ kind: 'joined', op: 'within', days: 30 }] }, { kind: 'set', match: 'all', conditions: [{ kind: 'groups', op: 'any', groupIds: [G1, G2] }] },
     ] } }));
+  });
+
+  it('work is not thrown away without asking: Escape, a click beside it and Cancel ask first, and an untouched one just closes', async () => {
+    installFetch(base); const { ui, d } = await openNew();
+    fireEvent.click(d.getByRole('button', { name: he.groups.cancel })); assert.ok(ui.queryByRole('dialog') === null, 'nothing was changed');
+    fireEvent.click((await ui.findAllByRole('button', { name: hp.smart.newSmart }))[0]!);
+    const builder = () => ui.getByRole('dialog', { name: he.groups.createTitle }), question = () => ui.queryByRole('dialog', { name: ac.save.leaveTitle });
+    fireEvent.click(within(builder()).getByRole('button', { name: t.builder.addSet }));
+    const ways = [() => fireEvent.keyDown(document, { key: 'Escape' }), () => fireEvent.mouseDown(builder().parentElement!), () => fireEvent.click(within(builder()).getByRole('button', { name: he.groups.cancel }))];
+    for (const [i, way] of ways.entries()) {
+      way(); assert.ok(question(), `way ${i}`); assert.ok(document.activeElement === within(question()!).getByRole('button', { name: ac.save.stay }));
+      if (i === 0) fireEvent.keyDown(document, { key: 'Escape' }); else fireEvent.click(within(question()!).getByRole('button', { name: ac.save.stay }));
+      assert.ok(question() === null); assert.equal(within(builder()).getAllByRole('region').length, 2, 'as it was');
+    }
+    ways[2]!(); fireEvent.click(within(question()!).getByRole('button', { name: ac.save.leave })); assert.ok(ui.queryByRole('dialog') === null);
+  });
+
+  it('a set of which none may hold is chosen, said and saved', async () => {
+    const log = installFetch(base); const { d } = await openNew();
+    // The sets themselves are joined by "or" or "and" only.
+    fireEvent.click(d.getByRole('button', { name: t.builder.addSet })); assert.equal((d.getByLabelText(t.builder.matchSetsLabel) as HTMLSelectElement).options.length, 2); fireEvent.click(d.getByRole('button', { name: t.builder.removeSetOf(2) }));
+    pick(d.getByLabelText(he.groups.nameLabel), 'בלי'); pick(d.getByLabelText(hg.rules.matchLabel), 'none'); d.getByText(t.builder.matchLeadNone); d.getByText(t.builder.noneNote);
+    await d.findByText('מי ייכנס לקבוצה: לא נכון לגביהם: הצטרפו ב־30 הימים האחרונים.');
+    fireEvent.click(d.getByRole('button', { name: he.groups.create }));
+    await waitFor(() => assert.deepEqual(saved(log), { rule: { match: 'none', conditions: [{ kind: 'joined', op: 'within', days: 30 }] } }));
   });
 
   it('a condition is copied, moved and removed, and the keyboard stays with it', async () => {

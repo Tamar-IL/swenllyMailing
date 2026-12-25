@@ -13,6 +13,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, ErrorState, Loading, Modal, TextField } from './primitives.tsx';
 import { RuleBuilder, draftFromRule, emptyRule, ruleMessage, toRule, type RuleDraft } from './ruleBuilder.tsx';
 import { useStable } from './automation.tsx';
+import { useCloseGuard } from './closeGuard.tsx';
+import { sameDraft } from '../lib/rules.ts';
 import { growth as hg } from '../i18n/index.ts';
 import { InfoStrip } from './status.tsx';
 import { Machine, UserText } from '../lib/bidi.tsx';
@@ -98,14 +100,16 @@ export function CreateGroupDialog({
   const [kind, setKind] = useState<'plain' | 'smart'>('plain');
   const [name, setName] = useState('');
   const [rule, setRule] = useState<RuleDraft>(emptyRule);
+  const [opened, setOpened] = useState<RuleDraft>(rule);
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const close = useStable(onClose);
+  // A name alone is typed again in a second. Conditions are not.
+  const guard = useCloseGuard(open && !sameDraft(rule, opened), useStable(onClose));
 
-  useEffect(() => { if (open) { setKind(start ? 'smart' : startWith); setName(start?.name ?? ''); setRule(start ? draftFromRule(start.rule) : emptyRule()); setTried(false); setError(null); setNameError(null); } }, [open, startWith, start]);
+  useEffect(() => { if (open) { const now = start ? draftFromRule(start.rule) : emptyRule(); setOpened(now); setKind(start ? 'smart' : startWith); setName(start?.name ?? ''); setRule(now); setTried(false); setError(null); setNameError(null); } }, [open, startWith, start]);
 
   const submit = async () => {
     if (inFlight.current) return;
@@ -132,33 +136,36 @@ export function CreateGroupDialog({
   };
 
   return (
-    <Modal
-      open={open} title={he.groups.createTitle} onClose={close} width={640}
-      footer={(
-        <>
-          <Button variant="secondary" onClick={close}>{he.groups.cancel}</Button>
-          <Button variant="primary" loading={busy} onClick={() => void submit()}>{he.groups.create}</Button>
-        </>
-      )}
-    >
-      <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-        <TextField
-          label={he.groups.nameLabel} help={he.groups.nameHelp} value={name} error={nameError} data-autofocus
-          onChange={(e) => { setName(e.currentTarget.value); setNameError(null); }}
-        />
-        <fieldset className="choice-set choice-set--two">
-          <legend>{hg.rules.kindLegend}</legend>
-          {(['plain', 'smart'] as const).map((k) => (
-            <label key={k} className={`choice${kind === k ? ' is-chosen' : ''}`}>
-              <input type="radio" name="group-kind" checked={kind === k} onChange={() => { setKind(k); setError(null); }} />
-              <span>{hg.rules[k]}<span className="choice__help">{k === 'plain' ? hg.rules.plainHelp : hg.rules.smartHelp}</span></span>
-            </label>
-          ))}
-        </fieldset>
-      </form>
-      {kind === 'smart' ? <RuleBuilder value={rule} onChange={(r) => { setRule(r); setError(null); }} examples={!start} onExample={(example) => { if (name.trim() === '') setName(example); }} showMissing={tried} /> : null}
-      {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
-    </Modal>
+    <>
+      <Modal
+        open={open} title={he.groups.createTitle} onClose={guard.ask} width={640}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={guard.ask}>{he.groups.cancel}</Button>
+            <Button variant="primary" loading={busy} onClick={() => void submit()}>{he.groups.create}</Button>
+          </>
+        )}
+      >
+        <form className="mini-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          <TextField
+            label={he.groups.nameLabel} help={he.groups.nameHelp} value={name} error={nameError} data-autofocus
+            onChange={(e) => { setName(e.currentTarget.value); setNameError(null); }}
+          />
+          <fieldset className="choice-set choice-set--two">
+            <legend>{hg.rules.kindLegend}</legend>
+            {(['plain', 'smart'] as const).map((k) => (
+              <label key={k} className={`choice${kind === k ? ' is-chosen' : ''}`}>
+                <input type="radio" name="group-kind" checked={kind === k} onChange={() => { setKind(k); setError(null); }} />
+                <span>{hg.rules[k]}<span className="choice__help">{k === 'plain' ? hg.rules.plainHelp : hg.rules.smartHelp}</span></span>
+              </label>
+            ))}
+          </fieldset>
+        </form>
+        {kind === 'smart' ? <RuleBuilder value={rule} onChange={(r) => { setRule(r); setError(null); }} examples={!start} onExample={(example) => { if (name.trim() === '') setName(example); }} showMissing={tried} /> : null}
+        {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
+      </Modal>
+      {guard.question}
+    </>
   );
 }
 

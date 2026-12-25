@@ -19,13 +19,15 @@ import { FIELD_OPS, conditionSql, groupsOf, parseCondition, type Condition } fro
 import { GroupError } from './service.ts';
 
 /**
- * Conditions joined by "and" (`all`) or by "or" (`any`). A rule with one set is written as that set alone, which is how
+ * Conditions joined by "and" (`all`) or by "or" (`any`), or not one of them (`none`, of the conditions of a set; sets
+ * themselves are joined by the first two). A rule with one set is written as that set alone, which is how
  * every rule was written before there could be several; with more, each is a condition of kind `set`:
  *   (A and B) or (C and D)  =  { match: 'any', conditions: [{ kind: 'set', match: 'all', conditions: [A, B] }, ...] }
  * A set holds no sets, and a rule is either all conditions or all sets.
  */
-export type RuleSet = { match: 'all' | 'any'; conditions: Condition[] };
-export type GroupRule = { match: 'all' | 'any'; conditions: (Condition | ({ kind: 'set' } & RuleSet))[] };
+export type Match = 'all' | 'any' | 'none';
+export type RuleSet = { match: Match; conditions: Condition[] };
+export type GroupRule = { match: Match; conditions: (Condition | ({ kind: 'set' } & RuleSet))[] };
 
 export const MAX_SETS = 5;
 /** In one set. */
@@ -51,11 +53,11 @@ const placeOf = (rule: GroupRule, set: number, i: number): string => (setsOf(rul
 
 export function parseRule(raw: unknown): GroupRule {
   const bad = (field: string): never => { throw new GroupError(400, 'rule_invalid', { field }); };
-  const readSet = (v: unknown, at: string): { match: 'all' | 'any'; list: unknown[] } => {
+  const readSet = (v: unknown, at: string): { match: Match; list: unknown[] } => {
     if (v === null || typeof v !== 'object') return bad(at || 'rule');
     const o = v as Record<string, unknown>;
     const dot = at === '' ? '' : `${at}.`;
-    if (o['match'] !== 'all' && o['match'] !== 'any') return bad(`${dot}match`);
+    if (o['match'] !== 'all' && o['match'] !== 'any' && o['match'] !== 'none') return bad(`${dot}match`);
     if (!Array.isArray(o['conditions']) || o['conditions'].length === 0) return bad(`${dot}conditions`);
     return { match: o['match'], list: o['conditions'] };
   };
@@ -65,6 +67,7 @@ export function parseRule(raw: unknown): GroupRule {
   };
   const top = readSet(raw, '');
   if (!top.list.some((c) => (c as { kind?: unknown } | null)?.kind === 'set')) return { match: top.match, conditions: conditions(top.list, '') };
+  if (top.match === 'none') return bad('match');
   if (top.list.length > MAX_SETS) throw new GroupError(400, 'rule_too_many_sets', { max: MAX_SETS });
   const sets = top.list.map((c, i) => {
     if ((c as { kind?: unknown } | null)?.kind !== 'set') return bad(`conditions.${i}`);
@@ -113,9 +116,12 @@ async function checkRef(tx: Tx, tenantId: string, c: Condition, field: string, s
 export function compileRule(rule: GroupRule, at: Date): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const p = (v: unknown): string => { params.push(v); return `$${params.length + 2}`; };
-  const joined = (match: 'all' | 'any', parts: string[]): string => parts.map((x) => `(${x})`).join(match === 'all' ? ' AND ' : ' OR ');
+  // A question without an answer is not a "yes", so for "none of these" it counts as the "no" it is.
+  const joined = (match: Match, parts: string[]): string => (match === 'none' ? `NOT (${parts.map((x) => `coalesce((${x}), false)`).join(' OR ')})`
+    : parts.map((x) => `(${x})`).join(match === 'all' ? ' AND ' : ' OR '));
   const sets = setsOf(rule).map((x) => joined(x.match, x.conditions.map((c) => conditionSql(c, at, p))));
-  return { where: joined(rule.match, sets), params };
+  // One set is the whole rule: its own word has been said, and "none" said twice would be "any".
+  return { where: sets.length === 1 ? `(${sets[0]})` : joined(rule.match, sets), params };
 }
 
 /**
@@ -136,12 +142,12 @@ export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, a
   return Number(r.rows[0]!.n);
 }
 
-export type Match = { id: string; email: string; name: string | null };
+export type Found = { id: string; email: string; name: string | null };
 /** The same number, with the few who joined last: an owner sees at once that a rule means somebody else. */
-export async function previewMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date, limit = 6): Promise<{ matching: number; sample: Match[] }> {
+export async function previewMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date, limit = 6): Promise<{ matching: number; sample: Found[] }> {
   const c = compileRule(rule, at);
   await roomForSets(tx);
-  const r = await tx.query<{ n: string; sample: Match[] }>(
+  const r = await tx.query<{ n: string; sample: Found[] }>(
     `WITH m AS MATERIALIZED (${MATCHING} AND (${c.where}))
      SELECT (SELECT count(*) FROM m)::text AS n, coalesce((SELECT jsonb_agg(x) FROM (
         SELECT s.id, s.email::text AS email, s.display_name AS name FROM m JOIN subscribers s ON s.id = m.id AND s.tenant_id = $1

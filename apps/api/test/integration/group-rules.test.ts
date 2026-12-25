@@ -58,6 +58,7 @@ describe('smart groups: rules', () => {
       [all(RECENT, { ...RECENT, days: 0 }), 'rule_invalid', 'conditions.1'],
       [{ match: 'any', conditions: [set('all', RECENT), set('all', RECENT, at('no domain'))] }, 'rule_invalid', 'conditions.1.conditions.1'],
       [{ match: 'any', conditions: [set('all', RECENT), set('some', RECENT)] }, 'rule_invalid', 'conditions.1.match'],
+      [{ match: 'none', conditions: [set('all', RECENT), set('all', OLD)] }, 'rule_invalid', 'match'],
       [{ match: 'any', conditions: [set('all', RECENT), RECENT] }, 'rule_invalid', 'conditions.1'],
       [{ match: 'any', conditions: [set('all', set('all', RECENT))] }, 'rule_invalid', 'conditions.0.conditions.0'],
       [{ match: 'any', conditions: [set('all', RECENT), set('all', { kind: 'import', op: 'from', batchId: randomUUID() })] }, 'rule_import_not_found', 'conditions.1.conditions.0'],

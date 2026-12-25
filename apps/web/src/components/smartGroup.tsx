@@ -6,11 +6,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
-import { RuleBuilder, draftFromRule, emptyRule, ruleMessage, toRule, useRuleNames, type RuleDraft } from './ruleBuilder.tsx';
+import { RuleBuilder, draftFromRule, emptyRule, ruleMessage, toRule, useRuleNames, matchLead, type RuleDraft } from './ruleBuilder.tsx';
 import { useStable } from './automation.tsx';
+import { useCloseGuard } from './closeGuard.tsx';
 import { main as he } from '../i18n/index.ts';
 import { conditions as t, growth as hg } from '../i18n/index.ts';
-import { sayCondition, setsOf } from '../lib/rules.ts';
+import { sameDraft, sayCondition, setsOf } from '../lib/rules.ts';
 import { api, type GroupView } from '../lib/api.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useToast } from '../lib/hooks.tsx';
@@ -21,14 +22,16 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [draft, setDraft] = useState<RuleDraft>(emptyRule);
+  const [opened, setOpened] = useState<RuleDraft>(draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const inFlight = useRef(false);
   const close = useStable(() => { setEditing(false); setLeaving(false); setError(null); });
   const rule = group.rule ?? null;
+  const guard = useCloseGuard(editing && !sameDraft(draft, opened), close);
 
-  useEffect(() => { if (editing) { setDraft(rule ? draftFromRule(rule) : emptyRule()); setError(null); setTried(false); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [editing]);
+  useEffect(() => { if (editing) { const now = rule ? draftFromRule(rule) : emptyRule(); setDraft(now); setOpened(now); setError(null); setTried(false); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [editing]);
 
   const run = async (fn: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -63,11 +66,11 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
       {rule ? (
         <section className="card rule-card" aria-labelledby="rule-h">
           <h2 id="rule-h" className="rule-card__title">{hg.rules.rulesTitle}</h2>
-          {sets.length > 1 ? <p>{t.builder.matchSetsLead} <strong>{t.builder.matchSets[rule.match]}</strong>:</p> : null}
+          {sets.length > 1 ? <p>{t.builder.matchSetsLead} <strong>{t.builder.matchSets[rule.match === 'all' ? 'all' : 'any']}</strong>:</p> : null}
           {sets.map((set, s) => (
             // eslint-disable-next-line react/no-array-index-key
             <div key={s} className={sets.length > 1 ? 'rule-read-set' : undefined}>
-              <p>{sets.length > 1 ? `${t.builder.set(s + 1)}: ${t.builder.setLead}` : t.builder.matchLead} <strong>{hg.rules.match[set.match]}</strong>:</p>
+              <p>{sets.length > 1 ? `${t.builder.set(s + 1)}: ` : ''}{matchLead(set.match, sets.length > 1)} <strong>{hg.rules.match[set.match]}</strong>:</p>
               <ul className="rule-read">
                 {/* eslint-disable-next-line react/no-array-index-key */}
                 {set.conditions.map((c, i) => <li key={i}>{sayCondition(c, names)}</li>)}
@@ -90,10 +93,10 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
       ) : null}
 
       <Modal
-        open={editing} title={hg.rules.editTitle} onClose={close} width={640}
+        open={editing} title={hg.rules.editTitle} onClose={guard.ask} width={640}
         footer={(
           <>
-            <Button variant="secondary" onClick={close}>{he.groups.cancel}</Button>
+            <Button variant="secondary" onClick={guard.ask}>{he.groups.cancel}</Button>
             <Button variant="primary" loading={busy} onClick={() => void save()}>{hg.rules.saveRule}</Button>
           </>
         )}
@@ -101,6 +104,7 @@ export function SmartGroupPanel({ group, onChanged }: { group: GroupView; onChan
         <RuleBuilder value={draft} onChange={(d) => { setDraft(d); setError(null); }} groupId={group.id} examples={!rule} showMissing={tried} />
         {error ? <InfoStrip tone="warn"><p role="alert">{error}</p></InfoStrip> : null}
       </Modal>
+      {guard.question}
 
       <Modal
         open={leaving} title={hg.rules.toPlain} onClose={close}

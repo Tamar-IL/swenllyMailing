@@ -1201,6 +1201,11 @@ myaccount.google.com/permissions. `integration.grant_discarded_not_revoked` (aud
 token was discarded locally with no `/revoke` because another live connection holds the same Google
 account; no action needed. `provider.permanent_error` carries `{ code, status, jobKind }` only.
 
+`automation.failing` (tenant) -- the sweep of ONE automation failed; the detail names the automation and how many times in a row. The others go on. It is
+tried again by itself, after 5 minutes and then further apart, up to 6 hours. See its last error in the log (`automations.sweep_failed`), and look at
+`automations.sweep_failures` / `sweep_retry_at`; to try at once after a fix, set `sweep_retry_at` to NULL. Pausing the automation stops the attempts.
+`account.awaiting_trial_approval` is also raised when a trial account turns on an automation: nothing of it goes out until you approve.
+
 **Known residual:** the reaper/tick-failure alerts are themselves DB-backed job
 enqueues, so during a genuine, sustained database outage they cannot be delivered either — an
 external uptime monitor against `GET /healthz` is the correct complementary control for that

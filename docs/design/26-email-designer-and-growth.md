@@ -167,8 +167,8 @@ in the same sweep, except while a waiting or paused mailing uses the group. The 
 | `left_group` | a row of `group_departures`, written by a trigger on `group_members` whoever took them out | they are back in the group (`came_back`) |
 | `field_set` | the field got another value (`updated_at` moves only with the value), any or a given one | a given value is no longer there (`field_changed`) |
 | `form_confirmed` | a confirmed request of that form, a test excluded; people already on the list too | never |
-| `date_offset` | the day N days before or after a date field, at 9:00. `occurrence` is the date itself, so a date that moves is a new event | the date is another (`date_changed`) |
-| `quiet` | N days (7 to 730) since the last sign: joining, a granted file request, or a verified mail to the system address | a new sign (`active_again`) |
+| `date_offset` | the day N days before or after a date field, at 9:00. `occurrence` is the date itself, so a date that moves is a new event, unless something already went out and it moved by no more than max(N, 7) days | the date is another (`date_changed`) |
+| `quiet` | N days (7 to 730) since the last sign: joining, a file request, or a verified mail to the system address that no machine wrote. The same meaning, from the same query, as "no sign of life" in a smart group | a new sign (`active_again`) |
 
 A change the flow itself makes never ends it. Only events after the first activation count. `date_offset` also reaches people already on the
 list whose day is still ahead, and `quiet` leaves out whoever had already passed the N days; the screen says both. Opens are not a sign of life because we
@@ -192,6 +192,33 @@ own time, even while a longer way is still going.
 by keyboard. The list view edits the same flow. For it the API takes `afterId` (stand right after), `beforeId` on a new step (stand right before; what follows waits when the new
 step is later), `shift: 'inside' | 'following'`, and `DELETE …/steps/:stepId?inside=1` for a condition with what it holds. Moving a step changes only its
 own time, and undo is a `PATCH` back.
+
+### 4.7 Who must not be written to by mistake
+
+**The rule behind all of this: skip a person sooner than send a wrong mail.**
+
+- **An event found by comparing has no time of its own.** A smart group is only looked at while something reads it. When it was not looked at for more than
+  7 days, whoever left it gets a departure of unknown time (dated 1970), and whoever is new in it entered at an unknown time: neither starts anything.
+- **Off the list is not an event.** Leaving a group counts only while the person is on the list, and coming back to the list is neither a new value nor a new
+  membership.
+- **After a hold, one at a time.** While an automation is off, the account waits for approval, or the allowance is used up, messages pile up. The late rule drops what is
+  over 7 days late; of the rest a person gets one, and the next one half the planned time later, at most half a day (`NOT_ON_THE_HEELS`).
+- **The reason is said** (`sendingStopped`: `approval`, `inactive`, `people`, `quota`), before turning on as well, from the same function the sweep's allowance uses.
+- **A field the flow writes itself** never ends the run that wrote it. A step moved to another place keeps the answers a person already has: whoever went
+  the other way does not enter it.
+- **One automation cannot stop the others.** Each is swept in its own transaction. One that fails is logged, waits longer each time (`sweep_failures`,
+  `sweep_retry_at`, 0442) and raises `automation.failing`. A deadlock is tried once more.
+- **One order of locks**: every group a sweep or an activation touches goes through `refreshSmartGroups` (`domain/groups/rules.ts`).
+- **`group_departures` is pruned** once no automation can still read a row.
+- **Every start is measured with 50,000 people** (`automation-scale.test.ts`). An address compared under row security cannot use an index, so a question about addresses
+  is asked once for everybody and never per person.
+- **The trial and the sweep are two implementations of one flow**, so `automation-walk.test.ts` compares them over random flows, changes while off, and answers.
+
+**Copies.** `POST …/:id/duplicate` and `POST …/steps/:stepId/duplicate` read what the steps are and never who went through them. A copied automation is off, was
+never on, and can be made while the original runs. A copied step stands right after the original at the same time, a condition with all that is inside it; a condition
+that asks about a message copied with it asks about the copy. An editor may do both; turning on stays the owner's.
+
+`broken` on a step, an exit and the trigger marks what turning on would refuse because it is archived or gone.
 
 ## 5. Reports and export
 

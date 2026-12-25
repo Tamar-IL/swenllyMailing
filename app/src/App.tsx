@@ -3,6 +3,11 @@ import { useRoute } from './shell/router'
 import { OverlayHost } from './ui/overlay'
 import { finder } from './workspace/dialogs'
 import { Workspace } from './workspace/Workspace'
+import { Campaigns } from './screens/Campaigns'
+import { Import } from './screens/Import'
+import { Subscribers } from './screens/Subscribers'
+
+const SCREENS: Record<string, () => React.JSX.Element> = { campaigns: Campaigns, subscribers: Subscribers, import: Import }
 
 export function App() {
   const { path } = useRoute()
@@ -11,6 +16,6 @@ export function App() {
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [])
-  void path
-  return <><Workspace /><OverlayHost /></>
+  const Screen = SCREENS[path] ?? Workspace
+  return <><Screen /><OverlayHost /></>
 }

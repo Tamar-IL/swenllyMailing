@@ -93,7 +93,7 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 
 export type Tone = 'live' | 'wait' | 'off' | 'bad' | 'busy'
 /** Status is a shape plus a word. Colour never carries it alone. */
-export const Status = ({ tone, children }: { tone: Tone; children: ReactNode }) => <span className={'status ' + tone}><i aria-hidden="true" />{children}</span>
+export const Status = ({ tone, children }: { tone: Tone; children: ReactNode }) => <span className={'status is-' + tone}><i aria-hidden="true" />{children}</span>
 export const Chip = ({ children, onRemove, label }: { children: ReactNode; onRemove?: () => void; label?: string }) => <span className="chip">{children}{onRemove && <IconButton icon="x" label={label ?? 'הסרה'} onClick={onRemove} />}</span>
 
 export function InlineEdit({ value, onSave, label, placeholder, ltr, validate, cls = '' }: { value: string; onSave: (v: string) => void; label: string; placeholder?: string; ltr?: boolean; validate?: (v: string) => string | undefined; cls?: string }) {

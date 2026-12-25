@@ -6,6 +6,7 @@ import './design/shell.css'
 import './design/overlays.css'
 import './design/components.css'
 import './workspace/workspace.css'
+import './screens/screens.css'
 import { App } from './App'
 import { installScrollThumbs, installTooltip } from './ui/behaviors'
 

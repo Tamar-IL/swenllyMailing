@@ -3,7 +3,7 @@ import { Button, IconButton, Logo } from '../ui/core'
 import { openMenu, confirmDialog, toast, closeDialog, onDialogOpen, openDialog } from '../ui/overlay'
 import * as d from '../workspace/dialogs'
 import type { Doc } from '../workspace/model'
-import { emit, newSession, openChat, removeDoc, save, sideFits, toggleSide, useWorkspace, ws } from '../workspace/store'
+import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
 import { navigate, useRoute } from './router'
 
 const NAV = [{ to: 'campaigns', label: 'דיוורים', icon: 'mail' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }] as const
@@ -72,17 +72,18 @@ function sizes(main: HTMLElement) {
   if (sideFits()) ws.sw = Math.min(Math.max(ws.sw, 215), Math.min(390, innerWidth - (split || pair() ? 790 : 520)))
   main.style.setProperty('--sw', ws.sw + 'px')
   const w = pair(), min = w ? Math.min(49, 37000 / w) : 30
-  ws.pct = Math.max(min, Math.min(100 - min, ws.pct))
-  main.style.setProperty('--pct', ws.pct + '%')
+  // Every screen keeps its own split, so widening a mail preview never widens a contact card.
+  const pct = (ws.split[shell.key] = Math.max(min, Math.min(100 - min, ws.split[shell.key])))
+  main.style.setProperty('--pct', pct + '%')
   main.querySelectorAll('.divider').forEach((el) => {
     const s = el.classList.contains('historybar')
-    el.setAttribute('aria-valuenow', String(Math.round(s ? ws.sw : ws.pct)))
+    el.setAttribute('aria-valuenow', String(Math.round(s ? ws.sw : pct)))
     el.setAttribute('aria-valuemin', String(s ? 215 : Math.ceil(min))); el.setAttribute('aria-valuemax', String(s ? 390 : Math.round(100 - min)))
   })
 }
 export function Divider({ side }: { side?: boolean }) {
   const main = (el: Element) => el.closest('main')!
-  const reset = (el: Element) => { if (side) ws.sw = 226; else ws.pct = 53; sizes(main(el)) }
+  const reset = (el: Element) => { if (side) ws.sw = 226; else ws.split[shell.key] = SPLIT[shell.key]; sizes(main(el)) }
   return (
     <div
       tabIndex={0} role="separator" aria-orientation="vertical" aria-label={side ? 'רוחב ההיסטוריה' : 'רוחב התוצר'} data-tip="גרירה לשינוי רוחב · לחיצה כפולה לאיפוס"
@@ -91,13 +92,13 @@ export function Divider({ side }: { side?: boolean }) {
         if (e.key === 'Enter') return reset(e.currentTarget)
         if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
         e.preventDefault(); const n = e.key === 'ArrowLeft' ? 1 : -1
-        if (side) ws.sw += n * 16; else ws.pct -= n * 3
+        if (side) ws.sw += n * 16; else ws.split[shell.key] -= n * 3
         sizes(main(e.currentTarget))
       }}
       onPointerDown={(e) => {
         const el = e.currentTarget, m = main(el)
         el.setPointerCapture(e.pointerId); m.classList.add('drag')
-        el.onpointermove = (p) => { if (side) ws.sw = innerWidth - p.clientX; else ws.pct = p.clientX / m.querySelector<HTMLElement>('.pair')!.offsetWidth * 100; sizes(m) }
+        el.onpointermove = (p) => { if (side) ws.sw = innerWidth - p.clientX; else ws.split[shell.key] = p.clientX / m.querySelector<HTMLElement>('.pair')!.offsetWidth * 100; sizes(m) }
         el.onlostpointercapture = () => { m.classList.remove('drag'); el.onpointermove = null }
       }}
     />

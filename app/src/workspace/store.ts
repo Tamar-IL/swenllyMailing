@@ -9,9 +9,11 @@ import * as dialogs from './dialogs'
 type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
 const KEY = 'laiby.workspace.v1', FAV = 'laiby.favorites.v1'
 
+/** Share of the split pane given to the panel, per screen family. */
+export const SPLIT = { workspace: 53, detail: 38, mail: 47 }
 export const ws = {
   data: [] as Doc[], current: null as Doc | null, seq: 10, collapsed: false, overlay: false,
-  layout: 'split' as 'solo' | 'split' | 'focus', view: false, phone: false, zoom: 100, sw: 226, pct: 53,
+  layout: 'split' as 'solo' | 'split' | 'focus', view: false, phone: false, zoom: 100, sw: 226, split: { ...SPLIT },
   storageOK: true, savedOnce: false, savedItems: [] as Favorite[],
   drafts: {} as Record<string, string>, quoted: {} as Record<string, string>, editIndex: -1,
   ed: null as number | null, ix: 0, past: [] as Block[][], next: [] as Block[][], typing: false, formatOpen: false, shelfOpen: false, codeBlock: null as Block | null,
@@ -29,7 +31,7 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)
 export const calm = matchMedia('(prefers-reduced-motion: reduce)')
 export const sideFits = () => innerWidth > (inSplit() ? 1130 : 850)
 /** Screens other than the workspace set this while their detail panel is open. */
-export const shell = { split: false }
+export const shell = { split: false, key: 'workspace' as keyof typeof SPLIT }
 const inSplit = () => (location.hash.replace(/^#\/?/, '').split('?')[0] ? shell.split : !!ws.current || !!ws.job)
 export function smooth(f: () => void) { if (document.startViewTransition && !calm.matches) document.startViewTransition(() => { f(); emit() }); else { f(); emit() } }
 

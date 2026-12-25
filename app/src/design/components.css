@@ -38,3 +38,138 @@ input[role=switch]:checked::before { transform: translateX(-13px); background: v
 .sTabs { display: flex; gap: 3px; padding: 3px; background: var(--surface-sunken); border-radius: 10px; }
 .sTabs button { flex: 1; font-size: var(--text-13); padding: 6px 3px; color: var(--text-muted); border-radius: var(--r-s); }
 .sTabs [aria-pressed=true] { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: 0 1px 4px var(--line-soft); }
+
+/* Checkbox and radio: a drawn mark over a real input, with a 36px target. */
+.check, .radio { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-size: var(--text-14); position: relative; min-height: var(--control-s); }
+.check input, .radio input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.check i, .radio i { display: grid; place-items: center; width: 17px; height: 17px; flex: none; border: 1.5px solid var(--line-control); border-radius: var(--r-tag); background: var(--surface); transition: var(--t-fast); }
+.check svg { width: 12px; height: 12px; stroke-width: 3; color: var(--lime); opacity: 0; }
+.check:hover i, .radio:hover i { border-color: var(--line-focus); }
+.check input:is(:checked, :indeterminate) + i { background: var(--pine); border-color: var(--pine); }
+.check input:is(:checked, :indeterminate) + i svg { opacity: 1; }
+.check input:focus-visible + i, .radio input:focus-visible + i { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.check input:disabled, .radio input:disabled { cursor: default; }
+.check input:disabled + i, .radio input:disabled + i { opacity: .45; }
+.radio i { border-radius: 50%; }
+.radio i::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); transform: scale(0); transition: var(--t-fast); }
+.radio input:checked + i { background: var(--pine); border-color: var(--pine); }
+.radio input:checked + i::after { transform: none; }
+
+/* View tabs: a quiet row of counts above a list */
+.views { display: flex; gap: 2px; overflow-x: auto; margin-inline: -10px; padding: 3px 0; }
+.views button { flex: none; font-size: var(--text-13); color: var(--text-muted); padding: 6px 10px; gap: 6px; white-space: nowrap; }
+.views button:focus-visible { outline-offset: -2px; }
+.views small { font-size: var(--text-12); color: var(--text-subtle); font-variant-numeric: tabular-nums; }
+.views [aria-pressed=true] { background: var(--fill-soft); color: var(--text); font-weight: 700; }
+.views [aria-pressed=true] small { color: inherit; font-weight: 400; }
+
+.search { display: flex; align-items: center; gap: 8px; width: 210px; height: var(--control-s); padding: 0 11px; border: 1px solid var(--line-solid); border-radius: var(--r-control); background: var(--surface); transition: border-color var(--t); }
+.search:hover { border-color: var(--line-control); }
+.search:focus-within { border-color: var(--line-focus); box-shadow: 0 0 0 2px var(--focus-halo); }
+.search input { flex: 1; min-width: 0; margin: 0; border: 0; padding: 0; outline: 0; background: none; font-size: var(--text-14); }
+.search svg { width: var(--icon-s); height: var(--icon-s); color: var(--text-subtle); }
+.search button { padding: 4px; margin-inline-end: -5px; }
+
+.field { display: grid; gap: 6px; min-width: 0; }
+.field > label { font-size: var(--text-13); color: var(--text-label); }
+.field > input { margin: 0; font-size: var(--text-14); }
+.field > small { font-size: var(--text-12); line-height: 1.6; }
+.field input[dir=ltr], .inlineBox input[dir=ltr] { text-align: right; }
+.error, .field > small.error { color: var(--danger); }
+input[aria-invalid=true] { border-color: var(--danger); }
+.stack { display: grid; gap: 16px; }
+.stack p { margin: 0; }
+.quiet, dialog p.quiet { color: var(--text-muted); font-size: var(--text-13); font-weight: 400; }
+
+/* Status: a shape and a word. Lime is not a status colour. */
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--text-13); color: var(--text-muted); white-space: nowrap; }
+.status i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; flex: none; }
+.status.is-live i { background: var(--status-live); border-color: var(--status-live); }
+.status.is-wait i { border-color: var(--line-quote); }
+.status.is-off i { height: 0; border-width: 0 0 1.5px; border-radius: 0; }
+.status.is-bad { color: var(--danger); }
+.status.is-bad i { border-radius: 2px; transform: rotate(45deg) scale(.86); background: currentColor; }
+.status.is-busy i { border-color: var(--select); border-inline-start-color: transparent; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip, .toggle, .chipAdd { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 3px 12px; font-size: var(--text-13); border-radius: var(--r-pill); }
+.chip { background: var(--fill-soft); }
+.chip button { padding: 4px; margin-inline-end: -8px; border-radius: 50%; color: var(--text-muted); }
+.chip button svg { width: 12px; height: 12px; }
+.toggle, .chipAdd { border: 1px solid var(--line); }
+.toggle[aria-pressed=true] { background: var(--pine); border-color: var(--pine); color: var(--text-inverse); }
+.chipAdd svg { width: 12px; height: 12px; }
+
+/* Inline edit: text at rest, a field on demand, no layout jump between them */
+.inline { justify-content: flex-start; min-width: 0; max-width: 100%; padding: 5px 9px; margin-inline-start: -9px; gap: 8px; font-size: var(--text-14); text-align: start; }
+.inline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline svg { width: 13px; height: 13px; color: var(--text-subtle); opacity: 0; transition: opacity var(--t-fast); }
+.inline:hover svg, .inline:focus-visible svg { opacity: 1; }
+.inlineBox { display: block; margin-inline-start: -9px; flex: 1; min-width: 0; }
+.inlineBox input { margin: 0; padding: 4px 8px; font-size: var(--text-14); border-color: var(--line-focus); outline: 0; box-shadow: 0 0 0 2px var(--focus-halo); }
+.inlineBox .error { display: block; font-size: var(--text-12); padding: 5px 9px 0; }
+.big, .inlineBox.big input { font-size: var(--text-17); font-weight: 700; }
+
+.state { display: grid; justify-items: center; gap: 7px; text-align: center; padding: 11vh 24px 40px; max-width: 430px; margin: auto; }
+.state > svg { width: 25px; height: 25px; color: var(--text-subtle); margin-bottom: 5px; }
+.state p { color: var(--text-muted); font-size: var(--text-14); overflow-wrap: anywhere; }
+.state > :is(button, .row) { margin-top: 11px; font-size: var(--text-14); }
+.state .row { flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+.skeleton > div { display: flex; align-items: center; gap: 24px; height: 48px; border-bottom: 1px solid var(--line-soft); }
+.skeleton i { height: 9px; border-radius: 5px; background: var(--surface-sunken); animation: breathe 1.5s ease-in-out infinite alternate; width: 17px; }
+.skeleton i:nth-child(2) { width: var(--w); }
+.skeleton i:nth-child(3) { width: 13%; margin-inline-start: auto; }
+@keyframes breathe { to { opacity: .45; } }
+
+.note { display: flex; align-items: center; gap: 11px; padding: 9px 13px; border-radius: var(--r-pop); background: var(--surface-side); font-size: var(--text-13); line-height: 1.6; }
+.note .sig { width: 21px; height: 17px; }
+.note .sig rect { animation-iteration-count: 1; animation-fill-mode: both; animation-name: weaveIn; animation-duration: 1.2s; animation-delay: calc(var(--i) * .03s); }
+.note button:last-child:not(.link) { padding: 5px; }
+.note button svg { width: 13px; height: 13px; }
+@keyframes weaveIn { from { transform: scaleX(0); } }
+
+.progress { height: 5px; border-radius: 5px; background: var(--surface-avatar); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--select); border-radius: inherit; transition: width var(--t-panel) linear; }
+
+.drop { display: grid; justify-items: center; gap: 8px; padding: 44px 24px 38px; border: 1.5px dashed var(--line-control); border-radius: var(--r-dialog); background: var(--surface-side); text-align: center; transition: var(--t); }
+.drop > svg { width: 27px; height: 27px; }
+.drop > button { margin-top: 12px; font-size: var(--text-14); padding: 9px 17px; }
+.drop.over { border-color: var(--select); background: var(--fill-lit); }
+.dropError { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; padding: 10px 14px; border-radius: var(--r-control); background: var(--danger-soft); color: var(--danger); font-size: var(--text-13); text-align: start; }
+.dropError svg { width: 17px; height: 17px; margin-top: 2px; }
+
+.calendar .bar { margin-bottom: 8px; }
+.calendar .bar b { font-size: var(--text-14); }
+.calendar .bar svg { width: var(--icon-s); height: var(--icon-s); }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; justify-items: center; }
+.days small { font-size: var(--text-12); color: var(--text-subtle); padding: 3px 0 5px; }
+.days button { width: 38px; height: 36px; padding: 0; font-size: var(--text-14); font-variant-numeric: tabular-nums; }
+.days button:disabled { opacity: .32; }
+.days .today { box-shadow: inset 0 0 0 1px var(--line-control); }
+.days [aria-pressed=true] { background: var(--pine); color: var(--text-inverse); font-weight: 700; }
+
+.float hr { border: 0; border-top: 1px solid var(--line-soft); margin: 5px 8px; }
+.float.pickerPop { width: 236px; padding: 8px 6px; max-height: min(430px, 80dvh); }
+.picker .check, .filterPop .radio { display: flex; padding: 0 10px; border-radius: var(--r-field); }
+.picker .check:hover, .filterPop .radio:hover { background: var(--fill-row); }
+.picker form { display: flex; align-items: center; margin-top: 6px; padding: 6px 4px 0 10px; border-top: 1px solid var(--line-soft); }
+.picker form input { margin: 0; border: 0; padding: 7px 0; outline: 0; font-size: var(--text-14); }
+.picker form button { padding: 8px; }
+.picker .error { padding: 0 10px; font-size: var(--text-12); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend, h3 { font-size: var(--text-12); font-weight: 400; color: var(--text-subtle); padding: 0; }
+.filterPop fieldset + fieldset { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.filterPop legend { padding: 4px 10px; float: inline-start; width: 100%; }
+.filterPop .radio { min-height: 34px; clear: both; }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; }
+
+@media (max-width: 850px) {
+  .search { flex: 1; width: auto; height: var(--control); }
+  .search input, .field > input, .inlineBox input, .picker form input { font-size: var(--text-16); } /* below 16px, iOS zooms the page on focus */
+  .inline svg { opacity: .7; }
+  .chip, .toggle, .chipAdd { min-height: 36px; }
+  .days button { width: 42px; height: 40px; }
+  .picker .check, .filterPop .radio { min-height: 42px; }
+}

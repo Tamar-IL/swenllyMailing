@@ -1,0 +1,31 @@
+/* Sending is closed on Shabbat and on festival days as observed in Israel, and from 14:00 on the day before.
+   This is a product default for this audience, to be confirmed by the owner. */
+export const EVE_CLOSE = 14
+const FESTIVALS: Record<string, number[]> = { Tishri: [1, 2, 10, 15, 22], Nisan: [15, 21], Sivan: [6] }
+const hebrew = new Intl.DateTimeFormat('en-u-ca-hebrew', { day: 'numeric', month: 'long' })
+export function dayClosed(d: Date) {
+  if (d.getDay() === 6) return 'אין שליחה בשבת'
+  const p = hebrew.formatToParts(d), day = Number(p.find((x) => x.type === 'day')!.value), month = p.find((x) => x.type === 'month')!.value
+  if (FESTIVALS[month]?.includes(day)) return 'אין שליחה בחג'
+}
+export const isEve = (d: Date) => { const t = new Date(d); t.setDate(t.getDate() + 1); return !dayClosed(d) && !!dayClosed(t) }
+export function slotError(d: Date, now = new Date()) {
+  const closed = dayClosed(d)
+  if (closed) return closed
+  if (isEve(d) && d.getHours() >= EVE_CLOSE) return `בערב שבת וחג שולחים עד ${EVE_CLOSE}:00`
+  if (d.getTime() < now.getTime() - 6e4) return 'השעה הזאת כבר עברה'
+}
+
+const DAY = 864e5, dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+/** Short relative date for lists: "היום, 10:20", "אתמול, 9:00", "23 בדצמבר", and the year when it differs. */
+export function when(iso: string, time = false, now = new Date()) {
+  const d = new Date(iso), days = Math.round((dayStart(d) - dayStart(now)) / DAY), clock = `, ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+  const word = { 0: 'היום', [-1]: 'אתמול', 1: 'מחר' }[days]
+  if (word) return word + clock
+  return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }) + (time ? clock : '')
+}
+export const fullDate = (d: Date) => d.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })
+const UNITS = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט']
+const letters = (n: number) => { const s = n === 15 ? 'טו' : n === 16 ? 'טז' : ['', 'י', 'כ', 'ל'][Math.floor(n / 10)] + UNITS[n % 10]; return s.length > 1 ? s[0] + '״' + s[1] : s + '׳' }
+export const hebrewDate = (d: Date) => new Intl.DateTimeFormat('he-u-ca-hebrew', { day: 'numeric', month: 'long' }).format(d).replace(/\d+/, (n) => letters(Number(n)))
+export const num = (n: number) => n.toLocaleString('he-IL')

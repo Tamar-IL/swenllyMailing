@@ -82,7 +82,7 @@ function sendOnce(deps: SendOwnerTestDeps): JobHandler {
       const row = r.rows[0];
       if (!row || row.sent_at !== null || row.failed_at !== null) return null;       // gone, or already settled: at-least-once safe
       // The single recipient, decided now.
-      const to = await resolveTestRecipient(tx, tenantId, row.requested_by_user_id, row.verified_address_id);
+      const to = await resolveTestRecipient(tx, tenantId, row.requested_by_user_id, row.verified_address_id, row.source_kind === 'draft' ? row.source_id : null);
       if (to === null) return { row, to: null, content: null, fields: undefined };
       // A test reads as someone we know nothing about: every field shows its fallback, which is the reading worth checking.
       return { row, to, content: await loadContent(tx, tenant, row), fields: await lookupForSubscriber(tx, tenantId, null) };

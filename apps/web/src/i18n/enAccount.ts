@@ -213,8 +213,10 @@ export const team = {
   removeSelfTitle: 'Leave this business?',
   removeSelfBody: 'You are signed out at once. To come back you’ll need a new invitation.',
   removed: 'Removed from the team.', roleChanged: 'Role changed.',
-  stillReply: 'Note: the business’s reply-to address is still their address, so replies and notifications keep going to them.',
-  stillReplyLink: 'Change the reply-to address',
+  ownerAddressHere: 'The business’s replies and notifications arrive here.',
+  ownerAddressNotOwner: (email: string) => `The business’s replies and notifications go to ${email}, and the person with that address isn’t an owner. Some of them include subscribers’ addresses.`,
+  ownerAddressOutside: (email: string) => `The business’s replies and notifications go to ${email}. That address belongs to nobody on the team.`,
+  ownerAddressLink: 'Change the address',
   more: (name: string) => `Options for ${name}`,
   keep: 'Cancel',
   lastOwner: 'The only owner. To change this, make someone else an owner first.',
@@ -230,6 +232,8 @@ export const teamErrors: Record<string, string> = {
   too_soon: 'The invitation was just sent. Wait a minute and try again.',
   too_many_sends: 'Too many invitations have already been sent to this address. Try again in a week.',
   address_complained: 'This address once marked an email of yours as spam, so an invitation can’t be sent to it.',
+  owner_address: 'The business’s replies and notifications go to this address, and some of them include subscribers’ addresses. First move them to another address, in Settings, under “Sending”.',
+  address_not_an_owner: 'This address belongs to someone on the team who isn’t an owner. Notifications sometimes include subscribers’ addresses, so they go only to an owner or to an address outside the team.',
   last_owner: 'A business must keep at least one owner.',
   invalid_address: 'That isn’t a valid email address.',
   not_found: 'This no longer exists. Refresh the screen.',
@@ -242,6 +246,7 @@ export const teamErrors: Record<string, string> = {
 };
 
 export const invite = {
+  ownerAddress: 'You can’t join in this role yet: your address is registered as the address of the business itself. Ask whoever invited you to move the business’s reply-to address, then try again with the same code.',
   open: 'I have a team invitation',
   title: 'Join a team',
   intro: 'Enter the address the invitation was sent to, and the code from the email.',

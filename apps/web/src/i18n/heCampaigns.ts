@@ -230,6 +230,7 @@ export const composerGone = {
 
 /** The page of one mailing: who left after it. */
 export const report = {
+  stepTitle: 'הודעה של אוטומציה', wordsHidden: 'ההודעה נערכת עכשיו. הנוסח יוצג כאן אחרי שהבעלים יאשר אותו.',
   peopleHidden: 'כאן מוצגים מספרים בלבד. שמות וכתובות מוצגים רק למי שרואה את הנרשמים.',
   leftCount: (n: number): string => (n === 0 ? 'אף אחד לא הוסר.' : n === 1 ? 'אדם אחד הוסר.' : `${formatNumber(n)} אנשים הוסרו.`),
   leftNote: 'מי שהוסר תוך שבוע מרגע שקיבל את הדיוור. מי שהוסר אחרי כמה דיוורים מופיע בכל אחד מהם.',

@@ -21,5 +21,9 @@ export function readAreas(role: Role, v: unknown): Area[] | null | undefined {
   return chosen.length === AREAS.length ? null : chosen;
 }
 
-/** The owner, or an editor whose areas include the mailings: who may be sent a draft or told about one. `m` is `tenant_members`. */
-export const WRITES_CAMPAIGNS_SQL = `(m.role = 'owner' OR (m.role = 'member' AND (m.areas IS NULL OR 'campaigns' = ANY (m.areas))))`;
+const writes = (area: string): string => `(m.role = 'owner' OR (m.role = 'member' AND (m.areas IS NULL OR ${area} = ANY (m.areas))))`;
+/** The owner, or an editor whose areas include the mailings: who may be told about a draft of one. `m` is `tenant_members`. */
+export const WRITES_CAMPAIGNS_SQL = writes(`'campaigns'`);
+/** The same for one message, by what it is: `worksOn` of `http/editorAccess.ts`. An id that is no message counts as a mailing. */
+export const writesMessageSql = (id: string): string =>
+  writes(`CASE WHEN EXISTS (SELECT 1 FROM broadcasts w WHERE w.tenant_id = m.tenant_id AND w.id = ${id} AND w.automation_id IS NOT NULL) THEN 'automations' ELSE 'campaigns' END`);

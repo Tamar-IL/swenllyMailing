@@ -270,7 +270,7 @@ const CARD_NEEDS: Record<ActionStripCard['kind'], readonly [method: string, url:
   rate_limited: ['GET', '/api/inbound'],
   files_waiting: ['POST', '/api/files/:id/approve'],
   drafts_ready: ['POST', '/api/broadcasts/:id/return'],
-  drafts_returned: ['PATCH', '/api/broadcasts/:id'],
+  drafts_returned: ['POST', '/api/broadcasts/:id/ready'],   // only mailings are handed over, so only whoever has the campaigns
 };
 export type Looker = { owner: boolean; may: (method: string, url: string) => boolean };
 /** A draft that came back is news for whoever prepared it, not for the owner who gave it back. */

@@ -214,6 +214,7 @@ export const composerGone = {
 } as const;
 
 export const report = {
+  stepTitle: 'An automation email', wordsHidden: 'This email is being edited. Its text will appear here once an owner approves it.',
   peopleHidden: 'Only numbers are shown here. Names and addresses are shown only to people who can see subscribers.',
   leftCount: (n: number): string => (n === 0 ? 'No one left.' : n === 1 ? '1 person left.' : `${formatNumber(n)} people left.`),
   leftNote: 'Anyone removed within a week of getting this campaign. Someone removed after several campaigns is listed under each.',

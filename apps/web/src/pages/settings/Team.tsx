@@ -67,6 +67,10 @@ function Compare() {
   );
 }
 
+const ToSending = () => <Link to="/settings/sending">{t.ownerAddressLink}</Link>;
+/** What the server refused, with the way to the screen that settles it. */
+const Said = ({ error }: { error: string | null }) => (error ? <p className="field__error" role="alert"><span>{error} {error === ac.teamErrors['owner_address'] ? <ToSending /> : null}</span></p> : null);
+
 function InviteDialog({ onClose, onSent }: { onClose: () => void; onSent: (v: TeamView, email: string) => void }) {
   const [email, setEmail] = useState('');
   const [chosen, setChosen] = useState<Chosen>({ role: 'member', areas: null });
@@ -106,7 +110,7 @@ function RoleDialog({ m, onClose, onSaved }: { m: TeamMember; onClose: () => voi
     <Modal open title={t.changeTitle(m.displayName || m.email)} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>{t.keep}</Button><Button variant="primary" loading={busy} onClick={() => void save()}>{t.saveRole}</Button></>}>
       <RolePicker value={chosen} onChange={(c) => { setChosen(c); setNone(false); }} error={none} />
       <div aria-live="polite">{warning ? <InfoStrip tone="warn">{warning}</InfoStrip> : null}</div>
-      {error ? <p className="field__error" role="alert">{error}</p> : null}
+      <Said error={error} />
     </Modal>
   );
 }
@@ -123,7 +127,6 @@ export function TeamSection() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stillReply, setStillReply] = useState(false);
   const view = fresh ?? team.data;
 
   const act = async (work: () => Promise<void>) => {
@@ -136,6 +139,7 @@ export function TeamSection() {
   if (team.error && !view) return <ErrorState title={he.errors.loadFailed} onRetry={team.refetch} retryLabel={he.errors.retry} />;
   if (!view) return null;
   const owners = view.members.filter((m) => m.role === 'owner').length;
+  const holder = view.members.find((m) => m.email.toLowerCase() === view.ownerAddress.toLowerCase()) ?? null;
 
   const memberItems = (m: TeamMember): MenuItem[] => {
     const name = m.displayName || m.email;
@@ -144,9 +148,9 @@ export function TeamSection() {
       { key: 'remove', label: t.remove, danger: true, onSelect: () => setAsk({
         title: m.you ? t.removeSelfTitle : t.removeTitle(name), body: m.you ? t.removeSelfBody : t.removeBody, label: t.remove, danger: true,
         run: async () => {
-          const out = await api<TeamView & { stillReplyAddress: boolean }>(`/api/team/members/${m.userId}`, { method: 'DELETE' });
+          const out = await api<TeamView>(`/api/team/members/${m.userId}`, { method: 'DELETE' });
           if (m.you) { await refresh(); return; }
-          setStillReply(out.stillReplyAddress); answered(out, t.removed);
+          answered(out, t.removed);
         } }) },
     ];
   };
@@ -157,7 +161,7 @@ export function TeamSection() {
     <>
       <Section title={t.members} description={t.about} action={<Button variant="primary" onClick={() => { setError(null); setInviting(true); }}>{t.invite}</Button>}>
         {error && !ask ? <p className="field__error" role="alert">{error}</p> : null}
-        {stillReply ? <InfoStrip tone="warn">{t.stillReply} <Link to="/settings/sending">{t.stillReplyLink}</Link></InfoStrip> : null}
+        {holder && holder.role !== 'owner' ? <InfoStrip tone="warn">{t.ownerAddressNotOwner(view.ownerAddress)} <ToSending /></InfoStrip> : null}
         <ul className="people">
           {view.members.map((m) => (
             <li key={m.userId} className="people__row">
@@ -165,6 +169,7 @@ export function TeamSection() {
                 <span className="people__name"><bdi dir="auto">{m.displayName || m.email}</bdi>{m.you ? <span className="people__you">{t.you}</span> : null}</span>
                 <Machine value={m.email} />
                 <span className="footnote">{t.joined(formatDate(m.joinedAt))}</span>
+                {m === holder && m.role === 'owner' ? <span className="footnote">{t.ownerAddressHere} {owners > 1 ? <ToSending /> : null}</span> : null}
               </div>
               <div className="people__role"><strong>{ac.role[m.role]}</strong>
                 {m.areas ? <span className="footnote">{m.areas.map((a) => ac.areas[a]).join(', ')}</span> : null}
@@ -173,6 +178,7 @@ export function TeamSection() {
             </li>
           ))}
         </ul>
+        {holder ? null : <p className="footnote">{t.ownerAddressOutside(view.ownerAddress)} <ToSending /></p>}
         <dl className="role-notes">{ROLES.map((r) => <div key={r}><dt>{ac.role[r]}</dt><dd>{roleSentence(r, null)}</dd></div>)}</dl>
         <Compare />
       </Section>
@@ -199,7 +205,7 @@ export function TeamSection() {
         open={ask !== null} title={ask?.title ?? ''} onClose={() => { setAsk(null); setError(null); }}
         footer={<><Button variant="secondary" onClick={() => { setAsk(null); setError(null); }}>{t.keep}</Button><Button variant={ask?.danger ? 'destructive' : 'primary'} loading={busy} onClick={() => ask && void act(ask.run)}>{ask?.label ?? ''}</Button></>}
       >
-        <p>{ask?.body}</p>{error ? <p className="field__error" role="alert">{error}</p> : null}
+        <p>{ask?.body}</p><Said error={error} />
       </Modal>
     </>
   );

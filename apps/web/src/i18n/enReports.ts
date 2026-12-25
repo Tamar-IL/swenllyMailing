@@ -61,6 +61,7 @@ export const groups = {
 } as const;
 
 export const automations = {
+    unnamed: 'Email being edited',
   title: 'Automated emails', none: 'No automated emails have been sent yet.', note: 'Automated emails go out all the time, so these numbers are since each was switched on, not just for the period.',
   step: (name: string, n: number): string => `${name}, email ${n}`,
 } as const;

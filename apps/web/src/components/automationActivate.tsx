@@ -46,8 +46,10 @@ export function StepContent({ broadcastId }: { broadcastId: string }) {
 export const StoppedNote = ({ why }: { why: SendingStop }) => <InfoStrip tone="warn"><p>{hf.flow.halted[why]} {hf.flow.meanwhile}</p></InfoStrip>;
 
 export function ActivateDialog({
-  automation, open, onClose, onDone, onStale, stopped,
+  automation, open, onClose, onDone, onStale, stopped, alsoOn,
 }: {
+  /** Others that are on and start in the same way. */
+  alsoOn: readonly string[];
   /** Why its messages would wait if it were on now. */
   stopped: SendingStop | null;
   automation: AutomationView; open: boolean; onClose: () => void;
@@ -104,6 +106,7 @@ export function ActivateDialog({
       <p><strong>{triggerSentence(automation.trigger)}</strong>. {triggerWho(automation)}</p>
       {triggerNotes(automation).map((n) => <p key={n} className="footnote">{n}</p>)}
       {stopped ? <StoppedNote why={stopped} /> : null}
+      {alsoOn.length > 0 ? <InfoStrip tone="warn"><p>{hf.activate.alsoOn(alsoOn)}</p></InfoStrip> : null}
       <h4 className="dialog-sub">{hf.activate.what}</h4>
       <ol className="activate-list">
         {steps.map((s) => {

@@ -47,6 +47,8 @@ it('fifty thousand people: each step reaches everyone once, in bounded sweeps', 
       assert.ok(Math.max(...times) < 12_000, `${name}: a sweep must fit well inside a minute, and 24 s was a real regression`);
     };
     await phase('entering and the first message', new Date(joined.getTime() + 60_000), async () => (await count(`broadcast_recipients WHERE broadcast_id = $1`, first)) === PEOPLE);
+    // The next message waits until this one has left.
+    await su.query(`UPDATE broadcast_recipients SET status = 'sent', sent_at = $1`, [new Date(joined.getTime() + 60_000)]);
     await phase('condition, path and group', new Date(joined.getTime() + 3_600_000), async () => (await count(`group_members WHERE group_id = $1`, group)) === PEOPLE);
     assert.equal(await count(`broadcast_recipients WHERE broadcast_id = $1`, yes), PEOPLE); assert.equal(await count(`broadcast_recipients`), 2 * PEOPLE);
     await su.query(`UPDATE broadcast_recipients SET status = 'sent', sent_at = $1`, [joined]);
@@ -127,5 +129,27 @@ it('fifty thousand people at once, for each start that is not joining: all of th
     const s = performance.now(); await su.query(`DELETE FROM group_members WHERE group_id = $1`, [left]); const took = Math.round(performance.now() - s); await su.query('COMMIT');
     t.diagnostic(`everybody out of a watched group: ${took} ms`); assert.ok(took < 20_000); await off(watch);
     await everybody('left_group', { trigger_kind: 'left_group', trigger_group_id: left });
+
+    // A birthday today, and last year's greeting behind everybody.
+    const born = await field('date');
+    await su.query(`INSERT INTO subscriber_field_values (tenant_id, subscriber_id, field_id, value_date, updated_at) SELECT $1, id, $2, DATE '1990-11-10', $3 FROM subscribers`, [tenant, born, on]);
+    const yearly = await automation({ trigger_kind: 'yearly_date', trigger_field: born }), lastYear = new Date('2025-11-10T07:00:00Z');
+    const wish = await make(`INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, automation_id, status, lint_status, has_advertising_label, has_sender_identification, has_optout_instructions, materialized_at) VALUES ($1,'ש','ג',NULL,$2,'sending','pass',true,true,true,$3) RETURNING id`, [tenant, yearly, on]);
+    await su.query(`INSERT INTO automation_steps (id, tenant_id, automation_id, kind, position, delay_minutes, since, broadcast_id) VALUES ($1,$2,$3,'message',1,0,$4,$1)`, [wish, tenant, yearly, new Date('2025-01-01T00:00:00Z')]);
+    await su.query(`INSERT INTO automation_runs (tenant_id, automation_id, subscriber_id, occurrence, round, status, started_at, ended_at, created_at) SELECT $1, $2, id, 2025, 1, 'finished', $3, $3, $3 FROM subscribers`, [tenant, yearly, lastYear]);
+    await su.query(`INSERT INTO broadcast_recipients (tenant_id, broadcast_id, subscriber_id, occurrence, status, queued_at, sent_at) SELECT $1, $2, id, 2025, 'sent', $3, $3 FROM subscribers`, [tenant, wish, lastYear]);
+    await su.query('ANALYZE'); const wishes: number[] = [];
+    do { wishes.push(await sweep(now)); assert.ok(wishes.length <= 14); } while (await count(`broadcast_recipients WHERE broadcast_id = $1 AND occurrence = 2026`, wish) < PEOPLE);
+    t.diagnostic(`yearly_date, a year after the last one: ${wishes.length} sweeps, longest ${Math.max(...wishes)} ms`); assert.ok(Math.max(...wishes) < 12_000); await off(yearly);
+
+    // Everybody comes into a smart group while a mailing holds its list: written down, looked at again, and let in with their own day.
+    const smart = await group(), waits = await automation({ trigger_kind: 'joined_group', trigger_group_id: smart });
+    await su.query(`UPDATE groups SET rule = $2, rule_synced_at = $3 WHERE id = $1`, [smart, JSON.stringify({ match: 'all', conditions: [{ kind: 'field', op: 'is', fieldId: city, value: 'x' }] }), new Date(now.getTime() - 60_000)]);
+    const holds = await make(`INSERT INTO broadcasts (tenant_id, subject, body_text, audience_kind, audience_group_id, status, scheduled_at, lint_status, has_advertising_label, has_sender_identification, has_optout_instructions) VALUES ($1,'ש','ג','group',$2,'scheduled',$3,'pass',true,true,true) RETURNING id`, [tenant, smart, now]);
+    const seen = await sweep(now), again = await sweep(new Date(now.getTime() + 60_000));
+    assert.equal(await count(`smart_group_waits WHERE group_id = $1`, smart), PEOPLE); assert.equal(await count(`group_members WHERE group_id = $1`, smart), 0);
+    await su.query(`DELETE FROM broadcasts WHERE id = $1`, [holds]); const freed = await sweep(new Date(now.getTime() + 120_000));
+    t.diagnostic(`a held smart group: first look ${seen} ms, again ${again} ms, let in ${freed} ms`); assert.ok(Math.max(seen, again, freed) < 12_000);
+    assert.equal(await count(`group_members WHERE group_id = $1 AND added_at = $2`, smart, now), PEOPLE); await off(waits);
   } finally { await su.end(); await drop(); }
 });

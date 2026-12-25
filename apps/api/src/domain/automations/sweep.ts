@@ -24,7 +24,7 @@ import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { automationWritesSql } from '../broadcast/sendable.ts';
 import { lastSignsSql } from '../groups/conditions.ts';
-import { groupHeld, refreshSmartGroups } from '../groups/rules.ts';
+import { groupHeld, readRules, refreshSmartGroups, ruleMoves } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { VALUE_SQL, fieldDefs, writeValues } from '../people/fields.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, STEP_PARENTS_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
@@ -97,6 +97,11 @@ const HAD_IT = (who: string, then: string): string => `coalesce((SELECT max(q.st
  *  It is N days, but at least a week and at most three: a date that comes round every week or month, or once a year, is a new one. */
 const SAME_DAY_NEARLY = 7, SAME_DAY_AT_MOST = 21;
 
+/** How many messages of this automation went, or are going, to them, by go. A count of one person's own rows: as an EXISTS it was compared with everybody's. */
+const MAILED_FOR = (who: string): string => `SELECT count(*) FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
+                         JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
+                        WHERE q.automation_id = $5 AND q.subscriber_id = ${who}`;
+
 /** When each person's clock started. `$1` tenant, `$3` the trigger's group, file, date, field or form, `$4` nobody before this, `$2` now, `$5` the automation. */
 const EVENTS: Record<TriggerKind, () => string> = {
   subscribed: () => `SELECT s.id AS subscriber_id, s.activated_at AS at, 0 AS occurrence FROM subscribers s WHERE s.tenant_id = $1 AND $3::text IS NULL AND s.activated_at > $4`,
@@ -114,13 +119,15 @@ const EVENTS: Record<TriggerKind, () => string> = {
   fixed_date: () => `SELECT s.id AS subscriber_id, $3::text::timestamptz AS at, 0 AS occurrence FROM subscribers s
      WHERE s.tenant_id = $1 AND s.status = 'ACTIVE' AND s.activated_at <= $3::text::timestamptz AND $3::text::timestamptz > $4`,
   // 09:00 in Israel on the day, this year's and last year's (a long flow crosses the new year). 29 February falls back to the 28th.
+  // Within one year a corrected date is the same go; across the new year it is not, so a day this close to one they were mailed for is left out.
   yearly_date: () => `SELECT v.subscriber_id, d.at, y.y AS occurrence
      FROM (SELECT f.subscriber_id, f.value_date AS value FROM subscriber_field_values f WHERE f.tenant_id = $1 AND f.field_id = $3::text::uuid) v
      CROSS JOIN LATERAL (SELECT extract(year FROM $2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::int - k AS y FROM generate_series(0, 1) k) y
      CROSS JOIN LATERAL (SELECT make_date(y.y, extract(month FROM v.value)::int, 1) AS m) m
      CROSS JOIN LATERAL (SELECT ((m.m + (least(extract(day FROM v.value)::int, extract(day FROM m.m + interval '1 month - 1 day')::int) - 1)) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = $1 AND s.id = v.subscriber_id
-     WHERE v.value IS NOT NULL AND d.at > $4 AND s.activated_at <= d.at`,
+     WHERE v.value IS NOT NULL AND d.at > $4 AND s.activated_at <= d.at
+       AND 0 = (${MAILED_FOR('v.subscriber_id')} AND q.occurrence <> y.y AND abs(extract(epoch FROM q.started_at - d.at)) < ${SAME_DAY_AT_MOST} * 86400)`,
   // Only while they are still out: whoever is back has nothing to be told. And only as a reader: not somebody who was off the
   // list at the time, whose present stay began later.
   left_group: () => `SELECT d.subscriber_id, d.left_at AS at, 0 AS occurrence FROM group_departures d JOIN subscribers s ON s.tenant_id = d.tenant_id AND s.id = d.subscriber_id AND s.activated_at <= d.left_at WHERE d.tenant_id = $1 AND d.group_id = $3::text::uuid AND d.left_at > $4
@@ -140,9 +147,7 @@ const EVENTS: Record<TriggerKind, () => string> = {
      CROSS JOIN LATERAL (SELECT ((v.value_date + a.trigger_days) + time '09:00') AT TIME ZONE 'Asia/Jerusalem' AS at) d
      JOIN subscribers s ON s.tenant_id = v.tenant_id AND s.id = v.subscriber_id
      WHERE a.tenant_id = $1 AND a.id = $5 AND d.at > $4 AND s.activated_at <= d.at AND (a.trigger_days >= 0 OR ($2::timestamptz AT TIME ZONE 'Asia/Jerusalem')::date <= v.value_date)
-       AND 0 = (SELECT count(*) FROM automation_runs q JOIN automation_steps x ON x.automation_id = q.automation_id AND x.kind = 'message'
-                         JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
-                        WHERE q.automation_id = $5 AND q.subscriber_id = v.subscriber_id AND q.occurrence <> v.value_date - ${DAY_ZERO}
+       AND 0 = (${MAILED_FOR('v.subscriber_id')} AND q.occurrence <> v.value_date - ${DAY_ZERO}
                           AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) < least(greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}), ${SAME_DAY_AT_MOST}))`,
   // Whoever became quiet since it was switched on, by the same signs as "no sign of life" in a smart group: their last one is in the days that count, `$13` to `$14`.
   quiet: () => `SELECT s.id AS subscriber_id, q.at, 0 AS occurrence FROM automations a
@@ -230,23 +235,31 @@ const didItself = (what: string): string => `EXISTS (SELECT 1 FROM automation_ru
 const VALUE_NOW = `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = q.tenant_id AND v.subscriber_id = q.subscriber_id AND v.field_id = x.field_id`;
 const WROTE_FIELD = didItself(`x.field_id = a.trigger_field::uuid AND CASE WHEN x.kind = 'clear_field' THEN NOT ${VALUE_NOW}) ELSE ${VALUE_NOW} AND ${VALUE_SQL} = x.field_value) END`);
 
+const startMoves = async (tx: Tx, tenantId: string, group: string | null): Promise<{ in: boolean; out: boolean }> => {
+  const rules = group === null ? new Map<string, never>() : await readRules(tx, tenantId, [group]);
+  return group !== null && rules.has(group) ? ruleMoves(rules.get(group)!, rules) : { in: false, out: false };
+};
+
 /**
  * Close the runs of whoever should not go on, and drop what of this automation is still waiting to be mailed to them.
  * Called by the sweep, by the send job before every batch and again for each person it is about to write to
  * (`onlySubscriberId`), and when a paused automation is turned on again. The caller holds the automation's row lock.
  */
 export async function applyExits(tx: Tx, tenantId: string, automationId: string, at: Date, onlySubscriberId: string | null = null): Promise<number> {
-  const { exits, quiet } = (await tx.query<{ exits: ('file' | 'group')[]; quiet: boolean }>(
+  const { exits, quiet, start } = (await tx.query<{ exits: ('file' | 'group')[]; quiet: boolean; start: string | null }>(
     `SELECT ARRAY(SELECT DISTINCT x.kind FROM automation_exits x WHERE x.tenant_id = $1 AND x.automation_id = $2) AS exits,
-            EXISTS (SELECT 1 FROM automations a WHERE a.tenant_id = $1 AND a.id = $2 AND a.trigger_kind = 'quiet') AS quiet`, [tenantId, automationId])).rows[0]!;
+            EXISTS (SELECT 1 FROM automations a WHERE a.tenant_id = $1 AND a.id = $2 AND a.trigger_kind = 'quiet') AS quiet,
+            (SELECT a.trigger_group_id FROM automations a WHERE a.tenant_id = $1 AND a.id = $2) AS start`, [tenantId, automationId])).rows[0]!;
+  // A person our own mail, or the calendar, takes out of the group did not leave it, and one it brings back did not come back.
+  const moves = await startMoves(tx, tenantId, start);
   const r = await tx.query<{ subscriber_id: string; occurrence: number; left_reason: LeftReason }>(
     `UPDATE automation_runs r SET status = 'left', left_reason = g.why, ended_at = $3
        FROM (SELECT q.id, CASE
                 WHEN s.status <> 'ACTIVE' THEN 'removed'
                 -- What started it is no longer so. Unless the flow itself did that: moved them, or wrote the field.
-                WHEN a.trigger_kind = 'joined_group' AND NOT ${IN_TRIGGER_GROUP}
+                WHEN ${!moves.out} AND a.trigger_kind = 'joined_group' AND NOT ${IN_TRIGGER_GROUP}
                   AND NOT ${didItself(`(x.kind = 'remove_from_group' AND x.group_id = a.trigger_group_id) OR (x.kind = 'move_to_group' AND x.from_group_id = a.trigger_group_id)`)} THEN 'left_group'
-                WHEN a.trigger_kind = 'left_group' AND ${IN_TRIGGER_GROUP}
+                WHEN ${!moves.in} AND a.trigger_kind = 'left_group' AND ${IN_TRIGGER_GROUP}
                   AND NOT ${didItself(`x.kind IN ('add_to_group', 'move_to_group') AND x.group_id = a.trigger_group_id`)} THEN 'came_back'
                 WHEN a.trigger_kind = 'field_set' AND a.trigger_value IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = q.tenant_id AND v.subscriber_id = q.subscriber_id AND v.field_id = a.trigger_field::uuid AND ${SAYS})
@@ -430,12 +443,13 @@ async function sendMessage(t: Turn, allowance: number): Promise<number> {
 }
 
 /**
- * Mail that piled up while nothing could go out (off, waiting for approval, no allowance left) does not reach a person all at
- * once: after one message of the flow the next one waits half of the time that was planned between them, at most half a day.
- * On an ordinary day the planned time is longer than that, so this moves nothing. `$7`: the minutes to wait after each earlier
- * message. Only the run is looked up; joined to the steps, the planner walked the steps of everybody (17 s for 50,000 people).
+ * Mail that piled up while nothing could go out (off, waiting for approval, no allowance left, Shabbat) does not reach a person all
+ * at once: the next message is not even put in the queue while an earlier one of the same go is still in it, and after that
+ * one LEFT it waits half of the time that was planned between them, at most half a day. On an ordinary day the planned time is longer
+ * than that, so this moves nothing. `$7`: the minutes to wait after each earlier message. Each is one row, found by its whole key.
  */
-const NOT_ON_THE_HEELS = `coalesce((SELECT max(l.at + make_interval(mins => ($7::jsonb ->> l.step_id::text)::int)) FROM automation_run_steps l WHERE l.run_id = r.id AND l.outcome = 'done') <= $4::timestamptz, true)`;
+const NOT_ON_THE_HEELS = `coalesce((SELECT max(CASE WHEN br.status IN ('queued', 'sending') THEN 'infinity'::timestamptz ELSE coalesce(br.sent_at, br.queued_at) + make_interval(mins => ($7::jsonb ->> br.broadcast_id::text)::int) END)
+  FROM broadcast_recipients br WHERE br.broadcast_id = ANY(ARRAY(SELECT jsonb_object_keys($7::jsonb)::uuid)) AND br.subscriber_id = r.subscriber_id AND br.occurrence = r.occurrence AND br.status NOT IN ('failed', 'skipped')) <= $4::timestamptz, true)`;
 const spacing = (t: Turn): Record<string, number> => Object.fromEntries(t.messages.filter((m) => m.delayMinutes < t.step.delayMinutes)
   .map((m) => [m.id, Math.floor(Math.min(t.step.delayMinutes - m.delayMinutes, 1440) / 2)]));
 

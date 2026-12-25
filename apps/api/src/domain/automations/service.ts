@@ -25,7 +25,7 @@ import { createDraft, findBroadcast, runLint, type BroadcastRow, type ComposeCon
 import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
-import { conditionsOf, movedBy, refreshSmartGroups, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
+import { conditionsOf, heldBy, movedBy, readRules, refreshSmartGroups, ruleMoves, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
 import { fieldDefs } from '../people/fields.ts';
 import { parseFieldValue, type FieldKind } from '../people/values.ts';
 import { holdField } from './dateFields.ts';
@@ -81,6 +81,8 @@ export type AutomationTrigger = {
   people: number | null;
   /** The group's rule follows a date ("birthday this week"), so the same people come back to it every year. */
   byDate: boolean;
+  /** Our own mail, or time alone, moves people across the edge of this smart group. So crossing it back does not end their way. */
+  movesByItself: boolean;
   /** The longest "again" that cannot lose a year here (`maxRepeatMonths`). */
   maxRepeatMonths: number;
   /** The group, file, form or field it starts from is archived or gone. */
@@ -156,6 +158,11 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
   const mailings = await names(`SELECT id, subject AS name FROM broadcasts WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, all.map((s) => s.messageId));
   const rules = new Map((await tx.query<{ id: string; rule: GroupRule }>(
     `SELECT id, rule FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NOT NULL ORDER BY id`, [tenantId, groupIds.filter((x) => x !== null)])).rows.map((x) => [x.id, x.rule]));
+  const under = await readRules(tx, tenantId, rows.flatMap((r) => (r.trigger_group_id !== null && rules.has(r.trigger_group_id) ? [r.trigger_group_id] : [])));
+  const movesByItself = (r: Raw): boolean => {
+    const rule = under.get(r.trigger_group_id ?? ''); if (!rule) return false;
+    const m = ruleMoves(rule, under); return r.trigger_kind === 'left_group' ? m.in : m.out;
+  };
   const fields = new Map(rows.some((r) => r.trigger_field !== null) || all.some((s) => s.fieldId !== null) ? (await fieldDefs(tx, tenantId)).map((f) => [f.id, f]) : []);
 
   const mail = new Map((await tx.query<{ id: string; sent: string; waiting: string }>(
@@ -205,7 +212,7 @@ async function toViews(tx: Tx, tenantId: string, rows: readonly Raw[]): Promise<
       trigger: { kind: r.trigger_kind, groupId: r.trigger_group_id, groupName: r.group_name, fileId: r.trigger_file_id, fileName: r.file_name,
         at: r.trigger_at?.toISOString() ?? null, fieldId: r.trigger_field, fieldName: r.trigger_field && (fields.get(r.trigger_field)?.name ?? null), fieldKind: fields.get(r.trigger_field ?? '')?.kind ?? null,
         formId: r.trigger_form_id, formName: r.form_name, value: r.trigger_value, days: r.trigger_days, people: null,
-        byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')),
+        byDate: isByDate(rules.get(r.trigger_group_id ?? '')), maxRepeatMonths: maxRepeatMonths(rules.get(r.trigger_group_id ?? '')), movesByItself: movesByItself(r),
         broken: (r.trigger_group_id !== null && !goodGroups.has(r.trigger_group_id)) || (r.trigger_file_id !== null && !goodFiles.has(r.trigger_file_id))
           || (r.trigger_form_id !== null && r.form_name === null) || (r.trigger_field !== null && !fields.has(r.trigger_field)) },
       exits: mine, repeatMonths: r.repeat_months, activatedAt: r.activated_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(), steps,
@@ -236,6 +243,18 @@ export async function getAutomation(tx: Tx, tenantId: string, id: string, opts: 
   const v = (await toViews(tx, tenantId, r.rows))[0] ?? null;
   if (v && v.trigger.kind === 'fixed_date' && opts.countAt) v.trigger.people = await countSendable(tx, tenantId, opts.countAt);
   return v;
+}
+
+/** What stands beside it now: the mailing that holds the list it starts from, and the others that are on and start in the same way. */
+export async function besides(tx: Tx, tenantId: string, a: AutomationView): Promise<{ heldBy: { id: string; subject: string | null } | null; alsoOn: string[] }> {
+  const t = a.trigger;
+  const smart = t.groupId !== null && (await readRules(tx, tenantId, [t.groupId])).has(t.groupId);
+  const same = await tx.query<{ name: string }>(
+    `SELECT o.name::text AS name FROM automations a JOIN automations o ON o.tenant_id = a.tenant_id AND o.id <> a.id AND o.status = 'active' AND o.trigger_kind = a.trigger_kind
+        AND (o.trigger_group_id, o.trigger_file_id, o.trigger_form_id, o.trigger_field, o.trigger_at, o.trigger_days, lower(o.trigger_value))
+            IS NOT DISTINCT FROM (a.trigger_group_id, a.trigger_file_id, a.trigger_form_id, a.trigger_field, a.trigger_at, a.trigger_days, lower(a.trigger_value))
+      WHERE a.tenant_id = $1 AND a.id = $2 ORDER BY o.created_at, o.id`, [tenantId, a.id]);
+  return { heldBy: smart ? await heldBy(tx, tenantId, t.groupId!) : null, alsoOn: same.rows.map((x) => x.name) };
 }
 
 // ---- what a flow may point at -------------------------------------------------------------------
@@ -751,11 +770,12 @@ export async function activateAutomation(
     else if (lint.warnings.length > 0 && !input.acknowledgeWarnings) problems.push({ ...at, reason: 'warnings_not_acknowledged', findings: lint.warnings });
   }
   if (problems.length > 0) return refuse({ ok: false, reason: 'steps_refused', problems });
-  // Whoever a smart group's rule already matches is not new: they are dated at the first activation, and only later dates
-  // let anyone in. When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
+  // Whoever a smart group's rule already matches is not new: at the first activation they get its own date, and only later dates let
+  // anyone in. Afterwards they are dated like at any other look, so whoever came in during a short pause is greeted and, after a long
+  // one, nobody is (`refresh`). When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
   const from = a.trigger.groupId;
   const busy = await refreshSmartGroups(tx, tenantId, [...(from === null ? [] : [from]), ...a.exits.flatMap((x) => (x.groupId === null ? [] : [x.groupId]))], input.at,
-    from === null ? {} : { joinedAt: { groupId: from, at: a.activatedAt === null ? input.at : new Date(a.activatedAt) } });
+    from === null || a.activatedAt !== null ? {} : { joinedAt: { groupId: from, at: input.at } });
   if (from !== null && busy.has(from)) return refuse({ ok: false, reason: 'trigger_busy' });
 
   // People halfway through: whoever should have left while it was off leaves now, before any of it can go out again; mail

@@ -125,6 +125,8 @@ DECLARE
     'automation_steps', 'automation_exits', 'automation_runs', 'automation_run_steps',
     -- 0441: who left a group whose leaving starts an automation. Written by a trigger only, as the role that made the change.
     'group_departures',
+    -- 0443: whom a rule would move while a waiting mailing holds the list still. Same writers as `group_members`.
+    'smart_group_waits',
     -- 0365: the picture library and the brand styles. Owner-session writes only; swenlly_system gets nothing.
     'pictures', 'brand_styles',
     -- 0405-0406: webhooks and the API's repeated-write record. Tenant session and tenant-scoped jobs only.
@@ -453,6 +455,7 @@ GRANT SELECT, INSERT, UPDATE                 ON api_invites          TO swenlly_
 GRANT EXECUTE ON FUNCTION record_webhook_event(uuid, text, uuid, timestamptz) TO swenlly_app;
 -- 0441: the trigger inserts a departure, or moves its date on. The retention sweep deletes it.
 GRANT SELECT, INSERT, UPDATE, DELETE         ON group_departures     TO swenlly_app;
+GRANT SELECT, INSERT, DELETE                 ON smart_group_waits    TO swenlly_app;
 -- FT-2 Phase 3. A skip is inserted by the owner and deleted by an un-skip; it is never updated.
 GRANT SELECT, INSERT, DELETE                 ON setup_step_skips     TO swenlly_app;
 GRANT SELECT, INSERT, UPDATE                 ON setup_preferences    TO swenlly_app;

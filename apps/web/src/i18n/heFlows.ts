@@ -201,6 +201,8 @@ export const flow = {
     quota: 'נגמרה מכסת ההודעות של המסלול שלכם. ההודעות ימשיכו כשתתחדש המכסה או כשתשדרגו.',
   } as Record<string, string>,
   meanwhile: 'מי שהגיע תורו ממתין. הודעה שמאחרת ביותר מ־7 ימים לא תישלח בכלל, ואם הצטברו לאדם כמה הודעות הן יֵצאו אחת אחת ולא יחד.',
+  /** A mailing holds the list of the smart group it starts from. */
+  waitsFor: (subject: string): string => `אנשים חדשים בקבוצה מחכים עד ${subject ? `שהדיוור "${subject}" יֵצא` : 'שהדיוור שמחכה לקבוצה יֵצא'}. עד אז הרשימה שלה לא זזה, ואחריו יקבלו את ההודעות מי שנכנסו ב־7 הימים האחרונים.`,
 } as const;
 
 /** The whole automation once more. */
@@ -215,6 +217,8 @@ export const exits = {
   gone: '(כבר לא בשימוש. הסירו או בחרו אחר)',
   always: 'מי שהוסר מהרשימה, תמיד.',
   leftGroup: 'מי שיצא מהקבוצה שממנה התחיל.',
+  leftByItself: 'יציאה מהקבוצה לא עוצרת כאן: גם ההודעות שלכם, או הזמן שעובר, מוציאים ממנה אנשים.',
+  backByItself: 'חזרה לקבוצה לא עוצרת כאן: גם ההודעות שלכם, או הזמן שעובר, מחזירים אליה אנשים.',
   cameBack: 'מי שחזר לקבוצה.', fieldChanged: 'מי שהפרט שלו השתנה לערך אחר.', dateChanged: 'מי שהתאריך שלו השתנה.', activeAgain: 'מי שביקש קובץ או כתב לנו.',
   file: (name: string | null, any: boolean): string => (any ? 'מי שביקש קובץ כלשהו.' : `מי שביקש את הקובץ ${q(name)}.`),
   group: (name: string | null): string => `מי שנמצא בקבוצה ${q(name)}.`,
@@ -295,6 +299,8 @@ export const activate = {
   loop: (through: string[]): string => (through.length === 0
     ? 'המסלול עצמו גורם לדבר שממנו הוא מתחיל, ואנשים היו מסתובבים במעגל. שנו את הקבוצה, את התנאים שלה או את הפרט שבשלב.'
     : `המסלול מעביר אנשים לאוטומציה ${through.map((x) => `"${x}"`).join(', ומשם ל־')}, והיא מחזירה אותם לכאן. כדי שלא יסתובבו במעגל, שנו קבוצה או פרט, או השהו אותה.`),
+  /** Another one is on with the same start. */
+  alsoOn: (names: readonly string[]): string => `גם ${names.map((x) => `"${x}"`).join(' וגם ')} ${names.length === 1 ? 'פועלת ומתחילה' : 'פועלות ומתחילות'} באותו אופן, אז אותם אנשים יקבלו את ההודעות של כולן.`,
   noSteps: 'הוסיפו הודעה או פעולה אחת לפחות.',
 } as const;
 

@@ -1202,7 +1202,7 @@ token was discarded locally with no `/revoke` because another live connection ho
 account; no action needed. `provider.permanent_error` carries `{ code, status, jobKind }` only.
 
 `automation.failing` (tenant) -- the sweep of ONE automation failed; the detail names the automation and how many times in a row. The others go on. It is
-tried again by itself, after 5 minutes and then further apart, up to 6 hours. See its last error in the log (`automations.sweep_failed`), and look at
+tried again by itself at the next tick, then after 5 minutes and further apart, up to 6 hours. See its last error in the log (`automations.sweep_failed`), and look at
 `automations.sweep_failures` / `sweep_retry_at`; to try at once after a fix, set `sweep_retry_at` to NULL. Pausing the automation stops the attempts.
 `account.awaiting_trial_approval` is also raised when a trial account turns on an automation: nothing of it goes out until you approve.
 

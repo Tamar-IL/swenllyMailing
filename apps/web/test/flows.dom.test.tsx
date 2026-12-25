@@ -44,7 +44,7 @@ const step = (o: Partial<AutomationStep> & { id: string }): AutomationStep => ({
 const mail = (id: string, number: number, subject: string, o: Partial<AutomationStep> = {}) => step({ id, broadcastId: id, number, subject, lintStatus: 'pass', position: number, ...o });
 const flow = (o: Partial<AutomationView> = {}): AutomationView => ({
   id: A, name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, repeatMonths: null, reviewDigest: 'a'.repeat(64), people: { active: 0, finished: 0, left: 0 },
-  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, broken: false, fieldKind: null, formId: null, formName: null, value: null, days: null },
+  trigger: { kind: 'subscribed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, movesByItself: false, broken: false, fieldKind: null, formId: null, formName: null, value: null, days: null },
   exits: [{ kind: 'file', fileId: F, fileName: 'מחירון', groupId: null, groupName: null, broken: false }],
   steps: [
     mail(M1, 1, 'פתיחה'),
@@ -426,6 +426,16 @@ describe('what the owner is told', () => {
     fireEvent.click(ui.getByRole('button', { name: hg.auto.turnOn })); await within(ui.getByRole('dialog')).findByText(says); await clean(ui.getByRole('dialog')); cleanup();
     installFetch(waiting(flow({ status: 'active', activatedAt: '2026-12-02T10:00:00Z', planLimitedAt: '2026-12-20T10:00:00Z' }), 'approval'));
     const on = mount(); await on.findByText(says); assert.ok(on.queryByText(new RegExp(hf.flow.halted['quota']!)) === null);
+  });
+  it('a group our own mail moves does not promise to stop at leaving it; a mailing that holds the group, and another with the same start, are named', async () => {
+    const start = { ...flow().trigger, kind: 'joined_group' as const, groupId: G, groupName: 'לא קיבלו', movesByItself: true };
+    for (const [kind, says, not] of [['joined_group', hf.exits.leftByItself, hf.exits.leftGroup], ['left_group', hf.exits.backByItself, hf.exits.cameBack]] as const) {
+      installFetch(base(flow({ trigger: { ...start, kind } }))); const ui = mount(); await ui.findAllByText(says); assert.ok(ui.queryByText(not) === null); cleanup();
+    }
+    const beside = (a: AutomationView) => ({ ...base(a), [`/api/automations/${A}`]: () => ({ json: { automation: a, sendingStopped: null, heldBy: { id: P, subject: '[פרסומת] מבצע' }, alsoOn: ['ראשונה'] } }) });
+    installFetch(beside(flow({ trigger: start, status: 'active', activatedAt: '2026-12-02T10:00:00Z' }))); const on = mount(); await on.findByText(hf.flow.waitsFor('מבצע')); await clean(on.container); cleanup();
+    installFetch(beside(flow({ trigger: start }))); const off = mount(); await off.findByText('פתיחה'); assert.ok(off.queryByText(hf.flow.waitsFor('מבצע')) === null);
+    fireEvent.click(off.getByRole('button', { name: hg.auto.turnOn })); await within(off.getByRole('dialog')).findByText(hf.activate.alsoOn(['ראשונה'])); await clean(off.getByRole('dialog'));
   });
   it('an archived group is marked on the step, in the list and on the map, at the start and in the ways out', async () => {
     const a = flow({ trigger: { ...flow().trigger, kind: 'joined_group', groupId: G, groupName: 'לקוחות', broken: true }, exits: [{ kind: 'group', groupId: G, groupName: 'לקוחות', fileId: null, fileName: null, broken: true }] });

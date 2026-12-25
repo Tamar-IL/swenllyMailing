@@ -302,3 +302,44 @@ export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string):
     }
   }
 }
+
+/** Who changes the answer while the person themselves, and the owner, do nothing: `in` = it can turn into a yes, `out` = into a no. */
+export type Moves = { in: boolean; out: boolean };
+const still: Moves = { in: false, out: false };
+const counted = (c: { op: CountOp; days: number | null }, ours: boolean): Moves => {
+  // More of them come by themselves only when it is we who send; fewer, when the days they are counted in go by.
+  const more = ours, fewer = c.days !== null;
+  return c.op === 'at_least' ? { in: more, out: fewer } : c.op === 'at_most' ? { in: fewer, out: more } : { in: more || fewer, out: more || fewer };
+};
+/**
+ * What our own sending, or the calendar alone, does to a condition. An automation that starts from a group with such a rule moves
+ * its own people out by writing to them, so that is not a reason to stop (`applyExits`). `ofGroup` answers for a group the
+ * condition reads. Every kind is here by name: a new one does not compile until this is decided for it.
+ */
+export function movesByItself(c: Condition, ofGroup: (groupId: string) => Moves): Moves {
+  const turned = (no: boolean, m: Moves): Moves => (no ? { in: m.out, out: m.in } : m);
+  switch (c.kind) {
+    case 'joined': return { in: c.op === 'before' || c.op === 'ago', out: c.op === 'within' || c.op === 'ago' };
+    case 'group': return turned(c.op === 'not_in', ofGroup(c.groupId));
+    case 'groups': { const all = c.groupIds.map(ofGroup); return turned(c.op === 'none', { in: all.some((m) => m.in), out: all.some((m) => m.out) }); }
+    case 'broadcast': return turned(c.op === 'not_received', { in: true, out: false });
+    case 'mailed': return { in: true, out: true };
+    case 'mail_count': return counted(c, true);
+    case 'bounce_count': return counted(c, true);
+    case 'file': return turned(c.op === 'not_requested', { in: false, out: c.days !== undefined });
+    case 'file_count': return counted(c, false);
+    case 'automation': return c.op === 'inside' ? { in: true, out: true } : turned(c.op === 'not_started', { in: true, out: false });
+    case 'wrote': return turned(c.op === 'not_within', { in: false, out: true });
+    // Time makes them silent. Only they themselves break it, and that is exactly when a series to the silent should stop.
+    case 'activity': return { in: true, out: false };
+    // A break ends by itself on its date.
+    case 'choice': return c.op === 'paused' || c.op === 'not_paused' ? turned(c.op === 'not_paused', { in: false, out: true }) : still;
+    case 'field': switch (c.op) {
+      case 'last_days': case 'next_days': case 'ago': case 'day_within': case 'day_on': case 'month': return { in: true, out: true };
+      default: return still;
+    }
+    case 'source': case 'import': case 'form': case 'address': case 'name': case 'topic': return still;
+    // Written by a later release: what it means is not known here, and leaving goes on ending a series.
+    default: { const unknown: never = c; void unknown; return still; }
+  }
+}

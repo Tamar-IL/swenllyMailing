@@ -12,7 +12,7 @@ import {
 import { EditDialog, saveAutomation, type FlowDialogProps } from '../components/editDialog.tsx';
 import { ExitsDialog, RepeatDialog, StepDialog, WaitDialog, type Place } from '../components/flowEdit.tsx';
 import { TrialDialog } from '../components/flowTrial.tsx';
-import { ExitList, FlowView, StepNumbers, pathWord, stepTitle } from '../components/flowView.tsx';
+import { ExitList, FlowView, StepNumbers, bareName, pathWord, stepTitle } from '../components/flowView.tsx';
 import { FlowMap, MapNode } from '../components/flowMap.tsx';
 import { ActivateDialog, StepContent, StoppedNote, composerLink } from '../components/automationActivate.tsx';
 import { droppedSentences } from '../components/automationCopies.tsx';
@@ -22,7 +22,7 @@ const ownerOnly = account.ownerOnly;
 import { main as he } from '../i18n/index.ts';
 import { flows as hf } from '../i18n/index.ts';
 import { growth as hg } from '../i18n/index.ts';
-import { api, type AutomationStep, type AutomationView, type CopyOutcome, type DateFieldOption, type SendingStop } from '../lib/api.ts';
+import { api, type AutomationStep, type AutomationBeside, type AutomationView, type CopyOutcome, type DateFieldOption, type SendingStop } from '../lib/api.ts';
 import { insideOf, moveBody, placeBody, type MoveBody, type Slot } from '../lib/flow.ts';
 import { formatDateTime } from '../lib/format.ts';
 import { useIsOwner, useQuery, useToast } from '../lib/hooks.tsx';
@@ -48,7 +48,7 @@ export function AutomationDetailScreen() {
   const navigate = useNavigate();
   const owner = useIsOwner();
   const toast = useToast();
-  const q = useQuery<{ automation: AutomationView; sendingStopped?: SendingStop | null }>(`/api/automations/${id}`);
+  const q = useQuery<Partial<AutomationBeside> & { automation: AutomationView; sendingStopped?: SendingStop | null }>(`/api/automations/${id}`);
   const [local, setLocal] = useState<AutomationView | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
@@ -219,6 +219,7 @@ export function AutomationDetailScreen() {
           </InfoStrip>
         ) : null}
         {active && stopped ? <StoppedNote why={stopped} /> : null}
+        {active && q.data?.heldBy ? <InfoStrip tone="info"><p>{hf.flow.waitsFor(bareName(q.data.heldBy.subject))}</p></InfoStrip> : null}
         {a.trigger.broken ? <InfoStrip tone="warn"><p>{a.activatedAt === null ? hf.copy.startGone : hf.copy.startGoneFixed}</p></InfoStrip> : null}
         {ran ? (
           <ul className="flow-people">
@@ -290,7 +291,7 @@ export function AutomationDetailScreen() {
       </div>
 
       <ActivateDialog
-        automation={a} stopped={stopped} open={dialog?.kind === 'activate'} onClose={close}
+        automation={a} stopped={stopped} alsoOn={q.data?.alsoOn ?? []} open={dialog?.kind === 'activate'} onClose={close}
         onDone={(next) => { apply(next); setDialog(null); toast(hg.auto.activated); }}
         onStale={q.refetch}
       />

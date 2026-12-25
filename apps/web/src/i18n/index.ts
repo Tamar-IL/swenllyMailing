@@ -43,6 +43,9 @@ export type Dictionaries = typeof hebrew;
 
 export let { main, account, assistantWords, campaigns, designer, flows, growth, help, people, pictures, setupWords, apiDocs, forms, integrations, reports, sending, writing, preferences, firstHour, conditions } = hebrew;
 
+/** The English names of the ready designs, for whoever types English in the Hebrew screens. Fetched only then. */
+export const englishGallery = async (): Promise<Dictionaries['designer']['gallery']> => (await import('./english.ts')).english.designer.gallery as Dictionaries['designer']['gallery'];
+
 export async function loadWords(lang: Lang): Promise<void> {
   applyLang(lang);
   const chosen = lang === 'en' ? { ...hebrew, ...(await import('./english.ts')).english as unknown as Dictionaries } : hebrew;

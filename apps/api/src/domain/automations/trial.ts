@@ -9,6 +9,7 @@ import type { Tx } from '../../db/pool.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { type LeftReason, type StepKind } from './flow.ts';
 import { AutomationError, getAutomation, type AutomationView } from './service.ts';
+import { readRules, wouldFit } from '../groups/rules.ts';
 import { automationWritesSql } from '../broadcast/sendable.ts';
 import { checkRef, checkSql, neverWent } from './sweep.ts';
 
@@ -32,7 +33,7 @@ export type Trial = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Facts = { active: boolean; sendable: boolean; answers: Map<string, boolean>; had: Set<string>; groups: Set<string> };
+type Facts = { active: boolean; sendable: boolean; answers: Map<string, boolean>; /** Of these, the ones about a smart group, worked out for the time of that condition. */ asked?: ReadonlySet<string>; had: Set<string>; groups: Set<string> };
 /** Somebody who has done nothing yet: not in any group the flow asks about, and can be written to. */
 const nobody: Facts = { active: true, sendable: true, answers: new Map(), had: new Set(), groups: new Set() };
 
@@ -53,7 +54,7 @@ export function walk(a: Pick<AutomationView, 'steps' | 'exits' | 'trigger'>, sta
     const entry = { stepId: s.id, kind: s.kind, at: at.toISOString(), goesAt: at.toISOString(), chosen: false };
     if (s.kind === 'check') {
       const c = s.condition!;
-      const fact = c.kind === 'group' ? (changed.has(c.groupId!) || c.groupId === a.trigger.groupId ? groups.has(c.groupId!) : facts.answers.get(s.id) ?? groups.has(c.groupId!))
+      const fact = c.kind === 'group' ? (changed.has(c.groupId!) || (c.groupId === a.trigger.groupId && !facts.asked?.has(s.id)) ? groups.has(c.groupId!) : facts.answers.get(s.id) ?? groups.has(c.groupId!))
         : c.kind === 'message' ? got.has(c.messageId!) || (facts.answers.get(s.id) ?? false)
           : (a.trigger.kind === 'any_file_requested' && c.fileId === null) || (a.trigger.kind === 'file_requested' && (c.fileId === null || c.fileId === a.trigger.fileId)) || (facts.answers.get(s.id) ?? false);
       const yes = set.get(s.id) ?? fact;
@@ -105,8 +106,23 @@ export async function runTrial(
   const had = anew ? [] : (await tx.query<{ id: string }>(
     `SELECT br.broadcast_id AS id FROM broadcast_recipients br WHERE br.tenant_id = $1 AND br.subscriber_id = $2 AND br.broadcast_id = ANY($3::uuid[]) AND NOT ${neverWent('br')}`, [tenantId, s.id, a.steps.filter((x) => x.kind === 'message').map((x) => x.id)])).rows.map((x) => x.id);
   const groups = (await tx.query<{ id: string }>(`SELECT group_id AS id FROM group_members WHERE tenant_id = $1 AND subscriber_id = $2`, [tenantId, s.id])).rows.map((x) => x.id);
+  const asked = new Set<string>();
+  const go = () => walk(a, wanted, { active: s.active, sendable: s.sendable, answers, asked, had: new Set(had), groups: new Set(groups) }, set, input.restPause);
+  // A smart group is asked again at the time of each condition: days have passed, and our own messages reached them. In order, because an answer
+  // decides which messages come before the next condition.
+  const smart = await readRules(tx, tenantId, a.steps.flatMap((x) => (x.condition?.kind === 'group' ? [x.condition.groupId!] : [])));
+  for (const step of a.steps) {
+    const g = step.condition?.kind === 'group' ? step.condition.groupId! : null;
+    if (g === null || !smart.has(g)) continue;
+    const { entries } = go(), at = entries.findIndex((e) => e.stepId === step.id);
+    if (at < 0) continue;
+    // The trial says "suppose they came in". Whoever does not fit the rule today cannot be asked how long they will.
+    if (g === a.trigger.groupId && !await wouldFit(tx, tenantId, g, s.id, now, [])) continue;
+    const sent = entries.slice(0, at).filter((e) => e.kind === 'message' && e.result === 'happens').map((e) => new Date(e.goesAt));
+    answers.set(step.id, await wouldFit(tx, tenantId, g, s.id, new Date(entries[at]!.at), sent)); asked.add(step.id);
+  }
   return {
     person: { subscriberId: s.id, email: s.email, name: s.name }, startsAt: wanted.toISOString(),
-    ...walk(a, wanted, { active: s.active, sendable: s.sendable, answers, had: new Set(had), groups: new Set(groups) }, set, input.restPause),
+    ...go(),
   };
 }

@@ -1145,11 +1145,13 @@ export type AutomationStep = {
 export type AutomationExit = { kind: 'file' | 'group'; fileId: string | null; fileName: string | null; groupId: string | null; groupName: string | null; broken: boolean };
 /** Why the messages of automations wait, when they do. */
 export type SendingStop = 'approval' | 'inactive' | 'people' | 'quota';
+/** What stands beside an automation on its own page: the mailing that holds its group still, and others that are on with the same start. */
+export type AutomationBeside = { heldBy: { id: string; subject: string | null } | null; alsoOn: string[] };
 export type AutomationView = {
   id: string; name: string; status: 'draft' | 'active' | 'paused';
   trigger: {
     kind: TriggerKind; groupId: string | null; groupName: string | null; fileId: string | null; fileName: string | null;
-    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number;
+    at: string | null; fieldId: string | null; fieldName: string | null; people: number | null; byDate: boolean; maxRepeatMonths: number; /** Our own mail or time alone moves people across the edge of its smart group. */ movesByItself: boolean;
     fieldKind: 'text' | 'date' | 'number' | null; formId: string | null; formName: string | null;
     /** `field_set`: the value it was set to, `null` = any. `days`: after the date (before it when negative), or without a sign of life. */
     value: string | null; days: number | null; broken: boolean;

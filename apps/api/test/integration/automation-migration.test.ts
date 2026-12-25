@@ -56,10 +56,12 @@ it('an upgrade in the middle: nobody gets a message again, nobody loses one, and
     await sweep(now); await sweep(now);
     const rows = async () => (await su.query<{ who: string; b: string; status: string }>(`SELECT split_part(s.email::text,'@',1) AS who, br.broadcast_id AS b, br.status::text AS status FROM broadcast_recipients br JOIN subscribers s ON s.id = br.subscriber_id ORDER BY 1, br.queued_at, (SELECT position FROM automation_steps x WHERE x.id = br.broadcast_id)`)).rows
       .reduce<Record<string, string[]>>((o, r) => { (o[r.who] ??= []).push(`${[first, second, third].indexOf(r.b) + 1}:${r.status}`); return o; }, {});
-    assert.deepEqual(await rows(), { fresh: ['1:queued'], half: ['1:sent', '2:queued'], long: ['1:sent', '2:sent', '3:sent'], waiting: ['1:queued', '2:queued'] });
+    assert.deepEqual(await rows(), { fresh: ['1:queued'], half: ['1:sent', '2:queued'], long: ['1:sent', '2:sent', '3:sent'], waiting: ['1:queued'] }, 'the second waits until the first has left');
     await su.query(`UPDATE broadcast_recipients SET status = 'sent', sent_at = $1 WHERE status = 'queued'`, [now]);
     await sweep(at('2026-11-13T09:00:00Z')); await sweep(at('2026-11-13T09:01:00Z'));
-    assert.deepEqual(await rows(), { fresh: ['1:sent', '2:queued'], half: ['1:sent', '2:sent', '3:queued'], long: ['1:sent', '2:sent', '3:sent'], waiting: ['1:sent', '2:sent', '3:queued'] });
+    assert.deepEqual(await rows(), { fresh: ['1:sent', '2:queued'], half: ['1:sent', '2:sent', '3:queued'], long: ['1:sent', '2:sent', '3:sent'], waiting: ['1:sent', '2:queued'] });
+    await su.query(`UPDATE broadcast_recipients SET status = 'sent', sent_at = $1 WHERE status = 'queued'`, [at('2026-11-13T09:01:00Z')]); await sweep(at('2026-11-14T09:01:00Z'));
+    assert.deepEqual((await rows())['waiting'], ['1:sent', '2:sent', '3:queued']);
     void before; void fresh;
   } finally {
     await db.close().catch(() => undefined); await owner.end().catch(() => undefined); await su.end();

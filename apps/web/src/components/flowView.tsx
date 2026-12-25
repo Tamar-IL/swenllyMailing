@@ -36,8 +36,8 @@ export const pathWord = (p: 'yes' | 'no'): string => (p === 'yes' ? hf.check.yes
 /** What started it is no longer so: the server stops for that by itself (`applyExits`). */
 function ownExit({ trigger: t }: AutomationView): string | null {
   switch (t.kind) {
-    case 'joined_group': return hf.exits.leftGroup;
-    case 'left_group': return hf.exits.cameBack;
+    case 'joined_group': return t.movesByItself ? hf.exits.leftByItself : hf.exits.leftGroup;
+    case 'left_group': return t.movesByItself ? hf.exits.backByItself : hf.exits.cameBack;
     case 'field_set': return t.value === null ? null : hf.exits.fieldChanged;
     case 'date_offset': return hf.exits.dateChanged;
     case 'quiet': return hf.exits.activeAgain;

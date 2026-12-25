@@ -66,6 +66,13 @@ describe('gallery: finding one design among many', () => {
     assert.deepEqual(names(ui), items.map((i) => i.name).sort((a, b) => a.localeCompare(b, 'he')));
     await clean(ui.baseElement);
   });
+  it('an English word finds the same design in the Hebrew screens', async () => {
+    const { ui } = show(); await ui.findByText(he.gallery.count.many(items.length));
+    for (const [word, key] of [['catering', 'catering'], ['Bakery', 'bakery-orders'], ['newsletter', 'newsletter']] as const) {
+      fireEvent.change(ui.getByLabelText(he.gallery.search), { target: { value: word } });
+      await waitFor(() => assert.equal(names(ui)[0], items.find((i) => i.key === key)!.name, word)); assert.ok(names(ui).length < 12, word);
+    }
+  });
   it('is seen at both widths before it is chosen; Escape goes back to the same place, and once more closes', async () => {
     const { ui, picked, closed, log } = show();
     const open = await ui.findByRole('button', { name: he.gallery.view('מחירון') });

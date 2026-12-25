@@ -9,7 +9,7 @@ import { notFound, roleRefused } from '../kernel.ts';
 import { seesPeople } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
 import {
-  activateAutomation, addStep, createAutomation, deleteAutomation, duplicateAutomation, duplicateStep, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
+  activateAutomation, addStep, besides, createAutomation, deleteAutomation, duplicateAutomation, duplicateStep, getAutomation, listAutomations, listDateFields, pauseAutomation, removeStep,
   updateAutomation, updateStep, type AutomationView,
 } from '../../domain/automations/service.ts';
 import { runTrial } from '../../domain/automations/trial.ts';
@@ -52,7 +52,7 @@ export const AUTOMATION_ROUTES: readonly DashboardRoute[] = [
         const automation = await getAutomation(tx, ctx.principal.tenantId, idParam(ctx, 'automation'), { countAt: ctx.now });
         if (!automation) throw notFound('automation');
         // Why its messages would wait if it were on now, so that turning it on says so before and not after.
-        return { automation, sendingStopped: ctx.deps.config.billing.enabled ? (await automationStanding(tx, ctx.principal.tenantId)).stopped : null };
+        return { automation, ...await besides(tx, ctx.principal.tenantId, automation), sendingStopped: ctx.deps.config.billing.enabled ? (await automationStanding(tx, ctx.principal.tenantId)).stopped : null };
       });
     },
   },

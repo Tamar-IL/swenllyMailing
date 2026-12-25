@@ -4,7 +4,7 @@ import { Button, Loading, Modal, TextField } from '../primitives.tsx';
 import { InfoStrip } from '../status.tsx';
 import { DesignFrame, estimateHeight } from './DesignFrame.tsx';
 import { Toggle } from './PreviewPane.tsx';
-import { designer as he } from '../../i18n/index.ts';
+import { designer as he, englishGallery } from '../../i18n/index.ts';
 import { pictures as hp } from '../../i18n/index.ts';
 import { main } from '../../i18n/index.ts';
 const shell = main.shell;
@@ -86,10 +86,14 @@ function OpenGallery({ onClose, onPick, onBlank, onTemplate }: Omit<GalleryProps
   const branded = inBrand && hasBrand;
   const nameOf = (i: GallerySummary): string => he.gallery.itemName(i.key, i.name);
   const all = gallery.data?.items ?? [];
+  // An owner of the Hebrew screens may type "catering" all the same.
+  const [also, setAlso] = useState<typeof he.gallery | null>(null);
+  const latin = /[a-z]/i.test(search);
+  useEffect(() => { if (latin && also === null) void englishGallery().then(setAlso, () => undefined); }, [latin, also]);
   const { items: found, how } = useMemo(() => {
     if (category === 'mine') return { items: [], how: 'all' as const };
     const here = all.filter((i) => category === 'all' || i.category === category);
-    const texts = (i: GallerySummary) => ({ name: `${nameOf(i)} ${i.name}`, words: `${i.find} ${i.subject} ${he.gallery.itemWords(i.key)}`, topic: he.gallery.categories[i.category] });
+    const texts = (i: GallerySummary) => ({ name: `${nameOf(i)} ${i.name} ${also?.itemName(i.key, '') ?? ''}`, words: `${i.find} ${i.subject} ${he.gallery.itemWords(i.key)} ${also?.itemWords(i.key) ?? ''}`, topic: he.gallery.categories[i.category] });
     const inTopic = findDesigns(here, search, texts);
     // A topic that does not have it is no reason to say there is none.
     const r = inTopic.how === 'all' ? inTopic : findDesigns(all, search, texts);
@@ -97,7 +101,7 @@ function OpenGallery({ onClose, onPick, onBlank, onTemplate }: Omit<GalleryProps
     return { how: r.how, items: search.trim() !== '' && sort === 'suggested' ? r.items : sortDesigns(r.items, sort, nameOf) };
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [gallery.data, category, search, sort]);
+  [gallery.data, category, search, sort, also]);
   const templates = (mine.data?.templates ?? []).filter((t) => !t.assistantDraft);
   const ownFound = category !== 'all' && category !== 'mine' ? [] : templates.filter((t) => matches(search, t.name));
   const own = category === 'all' && search.trim() === '' ? ownFound.slice(0, OWN_FIRST) : ownFound;

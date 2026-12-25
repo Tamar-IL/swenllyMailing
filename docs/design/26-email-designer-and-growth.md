@@ -148,12 +148,14 @@ queue), `upcoming` (it is their next step), `left` (stopped just before it, by r
 The digest covers the trigger, the exits, the choice to go again, every step with its time, place, condition and action, the content of every message, and the rule of
 every smart group the flow reads, a group that only a block of a message is shown to included.
 Activation answers `flow_refused {problems}` for a step that points at something gone, a loop, a date that has passed, or a choice of months too long for a group by date (`repeat_too_long {max}`); `trigger_busy` while a scheduled send
-holds its smart group still. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted, and
+holds its smart group still. `GET /api/automations/:id` also returns why nothing goes out (`sendingStopped`), the waiting mailing that holds its smart group (`heldBy`),
+and the names of others that are on with the same start (`alsoOn`), which the dialog that turns it on says in one line. Everything is edited while OFF (`409 automation_active`). Messages that reached people cannot be deleted, and
 one that is on its way to somebody cannot be removed yet (`409 automation_still_sending`). Once
 activated, the trigger is fixed (`409 automation_trigger_fixed`).
 
 **The trial** walks the flow for one person, or for a made-up one whose answers the owner picks, and returns each step with its date, moved past Shabbat and
-festivals. It is a `GET`, runs the same ordering and the same conditions as the sweep, and writes nothing.
+festivals. It is a `GET`, runs the same ordering and the same conditions as the sweep, and writes nothing. A condition on a smart group is asked for the day it
+comes, with the messages the flow itself will have sent by then counted in (`wouldFit`), so the trial also says when our own mail has moved the person out.
 
 **Who a message reaches when switched on again.** People whose message fell due in the last 7 days, pause included, and who have not received it.
 The screen says so: a different sentence before the first activation (`onlyNew`) and after it (`onlyRecent`). Groups named by a part's `showTo` are refreshed
@@ -199,20 +201,31 @@ own time, and undo is a `PATCH` back.
 **The rule behind all of this: skip a person sooner than send a wrong mail.**
 
 - **An event found by comparing has no time of its own.** A smart group is only looked at while something reads it. When it was not looked at for more than
-  7 days, whoever left it gets a departure of unknown time (dated 1970), and whoever is new in it entered at an unknown time: neither starts anything.
+  7 days, whoever left it gets a departure of unknown time (dated 1970), and whoever is new in it entered at an unknown time: neither starts anything. Only the first
+  turning on dates people back; after a shorter pause whoever came in is greeted, as in a plain group.
+- **A mailing that waits holds the list, not the clock.** While a mailing to a smart group is scheduled, or a block of one is shown to it, its members do not
+  move. The rule is asked all the same, and whoever it would move is written down with that day (`smart_group_waits`, 0443; `rule_looked_at`). When the mailing has
+  gone they are moved with that date: whoever came in during the last 7 days is greeted, and whoever came earlier is not.
+- **Our own mail is not the person's doing.** "Not mailed yet", "not mailed for 30 days", "joined this week": a message of ours, or a day that passes, takes people out of
+  such a group. So when the rule of the start group can lose people that way, leaving it does not end the series (`movesByItself` in
+  `groups/conditions.ts`, decided for every kind and direction), and the screen says so. In a rule that mixes this with something the owner changes, leaving never ends it. The same for coming back, when the start is leaving.
+  "Again" on such a group is no circle: a new go begins at most once in the owner's months, whoever moved the person.
 - **Off the list is not an event.** Leaving a group counts only while the person is on the list, and coming back to the list is neither a new value nor a new
   membership.
-- **After a hold, one at a time.** While an automation is off, the account waits for approval, or the allowance is used up, messages pile up. The late rule drops what is
-  over 7 days late; of the rest a person gets one, and the next one half the planned time later, at most half a day (`NOT_ON_THE_HEELS`).
+- **After a hold, one at a time.** While an automation is off, the account waits for approval, the allowance is used up, or it is Shabbat or a festival, messages pile up. The late rule drops what is
+  over 7 days late; of the rest a person gets one. The next is not queued before that one has LEFT, and then waits half the planned time, at most half a day (`NOT_ON_THE_HEELS`).
 - **The reason is said** (`sendingStopped`: `approval`, `inactive`, `people`, `quota`), before turning on as well, from the same function the sweep's allowance uses.
+- **A corrected date is not another event**, for `date_offset` and for a birthday (`yearly_date`): within a year it is the same go, and across the new year a day less
+  than 21 days from one that was mailed for is left out.
 - **A field the flow writes itself** never ends the run that wrote it. A step moved to another place keeps the answers a person already has: whoever went
   the other way does not enter it.
 - **One automation cannot stop the others.** Each is swept in its own transaction. One that fails is logged, waits longer each time (`sweep_failures`,
-  `sweep_retry_at`, 0442) and raises `automation.failing`. A deadlock is tried once more.
+  `sweep_retry_at`, 0442) and raises `automation.failing`. A deadlock is tried twice more at once.
 - **One order of locks**: every group a sweep or an activation touches goes through `refreshSmartGroups` (`domain/groups/rules.ts`).
 - **`group_departures` is pruned** once no automation can still read a row.
 - **Every start is measured with 50,000 people** (`automation-scale.test.ts`). An address compared under row security cannot use an index, so a question about addresses
   is asked once for everybody and never per person.
+- **Every kind of condition is tried as a start, and every hold for less and for more than 7 days** (`automation-starts-from-rules.test.ts`). A new kind fails there until it is decided.
 - **The trial and the sweep are two implementations of one flow**, so `automation-walk.test.ts` compares them over random flows, changes while off, and answers.
 
 **Copies.** `POST …/:id/duplicate` and `POST …/steps/:stepId/duplicate` read what the steps are and never who went through them. A copied automation is off, was
@@ -255,8 +268,7 @@ both as typed and as a reader with no name gets them. L-04 accepts a button only
 ## 8. Rolling it out
 
 `release.sh` decides the order, not the person at the keyboard. `db/release-notes.txt` says of every migration from 0351 on whether the release before
-it can keep running on the new schema, and why not. For these it cannot: 0351 (an old worker mails `{שם}` as typed and shows every reader the blocks meant
-for one group), 0353, 0355, 0360, 0365, 0386 (drops columns the old sweep reads, replaces the unique key it writes by) and 0387. When one of them is pending the
+it can keep running on the new schema, and why not. That file is the list; it is not repeated here. When one that says `stop-first` is pending the
 script stops **web and worker**, dumps, migrates, and starts the new release. The old image is never started again after that; the way back is the dump,
 and the script prints the commands. All the others are applied while the old release serves.
 

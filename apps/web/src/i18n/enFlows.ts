@@ -199,6 +199,8 @@ export const flow = {
     quota: 'Your plan’s email allowance is used up. The emails carry on when the allowance renews or you upgrade.',
   } as Record<string, string>,
   meanwhile: 'People whose turn has come are waiting. An email more than 7 days late isn’t sent at all, and if several piled up for one person they go out one by one, not together.',
+  /** A mailing holds the list of the smart group it starts from. */
+  waitsFor: (subject: string): string => `New people in the group wait until ${subject ? `the campaign ${q(subject)}` : 'the campaign waiting for it'} goes out. Until then the group’s list doesn’t move, and afterwards people who came in during the last 7 days get the emails.`,
 } as const;
 
 /** The whole automation once more. */
@@ -213,6 +215,8 @@ export const exits = {
   gone: '(no longer in use. Remove it or choose another)',
   always: 'Anyone removed from the list, always.',
   leftGroup: 'Anyone who leaves the group they started from.',
+  leftByItself: 'Leaving the group doesn’t stop it here: your own emails, or time passing, take people out of it too.',
+  backByItself: 'Coming back to the group doesn’t stop it here: your own emails, or time passing, bring people back to it too.',
   cameBack: 'Anyone who comes back to the group.', fieldChanged: 'Anyone whose detail changes to another value.', dateChanged: 'Anyone whose date changes.', activeAgain: 'Anyone who asks for a file or writes to us.',
   file: (name: string | null, any: boolean): string => (any ? 'Anyone who asked for any file.' : `Anyone who asked for the file ${q(name)}.`),
   group: (name: string | null): string => `Anyone in the group ${q(name)}.`,
@@ -291,6 +295,8 @@ export const activate = {
   loop: (through: string[]): string => (through.length === 0
     ? 'The path itself causes the thing it starts from, so people would go round in circles. Change the group, its conditions or the detail in the step.'
     : `The path moves people to the automation ${through.map((x) => `“${x}”`).join(', and from there to ')}, which sends them back here. So they don’t go round in circles, change a group or a detail, or pause it.`),
+  /** Another one is on with the same start. */
+  alsoOn: (names: readonly string[]): string => `${names.map((x) => `“${x}”`).join(' and ')} ${names.length === 1 ? 'is' : 'are'} on too and ${names.length === 1 ? 'starts' : 'start'} in the same way, so the same people will get the emails of all of them.`,
   noSteps: 'Add at least one email or action.',
 } as const;
 

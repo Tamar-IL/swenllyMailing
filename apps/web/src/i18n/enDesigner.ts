@@ -322,7 +322,7 @@ const galleryNames: Record<string, readonly [name: string, words: string]> = {
   thanks: ['Thank-you letter', 'appreciation'],
   'last-days': ['Last days of the campaign', 'donation goal reminder'],
   'donor-thanks': ['Thanks to donors', 'appreciation donation'],
-  receipt: ['Donation confirmation', 'receipt payment thanks'],
+  receipt: ['For donors: about their receipts', 'receipt donation confirmation thanks'],
   sponsor: ['Partnership and sponsorship', 'dedication business'],
   shiur: ['Class announcement', 'lecture study'],
   'lesson-series': ['Series of sessions', 'lectures short course'],

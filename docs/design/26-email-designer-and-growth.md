@@ -217,7 +217,7 @@ Loosening the detector means accepting that a number written as prices could pas
 
 ## 7. Lint added here
 
-L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB (Gmail cuts at about 102 KB, footer included). Merge fields are linted
+L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB warns and over 96 KB blocks (Gmail cuts at about 102 KB, footer included, and the way out with it). Merge fields are linted
 both as typed and as a reader with no name gets them. L-04 accepts a button only in our own renderer's output, with its whole address printed.
 
 ## 8. Rolling it out

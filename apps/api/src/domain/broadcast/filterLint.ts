@@ -38,6 +38,9 @@ export type LintRuleId =
   | 'L-01' | 'L-02' | 'L-03' | 'L-04' | 'L-05' | 'L-06'
   | 'L-07' | 'L-08' | 'L-09' | 'L-10' | 'L-11' | 'L-12' | 'L-13' | 'L-14' | 'L-15' | 'L-16' | 'L-17' | 'L-18';
 
+/** L-16, of the body alone: the footer comes on top. */
+const HTML_WARN_BYTES = 90_000, HTML_MAX_BYTES = 96_000;
+
 export type LintFinding = {
   rule: LintRuleId;
   severity: LintSeverity;
@@ -524,9 +527,12 @@ const RULES: Rule[] = [
   {
     id: 'L-16',
     // Gmail cuts a message at about 102 KB and hides the rest behind a link: the footer, and the way off the list, with it.
-    severity: 'warn',
-    check: (i) => { const bytes = Buffer.byteLength(i.bodyHtml ?? '', 'utf8'); return bytes > 90_000 ? { bytes } : null; },
-    message: () => 'ההודעה ארוכה מאוד. · חלק מתיבות הדואר חותכות אותה באמצע, ואז סוף ההודעה והוראות ההסרה לא נראים. · קצרו אותה, או חלקו לשתי הודעות.',
+    // The way off must always be seen, so a body that leaves no room for the footer (and a reader's own name) is refused.
+    severity: (d) => (d['tooLong'] === true ? 'block' : 'warn'),
+    check: (i) => { const bytes = Buffer.byteLength(i.bodyHtml ?? '', 'utf8'); return bytes > HTML_WARN_BYTES ? { bytes, tooLong: bytes > HTML_MAX_BYTES } : null; },
+    message: (d) => (d['tooLong'] === true
+      ? 'ההודעה ארוכה מדי, ואי אפשר לשלוח אותה כך. · חלק מתיבות הדואר יחתכו את סופה, והוראות ההסרה לא ייראו. · קצרו אותה, או חלקו לשתי הודעות.'
+      : 'ההודעה ארוכה מאוד. · חלק מתיבות הדואר חותכות אותה באמצע, ואז סוף ההודעה והוראות ההסרה לא נראים. · קצרו אותה, או חלקו לשתי הודעות.'),
   },
   {
     id: 'L-17',

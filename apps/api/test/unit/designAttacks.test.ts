@@ -60,6 +60,10 @@ describe('L-16: a message mail apps would cut', () => {
     assert.ok(rules({ designed: true, bodyHtml: 'א'.repeat(45_001) }).includes('L-16'));
     assert.ok(!rules({ designed: true, bodyHtml: 'א'.repeat(44_000) }).includes('L-16'));
   });
+  it('is refused past 96,000: the way off the list would be cut away with the end', () => {
+    const at = (n: number): string | undefined => lintBroadcast({ ...LINT, designed: true, bodyHtml: 'א'.repeat(n) }).findings.find((f) => f.rule === 'L-16')?.severity;
+    assert.deepEqual([at(45_000), at(45_001), at(48_000), at(48_001)], [undefined, 'warn', 'warn', 'block']);
+  });
 });
 
 describe('placeholders: nothing may be glued to one', () => {

@@ -13,6 +13,7 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 
 - Import from `src/ui` and use tokens. If something is missing, add it to the library and the showcase first, then use it.
 - One dark button per view. Lists are flat rows with hairlines.
+- Structure lists and data with underlined tabs and collapsible groups. Keep filter, sort and search as minimal icons, not labelled buttons or open fields. Group names use one quiet green, never a different colour for each group.
 - Design loading, empty, no result, error and populated before calling a screen finished.
 - Offer undo for reversible changes; confirm only what cannot be undone or reaches other people.
 - Write logical CSS, isolate Latin text with `<bdi>`, and use the Hebrew singular.

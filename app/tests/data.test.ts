@@ -4,6 +4,7 @@ import { assign, guess, importBatch, leftoverCsv, review, tally } from '../src/d
 import * as ops from '../src/data/ops'
 import { check, decode, parsePaste, parseText, readFile } from '../src/data/parse'
 import { COUNTS, seed } from '../src/data/seed'
+import { groupBy, openAtFirst } from '../src/ui/lists'
 import type { Db } from '../src/data/types'
 import { revert } from '../src/data/undo'
 import type { Block } from '../src/workspace/model'
@@ -139,6 +140,13 @@ describe('undo', () => {
     expect(camp(back, 'd2').status).toBe('sending'); expect(camp(back, 'c1').archived).toBeFalsy()
   })
   it('restores a deleted group with its people and its scheduled mail', () => { const gone = ops.deleteGroup(db, 'g2'), back = revert(gone, db, gone); expect(back.groups).toEqual(db.groups); expect(back.subscribers).toEqual(db.subscribers); expect(camp(back, 'd3')).toEqual(camp(db, 'd3')) })
+})
+describe('list groups', () => {
+  it('keeps order, merges repeats and opens enough to fill a screen', () => {
+    const g = groupBy(['ב1', 'א1', 'ב2'], (x) => ({ key: x[0], label: x[0] })); expect(g.map((x) => [x.key, x.rows.length])).toEqual([['ב', 2], ['א', 1]])
+    const rows = (key: string, n: number) => ({ key, rows: Array(n).fill(0) })
+    expect([...openAtFirst([rows('a', 2), rows('b', 40), rows('c', 5)])]).toEqual(['a', 'b']); expect(ops.month('2026-12-31T23:30:00Z')).toBe('ינואר 2027')
+  })
 })
 describe('messy lists', () => {
   const read = (rows: string[][]) => { const s = check({ rows, name: 'x' }), g = guess(s.rows); return review(s.rows, g.header, g.roles, {}, { subscribers: [], groups: [], campaigns: [] }, [], s.top).map((r) => [r.line, r.email, r.name, r.verdict]) }

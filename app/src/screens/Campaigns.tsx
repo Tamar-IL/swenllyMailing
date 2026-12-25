@@ -5,7 +5,7 @@ import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
 import type { Campaign, Db } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
-import { Button, Calendar, closeDialog, confirmDialog, Field, Icon, IconButton, LaibyNote, openDialog, openMenu, Progress, SearchField, Select, SkeletonRows, StateMessage, Status, Tabs, toast, type MenuItem, type Tone } from '../ui'
+import { Button, Calendar, Chip, closeDialog, confirmDialog, Field, Fold, FoldAll, groupBy, Icon, IconButton, LaibyNote, openDialog, openMenu, openPop, closePop, Progress, Radio, SearchTool, Select, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, useFolds, type MenuItem, type Tone } from '../ui'
 import { BlockView } from '../workspace/Blocks'
 import { panel, newSession, openChat, removeDoc, useWorkspace } from '../workspace/store'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
@@ -15,7 +15,8 @@ const VIEWS: Record<View, string> = { all: 'הכול', draft: 'טיוטות', sc
 const TONE: Record<Campaign['status'], Tone> = { draft: 'off', scheduled: 'wait', sending: 'busy', sent: 'live' }
 const STATUS: Record<Campaign['status'], string> = { draft: 'טיוטה', scheduled: 'מתוזמן', sending: 'בשליחה', sent: 'נשלח' }
 const ICON = { draft: 'draft', scheduled: 'schedule', sending: 'mail', sent: 'mail' } as const
-const kept: { view: View; q: string } = { view: 'all', q: '' }
+type Order = 'date' | 'name'
+const kept: { view: View; q: string; audience: string; order: Order; folds: Record<string, boolean> } = { view: 'all', q: '', audience: '', order: 'date', folds: {} }
 const to = (n: number) => (n === 1 ? 'נמען אחד' : `${ops.num(n)} נמענים`)
 const matches = (c: Campaign, v: View) => (v === 'archive' ? !!c.archived : !c.archived && (v === 'all' || c.status === v || (v === 'sent' && c.status === 'sending')))
 
@@ -97,29 +98,47 @@ const freeze = (db: Db) => db.campaigns.reduce((d, c) => (c.status === 'schedule
 
 /* List */
 export function Campaigns() {
-  const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q)
+  const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q), [audience, setA] = useState(kept.audience), [order, setO] = useState(kept.order)
   docs = () => w.data
   useEffect(() => { if (status !== 'ready') return; const next = db.campaigns.length || !location.hash.includes('state=empty') ? freeze(ops.syncDrafts(db, w.data)) : db; if (next !== db) commit(next); runSender() }, [status, db, w.n])
   const ready = status === 'ready', open = db.campaigns.find((c) => c.id === id)
-  const found = useMemo(() => { const s = q.trim().toLowerCase(); return s ? db.campaigns.filter((c) => (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s)) : db.campaigns }, [db, q, w.n])
-  const list = found.filter((c) => matches(c, view))
-  const groups = ([['scheduled', 'מתוזמנים'], ['draft', 'טיוטות'], ['sent', 'נשלחו']] as const).map(([k, title]) => ({ k, title, rows: list.filter((c) => c.status === k || (k === 'sent' && c.status === 'sending')).sort((a, b) => (k === 'scheduled' ? a.at!.localeCompare(b.at!) : k === 'sent' ? b.at!.localeCompare(a.at!) : b.updated.localeCompare(a.updated))) })).filter((g) => g.rows.length)
+  const found = useMemo(() => { const s = q.trim().toLowerCase(); return db.campaigns.filter((c) => (!audience || c.audience === audience) && (!s || (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s))) }, [db, q, audience, w.n])
+  const list = found.filter((c) => matches(c, view)), narrowed = !!(q || audience)
+  const byStage = ([['scheduled', 'מתוזמנים'], ['draft', 'טיוטות'], ['sent', 'נשלחו']] as const).map(([k, label]) => ({ key: k, label, rows: list.filter((c) => c.status === k || (k === 'sent' && c.status === 'sending')).sort((a, b) => (order === 'name' ? a.title.localeCompare(b.title, 'he') : k === 'scheduled' ? a.at!.localeCompare(b.at!) : k === 'sent' ? b.at!.localeCompare(a.at!) : b.updated.localeCompare(a.updated))) })).filter((g) => g.rows.length)
+  // Sent mail piles up, so its own views are grouped by month. The other views are one group, and one group needs no heading.
+  const groups = (view === 'sent' || view === 'archive') && order === 'date' ? groupBy(byStage.flatMap((g) => g.rows), (c) => ({ key: ops.month(c.at!), label: ops.month(c.at!) })) : byStage, headed = view === 'all' || groups.length > 1
+  const folds = useFolds(kept.folds, groups, narrowed, 40)
+  const filterPop = (el: HTMLElement) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <AudienceFilter db={db} value={audience} onChange={(v) => { kept.audience = v; setA(v) }} /> }))
+  const sortMenu = (el: HTMLElement) => openMenu(el, ([['date', 'לפי מועד'], ['name', 'לפי שם']] as const).map(([k, label]) => ({ label, checked: order === k, run: () => { kept.order = k; setO(k) } })))
+  const clear = () => { kept.q = kept.audience = ''; setQ(''); setA('') }
   const none = ready && !db.campaigns.length, create = <Button cls="dark" icon="plus" onClick={() => newSession()}><span className="wideLabel">דיוור חדש</span></Button>
 
   let body
   if (status === 'error') body = <LoadError retry={load} />
   else if (!ready) body = <SkeletonRows rows={9} />
   else if (none) body = <StateMessage icon="mail" title="הדיוור הראשון מתחיל בשיחה" action={create}>מספרים ללייבי מה רוצים לשלוח ולמי, והטיוטה תופיע כאן.</StateMessage>
-  else if (!list.length) body = <StateMessage icon={q ? 'find' : view === 'archive' ? 'archive' : 'mail'} title={q ? 'לא נמצאו דיוורים' : view === 'archive' ? 'הארכיון ריק' : `אין ${VIEWS[view]}`} action={q ? <Button cls="line" onClick={() => { kept.q = ''; setQ('') }}>ניקוי החיפוש</Button> : view === 'draft' ? create : undefined}>{q ? <>אין תוצאה עבור ״{q}״{view !== 'all' && ` תחת ״${VIEWS[view]}״`}.</> : { all: '', draft: 'כל מייל שנכתב עם לייבי יופיע כאן.', scheduled: 'דיוור שנקבע לו מועד יופיע כאן עד לשליחה.', sent: 'דיוורים שנשלחו יופיעו כאן עם התוצאות.', archive: 'דיוורים ישנים אפשר להעביר לכאן מתפריט הפעולות.' }[view]}</StateMessage>
-  else body = <div className="table mails" onKeyDown={rowKeys}>{groups.map((g) => (
-    <section key={g.k} aria-label={g.title}>{(view === 'all' || view === 'archive') && <h2>{g.title}</h2>}{g.rows.map((c) => <Row key={c.id} c={c} db={db} selected={c.id === id} />)}</section>
-  ))}</div>
+  else if (!list.length) body = <StateMessage icon={narrowed ? 'find' : view === 'archive' ? 'archive' : 'mail'} title={narrowed ? 'לא נמצאו דיוורים' : view === 'archive' ? 'הארכיון ריק' : `אין ${VIEWS[view]}`} action={narrowed ? <Button cls="line" onClick={clear}>ניקוי החיפוש והסינון</Button> : view === 'draft' ? create : undefined}>{audience && !q ? 'אין דיוורים לקהל הזה בתצוגה הזאת.' : q ? <>אין תוצאה עבור ״{q}״{view !== 'all' && ` תחת ״${VIEWS[view]}״`}.</> : { all: '', draft: 'כל מייל שנכתב עם לייבי יופיע כאן.', scheduled: 'דיוור שנקבע לו מועד יופיע כאן עד לשליחה.', sent: 'דיוורים שנשלחו יופיעו כאן עם התוצאות.', archive: 'דיוורים ישנים אפשר להעביר לכאן מתפריט הפעולות.' }[view]}</StateMessage>
+  else body = <div className="table mails" onKeyDown={rowKeys}>{groups.map((g) => { const rows = g.rows.map((c) => <Row key={c.id} c={c} db={db} selected={c.id === id} />); return headed ? <Fold key={g.key} label={g.label} count={g.rows.length} open={folds.isOpen(g.key)} onToggle={() => folds.toggle(g.key)}>{rows}</Fold> : <section key={g.key} aria-label={g.label}>{rows}</section> })}</div>
   return (
     <ListFrame title="דיוורים" pane="mail" onClose={() => navigate('campaigns')} actions={!none && create} detail={open && <Detail key={open.id} c={open} />}>
-      {!none && status !== 'error' && <div className="toolbar"><Tabs label="מצב הדיוורים" value={view} onChange={(v) => { kept.view = v as View; setView(v as View) }} items={(Object.keys(VIEWS) as View[]).map((v) => ({ value: v, label: VIEWS[v], count: ready ? found.filter((c) => matches(c, v)).length : undefined }))} /><div className="row"><SearchField value={q} placeholder="חיפוש דיוור" onChange={(v) => { kept.q = v; setQ(v) }} /></div></div>}
+      {!none && status !== 'error' && <>
+        <div className="toolbar"><Tabs label="מצב הדיוורים" value={view} onChange={(v) => { kept.view = v as View; setView(v as View) }} items={(Object.keys(VIEWS) as View[]).map((v) => ({ value: v, label: VIEWS[v], count: ready ? found.filter((c) => matches(c, v)).length : undefined }))} /></div>
+        <div className="listTools">
+          <ToolButton icon="lines" label="סינון" on={!!audience} className="filter" aria-haspopup="dialog" aria-expanded="false" disabled={!ready} onClick={(e) => filterPop(e.currentTarget)} />
+          <ToolButton icon="sort" label="מיון" className="sort" aria-haspopup="menu" disabled={!ready} onClick={(e) => sortMenu(e.currentTarget)} />
+          <SearchTool value={q} placeholder="שם או נושא" onChange={(v) => { kept.q = v; setQ(v) }} />
+          {audience && <Chip label="ביטול סינון הקהל" onRemove={() => { kept.audience = ''; setA('') }}>{ops.groupName(db, audience)}</Chip>}
+          <small className="count" role="status">{ready && narrowed ? (list.length === 1 ? 'דיוור אחד' : `${ops.num(list.length)} דיוורים`) : ''}</small>
+          {headed && groups.length > 1 && <FoldAll any={folds.any} onClick={folds.toggleAll} />}
+        </div>
+      </>}
       <div className="scroll" data-scroll="" key={status + view}>{body}</div>
     </ListFrame>
   )
+}
+function AudienceFilter({ db, value, onChange }: { db: Db; value: string; onChange: (v: string) => void }) {
+  const [v, set] = useState(value)
+  return <div className="filterPop"><fieldset><legend>קהל</legend>{[['', 'הכול'], ['all', 'כל המנויים'], ...db.groups.map((g) => [g.id, g.name])].map(([k, l]) => <Radio key={k} name="fa" checked={v === k} onChange={() => { set(k); onChange(k) }}>{l}</Radio>)}</fieldset></div>
 }
 function Row({ c, db, selected }: { c: Campaign; db: Db; selected: boolean }) {
   const r = c.results, go = () => navigate('campaigns/' + c.id)

@@ -51,7 +51,7 @@ export const LoadError = ({ retry }: { retry: () => void }) => <StateMessage ico
 /** Up and Down move between the main buttons of a list, as they do in menus. */
 export function rowKeys(e: React.KeyboardEvent<HTMLElement>) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || (e.target as Element).matches('input:not([type=checkbox]),textarea')) return
-  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.rowMain')], at = all.findIndex((x) => x.closest('.tr')!.contains(e.target as Node))
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.rowMain, .foldHead')], at = all.findIndex((x) => (x.closest('.tr') ?? x).contains(e.target as Node))
   if (!all.length) return
   e.preventDefault()
   all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : Math.max(0, Math.min(all.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))].focus()

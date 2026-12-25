@@ -59,7 +59,7 @@ function FileStep({ onSheet, sample }: { onSheet: (s: Sheet) => void; sample: ()
   if (reading) return <div className="reading" role="status"><SkeletonRows rows={5} /><small>קריאת <bdi>{reading}</bdi></small></div>
   return (
     <>
-      <Tabs cls="sTabs" label="דרך הייבוא" value={paste ? 'paste' : 'file'} onChange={(v) => { setPaste(v === 'paste'); setError(undefined) }} items={[{ value: 'file', label: 'קובץ' }, { value: 'paste', label: 'הדבקת רשימה' }]} />
+      <Tabs label="דרך הייבוא" value={paste ? 'paste' : 'file'} onChange={(v) => { setPaste(v === 'paste'); setError(undefined) }} items={[{ value: 'file', label: 'קובץ' }, { value: 'paste', label: 'הדבקת רשימה' }]} />
       {paste
         ? <form className="stack" onSubmit={(e) => { e.preventDefault(); void attempt('הרשימה', () => { if (!text.trim()) throw new FileProblem('עוד לא הודבקה רשימה'); return check({ rows: parsePaste(text), name: 'רשימה שהודבקה' }) }) }}>
             <Field label="כתובת בכל שורה, או עמודות שהועתקו מגיליון" error={error}>{(id, d) => <textarea id={id} className="pasteBox" aria-describedby={d} aria-invalid={!!error} value={text} dir="auto" placeholder={'שרה לוי <sara@example.com>\ndavid@example.com'} onChange={(e) => { setText(e.target.value); setError(undefined) }} />}</Field>

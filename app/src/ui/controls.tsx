@@ -64,7 +64,7 @@ export function Radio({ checked, onChange, name, children }: { checked: boolean;
 }
 
 type Tab = { value: string; label: string; count?: number }
-/** `sTabs` is the segmented control (a few equal modes). `views` is the quiet filter row above a list. */
+/** `sTabs` is the segmented control (a few equal modes). `views` is the underlined tab row above a list. */
 export function Tabs({ items, value, onChange, cls = 'views', label }: { items: Tab[]; value: string; onChange: (v: string) => void; cls?: 'views' | 'sTabs'; label: string }) {
   return (
     <div className={cls} role="group" aria-label={label} onKeyDown={(e) => {

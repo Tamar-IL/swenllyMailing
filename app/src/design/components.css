@@ -56,12 +56,34 @@ input[role=switch]:checked::before { transform: translateX(-13px); background: v
 .radio input:checked + i::after { transform: none; }
 
 /* View tabs: a quiet row of counts above a list */
-.views { display: flex; gap: 2px; overflow-x: auto; margin-inline: -10px; padding: 3px 0; }
-.views button { flex: none; font-size: var(--text-13); color: var(--text-muted); padding: 6px 10px; gap: 6px; white-space: nowrap; }
-.views button:focus-visible { outline-offset: -2px; }
+.views { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: none; }
+.views button { flex: none; position: relative; font-size: var(--text-14); color: var(--text-muted); padding: 11px 0 12px; gap: 6px; white-space: nowrap; border-radius: 0; }
+.views button:hover { background: none; color: var(--text); }
+.views button:active { transform: none; }
+.views button:focus-visible { outline-offset: -2px; border-radius: var(--r-s); }
 .views small { font-size: var(--text-12); color: var(--text-subtle); font-variant-numeric: tabular-nums; }
-.views [aria-pressed=true] { background: var(--fill-soft); color: var(--text); font-weight: 700; }
+.views [aria-pressed=true] { color: var(--text); font-weight: 700; }
+.views [aria-pressed=true]::after { content: ''; position: absolute; inset-inline: 0; bottom: 0; height: 2px; background: var(--text); }
 .views [aria-pressed=true] small { color: inherit; font-weight: 400; }
+
+/* Icon tools above a list */
+.tool { position: relative; width: var(--control-s); height: var(--control-s); padding: 0; display: grid; place-items: center; color: var(--text-icon); }
+.tool svg { width: 18px; height: 18px; }
+.tool.on::after { content: ''; position: absolute; top: 6px; inset-inline-end: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--select); border: 1.5px solid var(--surface); }
+.searchTool { animation: tipIn var(--t-fast) both; }
+
+/* Collapsible groups */
+.fold h3 { margin: 0; font-size: inherit; letter-spacing: 0; }
+.foldHead { gap: 11px; padding: 6px 4px; margin-inline-start: -4px; font-size: var(--text-14); }
+.foldHead:hover { background: none; }
+.foldHead:active { transform: none; }
+.foldHead > svg { width: var(--icon-s); height: var(--icon-s); color: var(--text-muted); }
+.foldHead span { padding: 4px 13px; border-radius: var(--r-pill); background: var(--fill-soft); color: var(--text); font-weight: 700; line-height: 1.5; transition: background var(--t-fast); }
+.foldHead:hover span { background: var(--fill-selected); }
+.foldHead small { font-size: var(--text-13); color: var(--text-subtle); font-weight: 400; font-variant-numeric: tabular-nums; }
+.plainFold .foldHead { gap: 7px; margin-inline-start: -5px; }
+.plainFold .foldHead span, .plainFold .foldHead:hover span { padding: 0; background: none; font-size: var(--text-13); font-weight: 400; color: var(--text-muted); }
+.plainFold.open .foldBody { padding-top: 8px; }
 
 .search { display: flex; align-items: center; gap: 8px; width: 210px; height: var(--control-s); padding: 0 11px; border: 1px solid var(--line-solid); border-radius: var(--r-control); background: var(--surface); transition: border-color var(--t); }
 .search:hover { border-color: var(--line-control); }
@@ -166,6 +188,8 @@ legend, h3 { font-size: var(--text-12); font-weight: 400; color: var(--text-subt
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; }
 
 @media (max-width: 850px) {
+  .tool { width: var(--control); height: var(--control); }
+  .foldHead { min-height: var(--control); }
   .search { flex: 1; width: auto; height: var(--control); }
   .search input, .field > input, .inlineBox input, .picker form input { font-size: var(--text-16); } /* below 16px, iOS zooms the page on focus */
   .inline svg { opacity: .7; }

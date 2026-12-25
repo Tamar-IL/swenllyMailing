@@ -20,11 +20,13 @@ for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 6
   ok(r.wide <= 0, 'page scrolls sideways ' + r.wide); ok(!r.out.length, 'outside the window: ' + r.out); ok(!r.unnamed.length, 'unnamed: ' + r.unnamed); ok(!r.native, 'native select')
 })
 
+const search = async (p, text) => { if (!(await p.locator('.listTools .search').count())) await p.getByLabel('חיפוש', { exact: true }).click(); await p.locator('.listTools .search input').fill(text) }
+
 /* Subscribers */
 test('search, filter, clear', { ...DESK, hash: 'subscribers' }, async (p) => {
-  await p.locator('.search input').fill('cohen'); const n = await p.locator('.rowMain').count(); ok(n > 5 && n < 80, 'search ' + n)
-  await p.locator('.search input').fill('אין כזה'); ok(await p.getByText('לא נמצאו מנויים').isVisible(), 'no result state'); await p.getByText('ניקוי החיפוש והסינון').click(); ok(await p.locator('.rowMain').count() >= 80, 'cleared')
-  await p.locator('.filter').click(); await p.getByRole('radio', { name: 'סדנת צילום' }).check(); await p.keyboard.press('Escape'); ok(await p.locator('.filters .chip').count() === 1, 'chip')
+  await search(p, 'cohen'); const n = await p.locator('.rowMain').count(); ok(n > 5 && n < 80, 'search ' + n)
+  await search(p, 'אין כזה'); ok(await p.getByText('לא נמצאו מנויים').isVisible(), 'no result state'); await p.getByText('ניקוי החיפוש והסינון').click(); ok(await p.locator('.rowMain').count() >= 12, 'cleared')
+  await p.locator('.filter').click(); await p.getByRole('radio', { name: 'סדנת צילום' }).check(); await p.keyboard.press('Escape'); ok(await p.locator('.listTools .chip').count() === 1, 'chip')
   ok(await p.evaluate(() => document.activeElement.classList.contains('filter')), 'focus returns to the filter button')
 })
 test('bulk group and undoable removal', { ...DESK, hash: 'subscribers' }, async (p) => {
@@ -44,11 +46,25 @@ test('add one: validation, then pending', { ...DESK, hash: 'subscribers' }, asyn
 })
 test('list keys and scrolling', { ...DESK, hash: 'subscribers' }, async (p) => {
   await p.locator('.rowMain').first().focus(); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await soon(async () => await p.locator('.tr.selected').count() === 1, 'opened'); ok(await p.evaluate(() => [...document.querySelectorAll('.rowMain')].indexOf(document.activeElement)) === 2, 'focus stays on the row')
-  await p.locator('.scroll').evaluate((e) => { e.scrollTop = e.scrollHeight }); await p.waitForTimeout(300); ok(await p.locator('.rowMain').count() > 80, 'more rows')
+  await p.getByLabel('כיווץ הכול').click(); ok(await p.locator('.rowMain').count() === 0, 'all closed'); await p.getByLabel('הרחבת הכול').click(); ok(await p.locator('.rowMain').count() === 80, 'first step'); await p.locator('.scroll').evaluate((e) => { e.scrollTop = e.scrollHeight }); await p.waitForTimeout(300); ok(await p.locator('.rowMain').count() > 80, 'more rows')
 })
 test('state survives a reload; reset restores it', { ...DESK, hash: 'subscribers' }, async (p) => {
   await p.locator('.rowMain').first().hover(); await p.locator('.tr .dots').first().click(); await p.getByRole('menuitem', { name: 'הסרה מהרשימה' }).click(); await p.locator('dialog .red').click(); await p.reload(); await p.waitForTimeout(600); ok((await p.locator('.views button').first().textContent()).includes('1,247'), 'kept')
   await p.locator('.demo').click(); await p.getByText('איפוס נתוני ההדגמה').click(); await p.locator('dialog .red').click(); await p.waitForTimeout(500); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'reset')
+})
+
+test('groups fold, sort and select', { ...DESK, hash: 'subscribers' }, async (p) => {
+  const heads = p.locator('.table .foldHead'), first = heads.first(); ok(await first.getAttribute('aria-expanded') === 'true', 'first open'); await first.focus(); await p.keyboard.press('Enter'); ok(await first.getAttribute('aria-expanded') === 'false', 'closed by key')
+  await p.locator('.rail').count(); await p.goto(base + '/#/campaigns'); await p.locator('.mails').waitFor(); await p.goto(base + '/#/subscribers'); await p.locator('.people').waitFor(); ok(await first.getAttribute('aria-expanded') === 'false', 'remembered'); await first.click()
+  const n = Number((await first.locator('small').textContent()).replace(',', '')); await p.locator('.head input').first().click(); ok((await p.locator('.bulk b').textContent()).startsWith(n + ' '), 'whole group'); await p.locator('.bulk').getByText('בחירת כל').click(); ok((await p.locator('.bulk b').textContent()).startsWith('1,248'), 'everyone'); await p.getByLabel('ביטול הבחירה').click()
+  await p.getByLabel('מיון', { exact: true }).click(); await p.getByRole('menuitem', { name: 'שם, א עד ת' }).click(); ok((await first.locator('span').textContent()).length === 1, 'grouped by letter')
+})
+test('search folds back to an icon', { ...DESK, hash: 'subscribers' }, async (p) => { await search(p, ''); await p.keyboard.press('Escape'); await p.waitForTimeout(80); ok(!(await p.locator('.listTools .search').count()) && await p.evaluate(() => document.activeElement.getAttribute('aria-label')) === 'חיפוש', 'icon has focus') })
+test('range selection skips closed groups', { ...DESK, hash: 'subscribers' }, async (p) => {
+  await p.locator('.views button', { hasText: 'הוסרו' }).click(); await p.getByLabel('כיווץ הכול').click(); const h = p.locator('.table .foldHead'); ok(await h.count() > 3, 'groups'); await h.nth(0).click(); await h.nth(2).click(); const total = await p.locator('.tr:not(.head)').count(), box = p.locator('.tr:not(.head) input[type=checkbox]'); await box.first().click(); await box.last().click({ modifiers: ['Shift'] }); ok((await p.locator('.bulk b').textContent()).startsWith(total + ' '), 'only visible people')
+})
+test('campaigns: audience filter and folds', { ...DESK, hash: 'campaigns' }, async (p) => {
+  await p.locator('.table .foldHead').first().click(); ok(await p.locator('.table .fold.open').count() === 2, 'closed'); await p.getByLabel('סינון', { exact: true }).click(); await p.getByRole('radio', { name: 'סדנת צילום' }).check(); await p.keyboard.press('Escape'); ok(await p.locator('.rowMain').count() === 2, 'filtered, all open ' + await p.locator('.rowMain').count()); await p.locator('.listTools .chip button').click(); ok(await p.locator('.table .fold.open').count() === 2, 'folds kept')
 })
 
 /* Campaigns */
@@ -66,7 +82,7 @@ test('sending is closed on Shabbat', { ...DESK, hash: 'campaigns', time: '2026-1
 test('duplicate, edit, delete, archive, search', { ...DESK, hash: 'campaigns' }, async (p) => {
   await p.locator('.rowMain', { hasText: 'ניוזלטר נובמבר' }).click(); await p.getByLabel('העברה לארכיון').click(); ok((await p.locator('.views button').last().textContent()).includes('3'), 'archived')
   await p.getByLabel('שכפול').click(); ok(await p.locator('.mail').getByText('הרקע כבר אצלכם.').isVisible(), 'copy opens in the workspace')
-  await p.locator('.actions button', { hasText: 'דיוורים' }).click(); await p.locator('.search input').fill('עותק'); ok(await p.locator('.rowMain').count() === 1, 'listed as draft')
+  await p.locator('.actions button', { hasText: 'דיוורים' }).click(); await search(p, 'עותק'); ok(await p.locator('.rowMain').count() === 1, 'listed as draft')
   await p.locator('.rowMain').click(); await p.getByLabel('מחיקת הטיוטה').click(); await p.locator('dialog .red').click(); ok(await p.getByText('לא נמצאו דיוורים').isVisible(), 'deleted')
 })
 test('a link in a draft raises the filter warning', { ...DESK, hash: '' }, async (p) => {
@@ -81,7 +97,7 @@ test('import: fix, confirm, run, result', { ...DESK, hash: 'import' }, async (p)
   await p.getByLabel('הסרת שורה 58').click(); ok(await p.locator('.fixRow').count() === 2, 'dropped'); await p.locator('.toast button').click(); ok(await p.locator('.fixRow').count() === 3, 'undo')
   await p.locator('.stepBar .dark').click(); await p.locator('.stepBar .dark').click(); ok(await p.locator('.confirm .error').isVisible(), 'source is required'); await p.getByRole('radio').nth(1).check(); await p.getByRole('checkbox').check()
   await p.locator('.select').click(); await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('כנס חורף'); await p.keyboard.press('Enter'); await p.locator('.stepBar .dark').click(); await p.getByRole('button', { name: 'לרשימת הממתינים' }).click({ timeout: 9000 })
-  ok(/21[0-9]/.test(await p.locator('.views [aria-pressed=true]').textContent()), 'pending count ' + await p.locator('.views [aria-pressed=true]').textContent()); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'active unchanged')
+  await p.locator('.people').waitFor(); ok(/21[0-9]/.test(await p.locator('.views [aria-pressed=true]').textContent()), 'pending count ' + await p.locator('.views [aria-pressed=true]').textContent()); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'active unchanged')
 })
 test('import: interruption and reload', { ...DESK, hash: 'import?fail' }, async (p) => {
   await sample(p); await p.locator('.stepBar .dark').click(); await p.getByRole('radio').nth(0).check(); await p.getByRole('checkbox').check(); await p.locator('.stepBar .dark').click(); await p.getByText('החיבור נקטע').waitFor({ timeout: 9000 }); await p.reload(); await p.waitForTimeout(500); await p.getByText('המשך הייבוא').click(); await p.waitForTimeout(400); await p.getByText('השהיה').click(); ok(await p.getByText('הייבוא מושהה').isVisible(), 'paused'); await p.getByText('המשך הייבוא').click(); await p.getByRole('button', { name: 'לרשימת הממתינים' }).waitFor({ timeout: 9000 })
@@ -97,7 +113,7 @@ const DB = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('laiby.demo.v
 const WED = '2026-12-23T10:00:00', run = async (p, ms) => { for (let i = 0; i < ms; i += 700) await p.clock.runFor(700) }
 test('review: overdue mail is held on Shabbat', { ...DESK, hash: 'campaigns', time: WED }, async (p) => {
   await p.locator('.demo').count(); await p.locator('.rowMain').first().click(); await p.getByLabel('העברה לארכיון').count()
-  await p.evaluate(() => 0); await p.locator('.search input').fill('x'); await p.locator('.search input').fill('')
+  await p.evaluate(() => 0); await search(p, 'x'); await search(p, '')
   await p.clock.setFixedTime(new Date('2027-01-02T11:00:00+02:00')); await p.reload(); await p.clock.setFixedTime(new Date('2027-01-02T11:00:05+02:00')); await p.waitForTimeout(100); await p.clock.runFor(3000)
   const d = await DB(p); ok(!d.campaigns.some((c) => c.status === 'sending' || c.status === 'scheduled'), 'nothing goes out'); ok(d.campaigns.filter((c) => c.missed).length === 2, 'both held')
 })
@@ -131,7 +147,7 @@ test('review: focus returns to the row; Back closes a dialog', { ...DESK, hash: 
 })
 
 /* Phone, by touch */
-test('phone: panel opens over the list, back returns', { ...PHONE, hash: 'subscribers' }, async (p) => { await p.locator('.rowMain').nth(1).tap(); ok(await p.locator('.detail').isVisible() && !(await p.locator('.page').isVisible()), 'panel'); await p.goBack(); await soon(() => p.locator('.page').isVisible(), 'browser back'); await p.getByLabel('היסטוריית שיחות').tap(); await p.locator('.overlay button', { hasText: 'דיוורים' }).tap(); await soon(async () => await p.locator('.mails').isVisible() && !(await p.locator('.overlay').count()), 'menu') })
+test('phone: panel opens over the list, back returns', { ...PHONE, hash: 'subscribers' }, async (p) => { await p.locator('.rowMain').nth(1).tap(); await soon(async () => await p.locator('.detail').isVisible() && !(await p.locator('.page').isVisible()), 'panel'); await p.goBack(); await soon(() => p.locator('.page').isVisible(), 'browser back'); await p.getByLabel('היסטוריית שיחות').tap(); await p.locator('.overlay button', { hasText: 'דיוורים' }).tap(); await soon(async () => await p.locator('.mails').isVisible() && !(await p.locator('.overlay').count()), 'menu') })
 test('phone: touch targets', { ...PHONE, hash: 'subscribers' }, async (p) => { const small = await p.evaluate(() => [...document.querySelectorAll('.page button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.height < 30 || r.width < 28) && !e.matches('.rowMain,.sort') }).map((e) => e.outerHTML.slice(0, 80) + e.offsetHeight)); ok(!small.length, small.slice(0, 3).join('\n')) })
 
 /* Workspace with real motion */

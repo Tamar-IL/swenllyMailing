@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import tokensCss from '../design/tokens.css?raw'
 import { AppShell, MenuButton } from '../shell/AppShell'
-import { Button, Calendar, Checkbox, Chip, closeDialog, confirmDialog, Dropzone, Field, Icon, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, Progress, Radio, SearchField, Select, Signature, SkeletonRows, StateMessage, Status, Switch, Tabs, toast } from '../ui'
+import { Button, Calendar, Checkbox, Chip, closeDialog, confirmDialog, Dropzone, Field, Fold, FoldAll, Icon, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, Progress, Radio, SearchField, SearchTool, Select, Signature, SkeletonRows, StateMessage, Status, Switch, Tabs, toast, ToolButton, useFolds } from '../ui'
 import { BRAND, LINE, type IconName } from '../ui/icons'
 import { dayClosed } from '../data/calendar'
 import { installForcedStates } from './forced'
@@ -13,6 +13,17 @@ const STATES = [['רגיל', ''], ['ריחוף', 'f-hover'], ['מיקוד', 'f-f
 
 const Part = ({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) => <section id={'part-' + id}><h2>{title}</h2>{note && <p className="quiet">{note}</p>}{children}</section>
 const Spec = ({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) => <div className={'spec' + (wide ? ' wideSpec' : '')}><small>{label}</small><div>{children}</div></div>
+const MONTHS = [{ key: 'a', label: 'דצמבר 2026', rows: ['שרה לוי', 'דוד אדלר'] }, { key: 'b', label: 'נובמבר 2026', rows: ['חנה פולק'] }], foldsKept = { b: false }
+function Lists() {
+  const [q, setQ] = useState(''), folds = useFolds(foldsKept, MONTHS), [plain, setPlain] = useState(true)
+  return (
+    <Part id="lists" title="רשימות ונתונים" note="לשוניות עם קו, כלים כאייקונים בלבד, וקבוצות שנפתחות ונסגרות.">
+      <div className="listTools"><ToolButton icon="lines" label="סינון" on onClick={() => toast('סינון')} /><ToolButton icon="sort" label="מיון" onClick={() => toast('מיון')} /><SearchTool value={q} onChange={setQ} placeholder="שם או כתובת" /><small className="count">3 מנויים</small><FoldAll any={folds.any} onClick={folds.toggleAll} /></div>
+      <div className="table">{MONTHS.map((g) => <Fold key={g.key} label={g.label} count={g.rows.length} open={folds.isOpen(g.key)} onToggle={() => folds.toggle(g.key)}>{g.rows.map((r) => <p key={r}>{r}</p>)}</Fold>)}</div>
+      <Fold plain label="מקטע בפרטים" open={plain} onToggle={() => setPlain(!plain)}>תוכן המקטע</Fold>
+    </Part>
+  )
+}
 const OPTIONS = ['בני ברק', 'ירושלים', 'בית שמש', 'אלעד', 'אשדוד', 'מודיעין עילית', 'ביתר עילית', 'נתיבות', 'צפת'].map((l) => ({ value: l, label: l }))
 
 function Controls() {
@@ -72,6 +83,7 @@ export function Showcase() {
         </Part>
         <Part id="icons" title="אייקונים"><div className="icons">{[...Object.keys(LINE), ...Object.keys(BRAND)].map((n) => <span key={n} data-tip={n} tabIndex={0} aria-label={n} role="img"><Icon name={n as IconName} /></span>)}</div></Part>
         <Controls />
+        <Lists />
         <Part id="feedback" title="מצב ומשוב">
           <div className="specs">
             <Spec label="חיווי מצב"><Status tone="live">פעיל</Status><Status tone="wait">ממתין לאישור</Status><Status tone="off">הוסר</Status><Status tone="bad">חסום</Status><Status tone="busy">בשליחה</Status></Spec>

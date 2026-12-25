@@ -27,14 +27,22 @@ export function slotError(d: Date, now = new Date()) {
 }
 
 const DAY = 864e5, dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+const DAY_MONTH = new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'long' }), DAY_MONTH_YEAR = new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'long', year: 'numeric' })
 /** Short relative date for lists: "היום, 10:20", "אתמול, 9:00", "23 בדצמבר", and the year when it differs. */
 export function when(iso: string, time = false, now = new Date()) {
   const d = wall(new Date(iso)), today = wall(now), days = Math.round((dayStart(d) - dayStart(today)) / DAY), clock = ', ' + hour(iso)
   const word = { 0: 'היום', [-1]: 'אתמול', 1: 'מחר' }[days]
   if (word) return word + clock
-  return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) }) + (time ? clock : '')
+  return (d.getFullYear() === today.getFullYear() ? DAY_MONTH : DAY_MONTH_YEAR).format(d) + (time ? clock : '')
 }
 export const hour = (iso: string) => { const d = wall(new Date(iso)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }
+const MONTH = new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric' }), months = new Map<string, string>()
+/** "דצמבר 2026". Cached, because lists ask for it for every row on every update. */
+export function month(iso: string) {
+  let label = months.get(iso)
+  if (!label) months.set(iso, label = MONTH.format(wall(new Date(iso))))
+  return label
+}
 export const fullDate = (d: Date) => wall(d).toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })
 const UNITS = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט']
 const letters = (n: number) => { const s = n === 15 ? 'טו' : n === 16 ? 'טז' : ['', 'י', 'כ', 'ל'][Math.floor(n / 10)] + UNITS[n % 10]; return s.length > 1 ? s[0] + '״' + s[1] : s + '׳' }

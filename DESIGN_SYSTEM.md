@@ -65,7 +65,7 @@ New list pages respond to the width of **their own region** (`@container page`, 
 
 **Patterns to reuse**
 
-- **List screen:** `ListFrame` from `screens/frame.tsx`: header (title, quiet actions, one dark action), views with counts, search and filter, flat rows, and a detail panel. `Subscribers.tsx` is the model.
+- **List screen:** `ListFrame` from `screens/frame.tsx`: header (title, quiet actions, one dark action), underlined tabs with counts, a row of icon tools, collapsible groups of flat rows, and a detail panel. This is the founder's stated preference for all lists and data. `Subscribers.tsx` is the model.
 - **Step flow:** a centred `--measure` column, one decision per step, the steps in the header and actions in a bottom bar. `Import.tsx` is the model.
 - **Workspace:** conversation beside a mail canvas. It is approved; do not redesign it.
 
@@ -80,7 +80,9 @@ Import only from `app/src/ui`.
 | `Field` | Label above, one message below: the error replaces the hint |
 | `Select` | Replaces native selects. Pass `search` for more than about eight options |
 | `Checkbox`, `Radio`, `Switch` | A checkbox selects or agrees; a switch applies at once |
-| `Tabs` | `views` filters a list and shows counts; `sTabs` switches the content of a panel |
+| `Tabs` | `views` is the underlined row that filters a list and shows counts; `sTabs` switches the content of a panel |
+| `Fold`, `useFolds`, `FoldAll` | Collapsible groups for any list that can grow: by month, stage or letter. The first groups start open, choices are remembered, and search or filter opens everything. A single group has no heading. `plain` is for sections of a detail panel |
+| `ToolButton`, `SearchTool` | Filter, sort and search are icons only, each with a tooltip. A dot marks an active filter, and a removable chip names it. Search opens from its icon and folds back when empty |
 | `SearchField` | Filters as you type. Escape clears |
 | `InlineEdit` | Click, type, Enter to save, Escape to cancel. The error appears in place |
 | `Status` | Dot plus word. The shape differs too, so colour is never the only signal |

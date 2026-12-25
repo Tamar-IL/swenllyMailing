@@ -57,7 +57,7 @@ import { SaveAsTemplateDialog } from '../components/saveAsTemplate.tsx';
 import { HandoverStrip, ReadyButton } from '../components/campaigns/Handover.tsx';
 import { TestSendButton } from '../components/testSend.tsx';
 import { MailPreview } from '../components/evidence.tsx';
-import { DesignEditor } from '../components/designer/DesignEditor.tsx';
+import { DesignEditor, type Jump } from '../components/designer/DesignEditor.tsx';
 import { designRefusal, type DesignRefusal } from '../components/designer/designErrors.ts';
 import { fileFacts } from '../components/designer/fileFacts.ts';
 import { FilePickerDialog } from '../components/designer/FilePickerDialog.tsx';
@@ -266,6 +266,7 @@ function Composer({ who }: { who: string }) {
   const [hasPreview, setHasPreview] = useState(false);
   const [refused, setRefused] = useState<DesignRefusal | null>(null);
   const [pane, setPane] = useState<'edit' | 'preview'>('edit');
+  const [jump, setJump] = useState<Jump | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [namingFor, setNamingFor] = useState<'subject' | 'subjectB' | 'body' | null>(null);
   const nameSpot = useRef({ start: 0, end: 0 });
@@ -923,6 +924,8 @@ function Composer({ who }: { who: string }) {
   // local subset, which cannot see most of the rule set at all.
   const showPicker = !isStep && (hasGroups || serverGroupGone || groupGoneSeen);
   const audienceOk = !showPicker || (audienceComplete(audience) && !groupUnusable);
+  /** On a phone the editor and the preview share the place. */
+  const goToWords = (text: string) => { setPane('edit'); setJump((j) => ({ text, n: (j?.n ?? 0) + 1 })); };
   const readOnly = reopenedPaused || locked || stepActive || opening;
   // Not in what is sent, so it holds the send and the test.
   const incomplete = mode === 'designed' && design !== null && incompleteBlocks(design).length > 0;
@@ -1190,7 +1193,7 @@ function Composer({ who }: { who: string }) {
               <Toggle label={heD.preview.views} value={pane} onChange={setPane} options={[['edit', heD.preview.editTab], ['preview', heD.preview.previewTab]]} />
             </div>
             <div className="studio__edit">
-              <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
+              <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} jump={jump} onOpenGallery={() => setGalleryOpen(true)} />
               {saveLine}
               <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
             </div>
@@ -1285,7 +1288,7 @@ function Composer({ who }: { who: string }) {
             </Button>
           )}
         </div>
-        <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
+        <LintBar note={broadcastId === null && !hasContent ? hw.check.waiting : serverLint === null || lintBusy || editPending ? hw.check.running : null} items={hasContent || broadcastId !== null ? lintItems : []} acknowledged={acknowledged} onAcknowledge={setAcknowledged} onSample={mode === 'designed' && !readOnly ? goToWords : undefined} />
         {isStep ? <Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--primary btn--md composer__done">{heD.step.back}</Link> : !owner ? (
           <div className="composer__handover">
             {handover.ready ? <span className="chip-neutral chip-neutral--warn">{firstHour.handover.chip}</span>

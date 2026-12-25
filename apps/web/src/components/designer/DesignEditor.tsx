@@ -23,8 +23,19 @@ import type { DesignHistory } from './useDesignHistory.ts';
 
 const UNDO_VISIBLE_MS = 10_000;
 
+/** "Take me to these words": the same words asked for again go to the next place that has them. */
+export type Jump = { text: string; n: number };
+/** Each place a design has these words, as its block and how many of them stand before it there. */
+function placesOf(blocks: readonly DesignBlock[], text: string): { id: string; nth: number }[] {
+  const count = (v: unknown): number => (typeof v === 'string' ? (holds(v, text) ? 1 : 0) : Array.isArray(v) ? v.reduce((n: number, x) => n + count(x), 0)
+    : v !== null && typeof v === 'object' ? Object.values(v).reduce((n: number, x) => n + count(x), 0) : 0);
+  return blocks.flatMap((b) => { const { id, type: _t, ...said } = b; return Array.from({ length: count(said) }, (_x, nth) => ({ id, nth })); });
+}
+/** The check may point at a little more than one field holds: its line of the message. */
+const holds = (field: string, text: string): boolean => field.includes(text) || (field.trim().length > 3 && text.includes(field.replace(/\*\*|__|\^\^|==/g, '').trim()));
+
 export function DesignEditor({
-  history, groups, errors = {}, disabled = false, templateMode = false, onOpenGallery,
+  history, groups, errors = {}, disabled = false, templateMode = false, jump = null, onOpenGallery,
 }: {
   history: DesignHistory;
   groups: GroupView[];
@@ -33,6 +44,7 @@ export function DesignEditor({
   disabled?: boolean;
   /** A template carries no file and no group condition. */
   templateMode?: boolean;
+  jump?: Jump | null;
   onOpenGallery: () => void;
 }) {
   const toast = useToast();
@@ -47,7 +59,7 @@ export function DesignEditor({
   const [fileAt, setFileAt] = useState<number | null>(null);
   const [removed, setRemoved] = useState<{ block: DesignBlock; index: number } | null>(null);
   const [announce, setAnnounce] = useState('');
-  const [focus, setFocus] = useState<{ id: string; target: 'field' | 'up' | 'down' | 'toggle' | 'grip' } | { id: null; target: 'add' } | null>(null);
+  const [focus, setFocus] = useState<{ id: string; target: 'field' | 'up' | 'down' | 'toggle' | 'grip'; words?: { text: string; nth: number } } | { id: null; target: 'add' } | null>(null);
   const [drag, setDrag] = useState<{ id: string; over: number } | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -62,10 +74,33 @@ export function DesignEditor({
     const toggle = card.querySelector<HTMLElement>('[data-toggle]');
     let el = focus.target === 'field' ? card.querySelector<HTMLElement>('.dblock__body input, .dblock__body textarea, .dblock__body select')
       : card.querySelector<HTMLElement>(`[data-${focus.target}]`);
+    if (focus.words) {
+      const { text, nth } = focus.words;
+      const fields = [...card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.dblock__body input:not([type=checkbox]):not([type=radio]), .dblock__body textarea')].filter((f) => holds(f.value, text));
+      const field = fields[Math.min(nth, fields.length - 1)];
+      if (field) {
+        field.focus(); field.scrollIntoView?.({ block: 'center' });
+        const from = field.value.indexOf(text);
+        if (from >= 0) field.setSelectionRange(from, from + text.length); else field.select();
+        return;
+      }
+    }
     // A button that just became disabled cannot hold focus: its opposite takes it.
     if (el && (el as HTMLButtonElement).disabled) el = card.querySelector<HTMLElement>(focus.target === 'up' ? '[data-down]' : '[data-up]');
     (el ?? toggle)?.focus();
   }, [focus]);
+
+  const jumped = useRef({ text: '', at: -1 });
+  useEffect(() => {
+    if (!jump) return;
+    const places = placesOf(history.designRef.current?.blocks ?? [], jump.text);
+    if (places.length === 0) { toast(he.editor.wordsGone); return; }
+    const at = jumped.current.text === jump.text ? (jumped.current.at + 1) % places.length : 0;
+    jumped.current = { text: jump.text, at };
+    const { id, nth } = places[at]!;
+    setOpenId(id); setFocus({ id, target: 'field', words: { text: jump.text, nth } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jump]);
 
   useEffect(() => {
     if (!removed) return undefined;

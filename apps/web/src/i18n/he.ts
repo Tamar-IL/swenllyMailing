@@ -391,6 +391,7 @@ export const composer = {
   lintTitle: 'בדיקת התאמה לסינון',
   lintClean: 'בדיקת התאמה לסינון עברה',
   lintShow: 'הצגה',
+  samplesGo: 'מעבר למילים לדוגמה בעורך',
   lintHide: 'סגירה',
   lintBlocking: { one: 'חסימה אחת', two: 'שתי חסימות', many: '{n} חסימות' },
   lintWarnings: { one: 'אזהרה אחת', two: 'שתי אזהרות', many: '{n} אזהרות' },

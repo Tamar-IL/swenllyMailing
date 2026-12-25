@@ -55,6 +55,7 @@ POST /api/businesses/switch
 POST /api/campaign-folders
 POST /api/campaigns/bulk
 POST /api/design/from-text
+POST /api/design/preview
 POST /api/files
 POST /api/files/:id/approve
 POST /api/forms

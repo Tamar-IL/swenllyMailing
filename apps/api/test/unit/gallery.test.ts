@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { designBodyText } from '../../src/domain/design/content.ts';
-import { GALLERY, GALLERY_CATEGORIES, gallerySummary, sampleWordsIn, type GalleryItem } from '../../src/domain/design/gallery.ts';
+import { GALLERY, GALLERY_CATEGORIES, gallerySummary, sampleSpots, sampleWordsIn, type GalleryItem } from '../../src/domain/design/gallery.ts';
 import { markedSamples } from '../../src/domain/design/gallery/build.ts';
 import { parseDesign, type Block, type EmailDesign } from '../../src/domain/design/model.ts';
 import { NOBODY } from '../../src/domain/design/personalize.ts';
@@ -126,9 +126,17 @@ describe('the gallery', () => {
     const { whole, meant } = markedSamples();
     assert.deepEqual([...whole].filter((w) => meant.has(w)), []);
     // Ordinary mail, with prices, times and the same words inside sentences.
-    const real = ['המחיר 100 ₪ בלבד, או 1,000 ₪ לסט', 'שעה: 20:00', 'שעה: 10:00-12:00', 'כתבו לנו את שם הספר ונחפש', '▪ מה להביא', '▪ פרטים', 'טלפון: 1-800-200-300', 'הזמינו לפי שם המוצר בקטלוג', '• עגבניות: 5.00 ₪'].join('\n');
+    const real = ['המחיר 100 ₪ בלבד, או 1,000 ₪ לסט', 'שעה: 20:00', 'שעה: 10:00-12:00', 'כתבו לנו את שם הספר ונחפש', '▪ מה להביא', '▪ פרטים', 'טלפון: 1-800-200-300', 'הזמינו לפי שם המוצר בקטלוג', '• עגבניות: 5.00 ₪',
+      // What an owner may well write, and which now stops a send: a number written with spaces, and a phrase of ours as a label.
+      'טלפון: 03 616 00 00', 'המחיר 5 000 ₪', '02-5000000', 'שם המחבר: הרב כהן', 'מה צריך להביא לאיסוף: תעודה', 'נקודת המפגש', 'השלב הראשון', 'משרה מלאה או חלקית', 'רשימת הציוד', 'תשובה אישית לכל שאלה', 'איך מגיעים, ואיפה חונים', 'מחיר לאדם: 100 ₪'].join('\n');
     assert.deepEqual(sampleWordsIn(real), []);
-    assert.deepEqual(sampleWordsIn('• שם המוצר: 00 ₪ (למי היא מתאימה)\nשעה: 00:00'), ['00 ₪', '00:00', 'שם המוצר', 'למי היא מתאימה']);
+    assert.deepEqual(sampleWordsIn('• שם המוצר: 00 ₪ (למי היא מתאימה)\nשעה: 00:00'), ['שם המוצר', '00 ₪', 'למי היא מתאימה', '00:00']);
+  });
+  it('says how many places wait and which, each once, in the order of the message; words of older designs alone are not certain', () => {
+    const s = sampleSpots('• שם הפריט: 00 ₪\n• שם הפריט: 00 ₪\n• חלה: 12 ₪\n\nלשאלות: מספר הטלפון שלכם');
+    assert.deepEqual(s, { samples: ['שם הפריט', '00 ₪', 'לשאלות: מספר הטלפון שלכם'], places: 5, certain: true });
+    assert.deepEqual(sampleSpots('נבחר יום בשבוע'), { samples: ['יום בשבוע'], places: 1, certain: false });
+    assert.deepEqual(sampleSpots('שלום'), { samples: [], places: 0, certain: false });
   });
   it('reads well as plain text: words before links, no empty part, no doubled blank line, and a greeting without a name', () => {
     for (const g of GALLERY) {

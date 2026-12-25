@@ -10,7 +10,7 @@ import { main } from '../../i18n/index.ts';
 const shell = main.shell;
 import { UserText } from '../../lib/bidi.tsx';
 import { api, type GalleryItem, type GalleryList, type GallerySummary, type TemplateList, type TemplateView } from '../../lib/api.ts';
-import { matches, sortDesigns, type DesignSort } from '../../lib/gallery.ts';
+import { findDesigns, matches, sortDesigns, type DesignSort } from '../../lib/gallery.ts';
 import { useQuery } from '../../lib/hooks.tsx';
 
 export type GalleryProps = {
@@ -86,11 +86,15 @@ function OpenGallery({ onClose, onPick, onBlank, onTemplate }: Omit<GalleryProps
   const branded = inBrand && hasBrand;
   const nameOf = (i: GallerySummary): string => he.gallery.itemName(i.key, i.name);
   const all = gallery.data?.items ?? [];
-  const found = useMemo(() => {
+  const { items: found, how } = useMemo(() => {
+    if (category === 'mine') return { items: [], how: 'all' as const };
     const here = all.filter((i) => category === 'all' || i.category === category);
-    const own = here.filter((i) => matches(search, [nameOf(i), i.name, i.find, he.gallery.itemWords(i.key)].join(' ')));
-    // The name of a topic is a poorer answer than a design's own words: only when those say nothing.
-    return sortDesigns(own.length > 0 ? own : here.filter((i) => matches(search, he.gallery.categories[i.category])), sort, nameOf);
+    const texts = (i: GallerySummary) => ({ name: `${nameOf(i)} ${i.name}`, words: `${i.find} ${i.subject} ${he.gallery.itemWords(i.key)}`, topic: he.gallery.categories[i.category] });
+    const inTopic = findDesigns(here, search, texts);
+    // A topic that does not have it is no reason to say there is none.
+    const r = inTopic.how === 'all' ? inTopic : findDesigns(all, search, texts);
+    // What was searched for keeps the best first, until another order is asked for.
+    return { how: r.how, items: search.trim() !== '' && sort === 'suggested' ? r.items : sortDesigns(r.items, sort, nameOf) };
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [gallery.data, category, search, sort]);
@@ -178,8 +182,8 @@ function OpenGallery({ onClose, onPick, onBlank, onTemplate }: Omit<GalleryProps
           {gallery.loading && !gallery.data ? <Loading label={shell.loading} /> : null}
           {gallery.error ? <InfoStrip tone="warn"><p role="alert">{he.gallery.loadFailed}</p></InfoStrip> : null}
           {viewing ? null : refused}
-          <p className="gallery__count" role="status">{!gallery.data ? '' : shown === 0 ? he.gallery.none : shown === 1 ? he.gallery.count.one : he.gallery.count.many(shown)}</p>
-          {gallery.data && shown === 0 ? <Button variant="secondary" size="sm" onClick={() => { setSearch(''); setCategory('all'); }}>{he.gallery.clear}</Button> : null}
+          <p className="gallery__count" role="status">{!gallery.data ? '' : shown === 0 ? he.gallery.none : own.length === 0 && how !== 'all' ? he.gallery[how](search.trim()) : shown === 1 ? he.gallery.count.one : he.gallery.count.many(shown)}</p>
+          {gallery.data && (shown === 0 || how !== 'all') ? <Button variant="secondary" size="sm" onClick={() => { setSearch(''); setCategory('all'); }}>{he.gallery.clear}</Button> : null}
           {onTemplate && own.length > 0 ? (
             <>
               <h4 className="gallery-mine">{he.gallery.mine}</h4>

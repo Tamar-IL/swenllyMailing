@@ -10,25 +10,28 @@ import type { Ctx, DashboardRoute } from '../kernel.ts';
 import { badRequest, notFound } from '../kernel.ts';
 import { worksOn } from '../editorAccess.ts';
 import type { Tx } from '../../db/pool.ts';
-import { findBroadcast, footerFor } from '../../domain/broadcast/compose.ts';
+import { exampleFooter, findBroadcast } from '../../domain/broadcast/compose.ts';
 import { designFromText } from '../../domain/design/fromText.ts';
 import { GALLERY, gallerySummary, galleryItem } from '../../domain/design/gallery.ts';
 import { fileBlocksOf, parseDesign, picturesOf, type EmailDesign } from '../../domain/design/model.ts';
 import { readBrand, withBrand } from '../../domain/brand/service.ts';
 import { findPictures } from '../../domain/pictures/service.ts';
 import { renderDesignHtml } from '../../domain/design/render.ts';
-import { surroundingsOf } from '../../domain/design/service.ts';
+import { prepareDesign, surroundingsOf } from '../../domain/design/service.ts';
 import { PALETTE_IDS, type PaletteId } from '../../domain/design/theme.ts';
+import { unsavedDesigns } from '../../domain/design/unsaved.ts';
 import { sampleLookup } from '../../domain/people/fields.ts';
 import { getTemplate } from '../../domain/templates/service.ts';
 import { withApprovedIdentity, type ApprovedIdentity } from '../../domain/tenant/approvedIdentity.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
-import { idParam, isUuid } from './ft2Shared.ts';
+import { idParam, isUuid, withRefusals } from './ft2Shared.ts';
 
 const one = (v: string | string[] | undefined): string | null => (Array.isArray(v) ? v[0] : v) ?? null;
 
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox";
 const SAMPLE_NAME = 'ישראל ישראלי';
+const UNSAVED = unsavedDesigns();
+const whoIs = (ctx: Ctx) => ({ tenantId: ctx.principal.tenantId, userId: ctx.principal.user.id });
 
 function sendPreview(ctx: Ctx, html: string): string {
   ctx.reply.header('content-type', 'text/html; charset=utf-8');
@@ -67,7 +70,7 @@ async function render(ctx: Ctx, tx: Tx, design: EmailDesign, subject: string, sp
       pictureSrc: (p) => pictures.get(p.pictureId) ?? null, ...(spots ? { spots } : {}),
       files: new Map(fileBlocksOf(design).map((b) => [b.fileId, 'כאן יופיע קישור הצפייה בקובץ, אישי לכל נמען'])),
     },
-    footerText: footerFor(tenant, ctx.deps.compose, { unsubscribeToken: 'a'.repeat(26), consentAt: null }),
+    footerText: exampleFooter(tenant, ctx.deps.compose),
   });
 }
 
@@ -119,6 +122,29 @@ export const DESIGN_ROUTES: readonly DashboardRoute[] = [
       if (!t || t.design === null) throw notFound('design');
       return render(ctx, tx, t.design, t.subject);
     })),
+  },
+  {
+    // A template on screen before it is saved: checked like a saved one, kept in memory for its frame, stored nowhere.
+    method: 'POST', url: '/api/design/preview', auth: 'session', capability: 'owner_commit',
+    review: { none: 'shows the owner what is on their own screen; nothing is stored or sent' },
+    handler: async (ctx) => {
+      const subject = ctx.body['subject'];
+      if (typeof subject !== 'string' || subject.length > 2_000 || ctx.body['design'] == null) throw badRequest('subject and design are required');
+      return withRefusals(ctx, async (tx) => {
+        const tenant = await findTenantById(tx, ctx.principal.tenantId);
+        if (!tenant) throw notFound('tenant');
+        const { design, bodyText } = await prepareDesign(tx, tenant, ctx.deps.compose.platformMailDomain, ctx.body['design'], 'template');
+        return { id: UNSAVED.keep(whoIs(ctx), design, subject, ctx.now), bodyText };
+      });
+    },
+  },
+  {
+    method: 'GET', url: '/api/design/preview', auth: 'session', capability: 'read',
+    handler: async (ctx) => {
+      const kept = UNSAVED.find(whoIs(ctx), one(ctx.query['id']) ?? '', ctx.now);
+      if (!kept) throw notFound('design');
+      return sendPreview(ctx, await ctx.tenant((tx) => render(ctx, tx, kept.design, kept.subject)));
+    },
   },
   {
     // Text in, blocks out. Stores nothing and calls no model.

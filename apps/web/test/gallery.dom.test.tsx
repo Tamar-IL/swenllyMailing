@@ -57,8 +57,10 @@ describe('gallery: finding one design among many', () => {
     assert.deepEqual(names(ui), items.filter((i) => i.category === 'food').map((i) => i.name));
     fireEvent.click(ui.getByRole('button', { name: he.gallery.all }));
     const search = ui.getByLabelText(he.gallery.search);
-    fireEvent.change(search, { target: { value: 'נדל"ן רשימה' } }); assert.deepEqual(names(ui), ['הדירות של השבוע']); ui.getByText(he.gallery.count.one);
-    fireEvent.change(search, { target: { value: 'בלבלבל' } }); ui.getByText(he.gallery.none);
+    fireEvent.change(search, { target: { value: 'נדל"ן רשימה' } }); assert.equal(names(ui)[0], 'הדירות של השבוע', 'the best first'); assert.ok(names(ui).length < 6);
+    fireEvent.change(search, { target: { value: 'קיטרינג' } }); assert.equal(names(ui).length, 1); ui.getByText(he.gallery.count.one);
+    fireEvent.change(search, { target: { value: 'בלבלבל' } }); ui.getByText(he.gallery.nothing('בלבלבל')); assert.equal(names(ui).length, items.length, 'never an empty page');
+    fireEvent.change(search, { target: { value: 'מחירון לקסדות' } }); ui.getByText(he.gallery.near('מחירון לקסדות')); assert.equal(names(ui)[0], 'מחירון');
     fireEvent.click(ui.getByRole('button', { name: he.gallery.clear })); assert.equal(names(ui).length, items.length);
     fireEvent.change(ui.getByLabelText(he.gallery.sort), { target: { value: 'name' } });
     assert.deepEqual(names(ui), items.map((i) => i.name).sort((a, b) => a.localeCompare(b, 'he')));

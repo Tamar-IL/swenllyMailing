@@ -145,6 +145,20 @@ describe('design: the starters and "design this for me"', () => {
     const real = design([{ type: 'text', text: 'הנושא השני שעל סדר היום, ועדכון ראשון מהשטח. כתבו לנו.' }, { type: 'event', title: 'ערב לימוד', date: 'יום שלישי', time: '20:00', place: 'רחוב הרב קוק 3' }]);
     assert.ok(!lintBroadcast(lintInput(real, 'ערב')).findings.some((f) => f.rule === 'L-15'), 'ordinary words are not samples');
   });
+  it('samples left in stop a real send, counted and named; a template, a test and the words of older designs are only told', () => {
+    const l15 = (i: LintInput) => lintBroadcast(i).findings.find((f) => f.rule === 'L-15');
+    const g = GALLERY.find((x) => x.key === 'price-list')!, r = lintBroadcast(lintInput(g.design, g.subject)), f = l15(lintInput(g.design, g.subject))!;
+    assert.equal(f.severity, 'block'); assert.equal(r.sendable, false);
+    assert.ok((f.detail!['places'] as number) > (f.detail!['samples'] as string[]).length, 'a price that waits in several rows is counted in each');
+    for (const w of ['שם הפריט', '00 ₪', 'מספר הטלפון שלכם']) assert.ok(f.message.includes(`"${w}`) || f.message.includes(w), w);
+    assert.match(f.message, new RegExp(`נשארו בהודעה ${f.detail!['places']} מקומות`));
+    const allowed = lintBroadcast({ ...lintInput(g.design, g.subject), samplesAllowed: true });
+    assert.equal(allowed.sendable, true); assert.equal(allowed.warnings.some((x) => x.rule === 'L-15'), true);
+    const words = (text: string) => l15(lintInput(design([{ type: 'text', text }]), 'נושא'));
+    assert.equal(words('יתרון ראשון')!.severity, 'warn');
+    assert.equal(words('המחיר 00 ₪')!.severity, 'block'); assert.match(words('המחיר 00 ₪')!.message, /^נשאר בהודעה מקום אחד/);
+    assert.equal(l15({ ...lintInput(design([{ type: 'text', text: 'המחיר 00 ₪' }]), 'נושא'), designed: false }), undefined, 'a message the owner typed is theirs');
+  });
   it('made to fail: the same check does catch a design that a filter would break', () => {
     const bad = design([{ type: 'text', text: 'שלום {שם}', showTo: { groupId: G1, mode: 'in' } }]);
     const r = lintBroadcast({ ...lintInput(bad, 'נושא'), conditional: conditionalFacts(bad, new Set([G1])) });

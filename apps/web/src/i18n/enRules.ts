@@ -14,7 +14,7 @@ export const builder = {
   matchLead: 'People who meet',
   matchLeadNone: 'People who meet',
   setLead: 'In this set they must meet', setLeadNone: 'In this set they must meet',
-  noneNote: 'Only people for whom not one of these is true. People we know nothing about are included too.',
+  noneNote: 'Only people for whom none of these is true. People we know nothing about are included too.',
   matchSetsLead: 'People who match',
   matchSetsLabel: 'How many sets must match',
   matchSets: { any: 'at least one of the sets', all: 'all the sets' },

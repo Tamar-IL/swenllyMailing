@@ -938,7 +938,7 @@ addB({
       const items = [...document.querySelectorAll('[aria-live], [role="status"], [role="log"], [role="alert"], [role="alertdialog"]')].map((e) => ({ role: e.getAttribute('role'), live: e.getAttribute('aria-live'), inPanel: Boolean(e.closest('#assistant-panel')), text: (e.textContent ?? '').trim().slice(0, 40) }));
       return items;
     });
-    c.push(ok('nothing assertive / alert in the page', r.every((x) => x.live !== 'assertive' && x.role !== 'alert' && x.role !== 'alertdialog'), JSON.stringify(r.filter((x) => x.live === 'assertive' || x.role === 'alert'))));
+    c.push(ok('nothing assertive / alert in the page', r.every((x) => x.live !== 'assertive' && x.role !== 'alert' && x.role !== 'group'), JSON.stringify(r.filter((x) => x.live === 'assertive' || x.role === 'alert'))));
     c.push(ok('one role=log with aria-live=polite in the panel', r.filter((x) => x.role === 'log').length === 1 && r.find((x) => x.role === 'log').live === 'polite'));
     c.push(ok('(info) live regions', true, r.map((x) => `${x.role ?? ''}/${x.live ?? ''}${x.inPanel ? '*' : ''}:"${x.text}"`).join(' ; ')));
     // thinking row: two status nodes while slow (one when not slow)

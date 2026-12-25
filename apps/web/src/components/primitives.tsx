@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { IconCheck, IconCopy } from './icons.tsx';
 import { useToast, useToastValue } from '../lib/hooks.tsx';
+import { followErrors } from '../lib/errorFocus.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Button (§4.1)
@@ -317,10 +318,12 @@ export function Modal({ open, title, onClose, children, footer, width = 520, sid
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
 
+    const unfollow = node ? followErrors(node) : undefined;
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      unfollow?.();
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
       (invoker.current as HTMLElement | null)?.focus?.();

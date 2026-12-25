@@ -330,7 +330,7 @@ export function InboundScreen() {
             }).map((part, i) => <span key={i}>{part as React.ReactNode}</span>)}
           </p>
         ) : null}
-        {releaseError ? <InfoStrip tone="warn">{releaseError}</InfoStrip> : null}
+        {releaseError ? <InfoStrip tone="warn"><p role="alert">{releaseError}</p></InfoStrip> : null}
       </Modal>
 
       {/* Dismiss — the quiet path: no action taken, a lighter confirmation. */}
@@ -350,7 +350,7 @@ export function InboundScreen() {
         )}
       >
         <p>{he.inbound.dismissBody}</p>
-        {dismissError ? <InfoStrip tone="warn">{dismissError}</InfoStrip> : null}
+        {dismissError ? <InfoStrip tone="warn"><p role="alert">{dismissError}</p></InfoStrip> : null}
       </Modal>
 
       {/* Bulk release — behind a SECOND confirmation (form → review) on top of the single-row one. */}
@@ -401,7 +401,7 @@ export function InboundScreen() {
         ) : bulkStep === 'confirm' ? (
           <>
             <BulkReleaseReview windowHours={bulkWindowHours} senderDomain={bulkSenderDomain} />
-            {bulkError ? <InfoStrip tone="warn">{bulkError}</InfoStrip> : null}
+            {bulkError ? <InfoStrip tone="warn"><p role="alert">{bulkError}</p></InfoStrip> : null}
           </>
         ) : (
           bulkResult ? <BulkReleaseResultView result={bulkResult} /> : null

@@ -16,7 +16,9 @@ const never = (op: string, n: number): boolean => n === 0 && op !== 'at_least';
 
 export const builder = {
   matchLead: 'אנשים שמתקיימים אצלם',
-  setLead: 'בסט הזה צריכים להתקיים',
+  matchLeadNone: 'אנשים שלא מתקיים אצלם',
+  setLead: 'בסט הזה צריכים להתקיים', setLeadNone: 'בסט הזה לא מתקיים אצלם',
+  noneNote: 'נכנסים רק מי שאף תנאי כאן לא נכון לגביהם. גם מי שאין לנו פרט עליהם נכנסים.',
   matchSetsLead: 'אנשים שמתאימים',
   matchSetsLabel: 'לכמה מהסטים צריך להתאים',
   matchSets: { any: 'לפחות לאחד מהסטים', all: 'לכל הסטים' },
@@ -117,7 +119,7 @@ export const said = {
   /** A name the owner gave, and what to say when the thing is gone. */
   named: (name: string) => `"${name}"`, gone: (name: string) => `"${name}" (כבר לא בשימוש)`, unknown: '(נמחק)',
   /** The whole rule. The conditions of a set are already joined. */
-  joined: (match: 'all' | 'any', parts: string[]) => parts.join(match === 'all' ? ', וגם ' : ', או '),
+  joined: (match: 'all' | 'any' | 'none', parts: string[]) => (match === 'none' ? `לא נכון לגביהם: ${parts.join('; וגם לא: ')}` : parts.join(match === 'all' ? ', וגם ' : ', או ')),
   sentence: (match: 'all' | 'any', sets: string[]) => `מי ייכנס לקבוצה: ${sets.length === 1 ? sets[0] : sets.map((x) => `(${x})`).join(match === 'all' ? ' וגם ' : ' או ')}.`,
 };
 const SOURCE_SAID = {

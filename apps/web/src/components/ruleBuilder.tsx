@@ -58,6 +58,10 @@ export function useRuleNames(enabled: boolean): Names {
   return { options: options.data, fields: fields.data?.fields ?? [] };
 }
 
+/** The words before "all / at least one / none of the conditions". */
+export const matchLead = (match: SetDraft['match'], inSet: boolean): string =>
+  (match === 'none' ? (inSet ? t.builder.setLeadNone : t.builder.matchLeadNone) : inSet ? t.builder.setLead : t.builder.matchLead);
+
 export const COUNT_DEBOUNCE_MS = 400;
 type Person = { id: string; email: string; name: string | null };
 type Count = { state: 'incomplete' } | { state: 'counting' } | { state: 'ok'; n: number; sample: Person[] } | { state: 'failed'; message: string; field: unknown };
@@ -135,7 +139,7 @@ export function RuleBuilder({ value, onChange, groupId, examples = false, onExam
   const addSet = (made: SetDraft, at = value.sets.length) => {
     goTo.current = { key: made.conditions[0]!.key, tool: null }; setNote('');
     // "All of these, or all of those" is what a second set is nearly always for; "any of these and any of those" the rest.
-    const match = many ? value.match : made.match === 'all' ? 'any' : 'all';
+    const match = many ? value.match : value.sets[0]!.match === 'all' ? 'any' : 'all';
     onChange({ match, sets: [...value.sets.slice(0, at), made, ...value.sets.slice(at)] });
   };
   const removeSet = (set: SetDraft) => {
@@ -143,12 +147,11 @@ export function RuleBuilder({ value, onChange, groupId, examples = false, onExam
     goTo.current = { key: rest[0]!.conditions[0]!.key, tool: null }; setNote(''); onChange({ ...value, sets: rest });
   };
 
-  const matchSelect = (v: 'all' | 'any', label: string, options: { all: string; any: string }, set: (m: 'all' | 'any') => void) => (
+  const matchSelect = <M extends string>(v: M, label: string, options: Record<M, string>, set: (m: M) => void) => (
     <label>
       <span className="visually-hidden">{label}</span>
-      <select className="input select" data-autofocus value={v} onChange={(e) => set(e.currentTarget.value as 'all' | 'any')}>
-        <option value="all">{options.all}</option>
-        <option value="any">{options.any}</option>
+      <select className="input select" data-autofocus value={v} onChange={(e) => set(e.currentTarget.value as M)}>
+        {(Object.keys(options) as M[]).map((m) => <option key={m} value={m}>{options[m]}</option>)}
       </select>
     </label>
   );
@@ -167,15 +170,16 @@ export function RuleBuilder({ value, onChange, groupId, examples = false, onExam
         const body = (
           <>
             <div className="rule-lead">
-              <span>{many ? t.builder.setLead : t.builder.matchLead}</span>
+              <span>{matchLead(set.match, many)}</span>
               {matchSelect(set.match, many ? `${t.builder.set(s + 1)}: ${hg.rules.matchLabel}` : hg.rules.matchLabel, hg.rules.match, (match) => change(set, { match }))}
             </div>
+            {set.match === 'none' ? <p className="footnote">{t.builder.noneNote}</p> : null}
             <ol className="rule-list">
               {set.conditions.map((c, i) => (
                 <li key={c.key} data-condition={c.key}>
                   {i > 0 ? <span className="rule-join">{set.match === 'all' ? hg.rules.joinAll : hg.rules.joinAny}</span> : null}
                   <ConditionRow
-                    c={c} n={i + 1} last={i === set.conditions.length - 1} names={names} groupId={groupId}
+                    c={c} n={i + 1} last={i === set.conditions.length - 1} negated={set.match === 'none'} names={names} groupId={groupId}
                     problem={refused === c.key && count.state === 'failed' ? count.message : showMissing && toCondition(c) === null ? t.builder.missing : null}
                     onChange={(p) => patch(set, c.key, p)} onMove={(by) => move(set, i, by)}
                     onCopy={set.conditions.length < MAX_CONDITIONS ? () => copy(set, i) : null} onRemove={set.conditions.length > 1 ? () => remove(set, i) : null}
@@ -206,7 +210,7 @@ export function RuleBuilder({ value, onChange, groupId, examples = false, onExam
 
       {value.sets.length < MAX_SETS ? (
         <div className="rule-more">
-          <Button variant="quiet" size="sm" onClick={() => addSet(newSet([newCondition()], value.sets[value.sets.length - 1]!.match))}>{t.builder.addSet}</Button>
+          <Button variant="quiet" size="sm" onClick={() => addSet(newSet([newCondition()], value.sets[value.sets.length - 1]!.match === 'any' ? 'any' : 'all'))}>{t.builder.addSet}</Button>
           {many ? null : <p className="footnote">{t.builder.addSetHelp}</p>}
         </div>
       ) : <p className="footnote">{t.builder.maxSets(MAX_SETS)}</p>}
@@ -249,8 +253,8 @@ function Examples({ onChoose }: { onChoose: (s: Suggestion, name: string) => voi
 const entries = (o: Record<string, string>) => Object.entries(o).map(([value, label]) => ({ value, label }));
 const OPS = t.ops as Record<string, Record<string, string>>;
 
-function ConditionRow({ c, n, last, names, groupId, problem, onChange, onMove, onCopy, onRemove }: {
-  c: ConditionDraft; n: number; last: boolean; names: Names; groupId?: string | undefined; problem: string | null;
+function ConditionRow({ c, n, last, negated, names, groupId, problem, onChange, onMove, onCopy, onRemove }: {
+  c: ConditionDraft; n: number; last: boolean; /** In a set of which none may hold: a "no" there takes people out. */ negated: boolean; names: Names; groupId?: string | undefined; problem: string | null;
   onChange: (p: Partial<ConditionDraft>) => void; onMove: (by: 1 | -1) => void; onCopy: (() => void) | null; onRemove: (() => void) | null;
 }) {
   const o = names.options;
@@ -323,7 +327,7 @@ function ConditionRow({ c, n, last, names, groupId, problem, onChange, onMove, o
         {c.kind === 'file' ? <>{one(hg.rules.fileLabel, o?.files ?? [], null, hg.rules.anyFile)}{days(t.labels.withinDays, t.labels.ever)}</> : null}
       </div>
       {t.hints[c.kind] ? <p className="footnote rule-row__note">{t.hints[c.kind]}</p> : null}
-      {includesUnknown(c) ? <p className="footnote rule-row__note">{t.builder.others}</p> : null}
+      {includesUnknown(c) && !negated ? <p className="footnote rule-row__note">{t.builder.others}</p> : null}
       {problem ? <p className="field__error rule-row__note" role="alert">{problem}</p> : null}
     </fieldset>
   );

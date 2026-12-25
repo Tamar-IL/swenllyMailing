@@ -53,7 +53,7 @@ The preview answers carry their own CSP (sandbox, no script, no network, framed 
 ## 3. Smart groups
 
 `POST /api/group-rules/preview {rule, sample?, groupId?}` returns `{matching}`, and with `sample: true` a few of the people; `POST /api/groups/:id/rule {rule|null}`; `POST /api/groups/:id/refresh`.
-A rule is up to 8 conditions, match all or any; or up to 5 such sets, themselves matched all or any (`{match, conditions:
+A rule is up to 8 conditions, match all, any or none; or up to 5 such sets, themselves matched all or any (`{match, conditions:
 [{kind: 'set', match, conditions}]}`). The kinds are listed in `domain/groups/conditions.ts`, each a fact we hold: opens and clicks
 are never asked about. A "not" holds for a person who has no value. `GET /api/group-rules/options` names what a condition can point at,
 and what a saved one points at after it is gone. A refusal says where: `field: 'conditions.0.conditions.2'`. Members are ordinary rows refreshed when the owner opens the group or the send

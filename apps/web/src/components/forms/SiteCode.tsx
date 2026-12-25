@@ -24,7 +24,8 @@ export function SiteCode({ form, share: s, owner, onNoted }: { form: FormView; s
       {form.unpublishedChanges ? <p className="footnote">{w.notPublished}</p> : null}
       {s.leftOut.map((x) => <p key={x} className="footnote">{w.leftOut[x]}</p>)}
       <label className="visually-hidden" htmlFor="form-html">{w.code}</label>
-      <textarea id="form-html" className="input textarea kit__html" dir="ltr" readOnly rows={own ? 6 : 9} value={s.html} onFocus={(e) => e.currentTarget.select()} />
+      <textarea id="form-html" className="input textarea kit__html" dir="ltr" readOnly rows={own ? 6 : 9} value={s.html} onFocus={(e) => e.currentTarget.select()}
+        onCopy={(e) => { const x = e.currentTarget; if (x.selectionStart === 0 && x.selectionEnd === x.value.length) noted(); }} />
       <p className="with-copy"><CopyButton value={s.html} label={w.copyCode} toastMessage={w.copied} size={44} onCopied={noted} /><span>{w.copyCode}</span></p>
       <p className="footnote">{w.siteStands}</p>
       {own ? (

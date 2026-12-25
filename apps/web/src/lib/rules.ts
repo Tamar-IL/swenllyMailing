@@ -23,7 +23,7 @@ export type ConditionDraft = {
   /** For `field`: the whole condition, edited by the same control the list's filter uses. */
   field: FieldFilter | null;
 };
-export type SetDraft = { key: number; match: 'all' | 'any'; conditions: ConditionDraft[] };
+export type SetDraft = { key: number; match: RuleSet['match']; conditions: ConditionDraft[] };
 export type RuleDraft = { match: 'all' | 'any'; sets: SetDraft[] };
 
 let nextKey = 1;
@@ -41,10 +41,16 @@ export const KIND_GROUPS: Record<keyof typeof t.kindGroups, Kind[]> = {
 };
 export const newCondition = (kind: Kind = 'joined'): ConditionDraft =>
   ({ key: nextKey++, kind, days: '', count: '', from: '', to: '', text: '', refs: [], field: null, ...START[kind] });
-export const newSet = (conditions: ConditionDraft[] = [newCondition()], match: 'all' | 'any' = 'all'): SetDraft => ({ key: nextKey++, match, conditions });
+export const newSet = (conditions: ConditionDraft[] = [newCondition()], match: RuleSet['match'] = 'all'): SetDraft => ({ key: nextKey++, match, conditions });
 export const emptyRule = (): RuleDraft => ({ match: 'any', sets: [newSet()] });
 export const copyCondition = (c: ConditionDraft): ConditionDraft => ({ ...c, key: nextKey++, refs: [...c.refs], field: c.field ? { ...c.field } : null });
 export const copySet = (s: SetDraft): SetDraft => newSet(s.conditions.map(copyCondition), s.match);
+
+/** The same rule as it stands on the screen, finished or not. Keys are the screen's own. */
+export const sameDraft = (a: RuleDraft, b: RuleDraft): boolean => {
+  const said = (d: RuleDraft): string => JSON.stringify(d, (k, v: unknown) => (k === 'key' ? undefined : v));
+  return said(a) === said(b);
+};
 
 /** The sets of a saved rule. One set is written without a wrapper. */
 export function setsOf(rule: GroupRule): RuleSet[] {
@@ -73,7 +79,7 @@ function draftOf(c: RuleCondition): ConditionDraft {
 }
 export function draftFromRule(rule: GroupRule): RuleDraft {
   const sets = setsOf(rule).map((s) => newSet(s.conditions.map(draftOf), s.match));
-  return { match: sets.length > 1 ? rule.match : 'any', sets };
+  return { match: sets.length > 1 && rule.match === 'all' ? 'all' : 'any', sets };
 }
 
 const whole = (v: string, min: number, max: number): number | null => (/^\d+$/.test(v.trim()) && Number(v) >= min && Number(v) <= max ? Number(v) : null);
@@ -169,7 +175,7 @@ export function sayCondition(c: RuleCondition, names: Names): string {
   }
 }
 export const sayRule = (rule: GroupRule, names: Names): string =>
-  t.said.sentence(rule.match, setsOf(rule).map((x) => t.said.joined(x.match, x.conditions.map((c) => sayCondition(c, names)))));
+  t.said.sentence(rule.match === 'all' ? 'all' : 'any', setsOf(rule).map((x) => t.said.joined(x.match, x.conditions.map((c) => sayCondition(c, names)))));
 
 /** A "no" also holds for whoever we know nothing about. It surprises people, so it is said beside the condition. */
 export const includesUnknown = (c: ConditionDraft): boolean => {

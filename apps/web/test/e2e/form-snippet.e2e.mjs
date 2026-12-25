@@ -86,6 +86,7 @@ const count = (p) => p.locator('swenlly-form').count();
 const focused = (p) => p.evaluate(() => { let e = document.activeElement; while (e?.shadowRoot) e = e.shadowRoot.activeElement; return e ? `${e.tagName}${e.className ? `.${e.className}` : ''}${e.name ? `#${e.name}` : ''}` : null; });
 const later = (ms) => new Promise((r) => setTimeout(r, ms));
 const APPEARING = FORM_DESIGN_IDS.filter((id) => !['page', 'embedded'].includes(designOf(id).kind));
+const EMBEDDED = FORM_DESIGN_IDS.filter((id) => designOf(id).kind === 'embedded');
 
 // ---- what it is for ---------------------------------------------------------------------------------
 for (const [size, options] of [['desktop', {}], ['phone', PHONE]]) for (const dir of ['rtl', 'ltr']) {
@@ -112,6 +113,42 @@ for (const [size, options] of [['desktop', {}], ['phone', PHONE]]) for (const di
     assert.deepEqual(asked(), [], 'and nobody told us it was seen');
   });
 }
+for (const [size, options] of [['desktop', {}], ['phone', PHONE]]) await test(`every plain HTML form is itself on a hostile site (${size})`, async (open) => {
+  // A second one that dresses up what the first one hides.
+  const LOUD = `${HOSTILE.split('\n')[0]}form,input,button,label,div,p,br{display:block;background:lime!important;border:5px dashed blue!important;width:auto;margin:33px!important}input{height:8px!important;appearance:none!important}button{display:none}[hidden]{display:block!important}body{letter-spacing:9px;text-transform:uppercase;text-align:center;word-spacing:30px;visibility:visible}`;
+  const over = { consentTick: true, intro: 'א\nב', fields: [{ kind: 'name', label: 'שם', required: false }], choice: { label: 'על מה', options: [{ groupId: '11111111-1111-4111-8111-111111111111', label: 'כן' }] } };
+  const look = async (id, css) => {
+    const p = await open(options); await p.goto(page(code(id, over).html, { css }));
+    if (SHOTS) await p.screenshot({ path: `${SHOTS}/${size}-embed-${id}-${css === '' ? 'plain' : css === LOUD ? 'loud' : 'hostile'}.png`, fullPage: true });
+    const got = await p.locator('form').evaluate((f) => [f, ...f.querySelectorAll('*:not(br,[hidden],[hidden] *)')].map((e) => {
+      const c = getComputedStyle(e), r = e.getBoundingClientRect(), at = f.getBoundingClientRect();
+      return [e.localName, e.getAttribute('name') ?? '', c.display, c.color, c.backgroundColor, c.fontSize, c.fontWeight, c.letterSpacing, c.wordSpacing, c.textTransform, c.textAlign, c.direction, c.border, c.margin, c.padding, c.opacity, c.visibility, c.appearance, c.transform, c.pointerEvents, Math.round(r.width), Math.round(r.height), Math.round(r.top - at.top)].join('|');
+    }));
+    assert.equal(await p.locator('form [name=website]').isVisible(), false, 'the trap for robots is not seen');
+    await p.focus('form button'); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab');
+    assert.notEqual(await p.locator('form button').evaluate((e) => getComputedStyle(e).outlineStyle), 'none', 'the focus is seen');
+    await p.shut(); return got;
+  };
+  for (const id of EMBEDDED) {
+    const plain = await look(id, '');
+    for (const css of [HOSTILE, LOUD]) assert.deepEqual((await look(id, css)).map((x, i) => (x === plain[i] ? '' : `${x} WAS ${plain[i]}`)).filter(Boolean), [], id);
+  }
+});
+await test('on a phone, a site made for desktops shows the form as large as any other', async (open) => {
+  const sizes = async (p) => {
+    const m = await shown(p).evaluate((el) => {
+      const r = el.getBoundingClientRect(), z = 390 / document.documentElement.clientWidth, go = el.querySelector('.go').getBoundingClientRect(), x = el.querySelector('.x').getBoundingClientRect(), n = (v) => Math.round(v * z);
+      return { width: n(r.width), h2: n(parseFloat(getComputedStyle(el.querySelector('h2')).fontSize)), go: n(go.height), x: n(x.width), inside: r.left > -1 && r.right <= document.documentElement.clientWidth + 1 && r.top > -1 && r.bottom <= innerHeight + 1, wide: el.scrollWidth > el.clientWidth + 1 };
+    });
+    return m;
+  };
+  for (const id of APPEARING) {
+    const made = code(id, { place: { again: 'always' } }).html, got = [];
+    for (const meta of [true, false]) { const p = await open(PHONE); await p.goto(page(made, { css: '', meta })); await shown(p).waitFor(); got.push(await sizes(p)); if (SHOTS) await p.screenshot({ path: `${SHOTS}/phone-${meta ? 'made' : 'desktop'}-${id}.png` }); await p.shut(); }
+    const [a, b] = got; assert.ok(b.inside && !b.wide, `${id} ${JSON.stringify(b)}`);
+    for (const k of ['width', 'h2', 'go', 'x']) assert.ok(Math.abs(a[k] - b[k]) <= 2, `${id} ${k}: ${JSON.stringify(got)}`);
+  }
+});
 await test('has no fault an accessibility checker knows', async (open) => {
   for (const id of APPEARING) {
     const p = await open(); await p.goto(page(code(id).html, { css: '' })); await shown(p).waitFor();

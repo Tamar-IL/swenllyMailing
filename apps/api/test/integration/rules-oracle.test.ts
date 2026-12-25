@@ -143,8 +143,8 @@ function holds(p: Person, c: Condition): boolean {
   }
 }
 const matches = (p: Person, r: GroupRule): boolean => {
-  const by = (match: string, list: boolean[]): boolean => (match === 'all' ? list.every(Boolean) : list.some(Boolean));
-  return p.status === 'ACTIVE' && !p.test && by(r.match, setsOf(r).map((x) => by(x.match, x.conditions.map((c) => holds(p, c)))));
+  const by = (match: string, list: boolean[]): boolean => (match === 'all' ? list.every(Boolean) : match === 'any' ? list.some(Boolean) : !list.some(Boolean));
+  return p.status === 'ACTIVE' && !p.test && by(setsOf(r).length > 1 ? r.match : 'all', setsOf(r).map((x) => by(x.match, x.conditions.map((c) => holds(p, c)))));
 };
 
 // ---- every kind and op, with random values -----------------------------------------------------------
@@ -195,7 +195,7 @@ const MAKE: Record<string, () => object> = {
 const make = (key: string): object => { const [kind, op] = key.split(':'); return { kind, op, ...MAKE[key]!() }; };
 const KEYS = Object.keys(MAKE);
 const randomRule = (): object => {
-  const set = (): object => ({ match: of(['all', 'any']), conditions: Array.from({ length: int(1, 4) }, () => make(of(KEYS))) });
+  const set = (): object => ({ match: of(['all', 'any', 'none']), conditions: Array.from({ length: int(1, 4) }, () => make(of(KEYS))) });
   return chance(0.5) ? set() : { match: of(['all', 'any']), conditions: Array.from({ length: int(1, 4) }, () => ({ kind: 'set', ...set() })) };
 };
 
@@ -301,6 +301,21 @@ describe(`smart group rules against a plain evaluation (seed ${SEED})`, () => {
         assert.deepEqual([...yes, ...no].sort(), everybody, `seed ${SEED}: ${JSON.stringify(c)}`);
       }
     });
+  });
+
+  it('"none of these" is everybody the same set with "any" leaves out, also where a question has no answer', async () => {
+    const everybody = people.filter((p) => p.status === 'ACTIVE' && !p.test).map((p) => p.email).sort();
+    // An ACTIVE person always has a day they joined; this one was written without, and must still be on one side.
+    const lost = people.find((p) => p.status === 'ACTIVE' && !p.test)!;
+    await su.query(`UPDATE subscribers SET activated_at = NULL WHERE id = $1`, [lost.id]);
+    await db.withTenant(mine, async (tx) => {
+      for (const key of KEYS) {
+        const conditions = [make(key), { kind: 'address', op: 'contains', value: '@none.example' }];
+        const some = await ask(tx, parseRule({ match: 'any', conditions })), none = await ask(tx, parseRule({ match: 'none', conditions }));
+        assert.deepEqual([...some, ...none].sort(), everybody, `seed ${SEED}: ${JSON.stringify(conditions[0])}`);
+      }
+    });
+    await su.query(`UPDATE subscribers SET activated_at = $2 WHERE id = $1`, [lost.id, lost.joined]);
   });
 
   it('what a refresh writes is what the rule says', async () => {

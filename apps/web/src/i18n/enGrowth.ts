@@ -123,7 +123,7 @@ export const rules = {
   smartHelp: 'You set conditions, and the group updates itself.',
   matchLead: 'People who meet',
   matchLabel: 'How many conditions must hold',
-  match: { all: 'All conditions', any: 'At least one condition' },
+  match: { all: 'All conditions', any: 'At least one condition', none: 'None of the conditions' },
   condition: 'Condition {n}',
   kindLabel: 'Condition',
   opLabel: 'How',

@@ -1107,7 +1107,7 @@ export type RuleCondition =
   | { kind: 'topic'; op: 'chosen' | 'not_chosen' | 'left_out'; groupId: string }
   | { kind: 'choice'; op: 'paused' | 'not_paused' | 'general_off' | 'general_on' }
   | { kind: 'activity'; op: 'silent'; days: number };
-export type RuleSet = { match: 'all' | 'any'; conditions: RuleCondition[] };
+export type RuleSet = { match: 'all' | 'any' | 'none'; conditions: RuleCondition[] };
 /** One set of conditions, written plainly; or several, each a set of its own. */
 export type GroupRule = RuleSet | { match: 'all' | 'any'; conditions: ({ kind: 'set' } & RuleSet)[] };
 export type RuleOption = { id: string; name: string; gone: boolean };

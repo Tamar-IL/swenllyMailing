@@ -119,6 +119,18 @@ describe('the code that was copied', () => {
     assert.equal((await api(t, s, 'PATCH', '/api/brand', { palette: 'forest', accent: null, font: 'classic', masthead: true, logoPictureId: null })).status, 200);
     assert.equal((await share(f)).copied!.same, false);
   });
+  it('that is behind the form is said in the list too, and only for a form that is open', async () => {
+    const old = async (f: Form) => (await api<{ forms: { id: string; codeOld: boolean }[] }>(t, s, 'GET', '/api/forms')).body.forms.find((x) => x.id === f.id)!.codeOld;
+    let f = await make('topbar'); assert.equal(await old(f), false, 'never copied');
+    await copied(f, (await share(f)).mark); assert.equal(await old(f), false);
+    const draft = await api<{ rev: number }>(t, s, 'POST', `/api/forms/${f.id}/draft`, { content: { ...f.content, title: 'טיוטה' }, rev: f.rev });
+    assert.equal(await old(f), false, 'what is not published is not in the code');
+    f = await save({ ...f, rev: draft.body.rev }, { title: 'אחרת' }); assert.equal(await old(f), true);
+    await copied(f, (await share(f)).mark); assert.equal(await old(f), false);
+    await copied(f, '00000000'); assert.equal(await old(f), true);
+    await api(t, s, 'POST', `/api/forms/${f.id}/status`, { change: 'pause' }); assert.equal(await old(f), true, 'it still stands on the site');
+    await api(t, s, 'POST', `/api/forms/${f.id}/status`, { change: 'archive' }); assert.equal(await old(f), false);
+  });
   it('is the owner’s to note, for a form of their own, and only as a mark', async () => {
     const f = await make('topbar');
     assert.equal((await copied(f, 'abcdef12', other)).status, 404);

@@ -28,6 +28,8 @@ export type FormSummary = {
   counts: { requests: number; confirmed: number; waiting: number; declined: number; expired: number; notSent: number; existing?: number }; attention: string[];
   /** It closed itself, and why (`null`: the owner closed it, or it is open). */
   pausedReason?: string | null;
+  /** In the list: the code for the site changed since it was copied here. */
+  codeOld?: boolean;
 };
 export type FormView = FormSummary & { content: FormContent; rev: number; missing: string[] };
 export type FormList = { forms: FormSummary[]; max: number; mailAddress: string };

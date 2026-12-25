@@ -48,11 +48,13 @@ const drafts = (log: ReturnType<typeof installFetch>) => calls(log, 'POST', `/ap
 
 describe('the list of forms', () => {
   it('says what each form brought in, what is wrong with it, and keeps the archive apart', async () => {
-    installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [form({ attention: ['group_gone'] }), form({ id: F2, name: 'ישן', status: 'archived' })] } }) });
+    installFetch({ ...base, 'GET /api/forms': () => ({ json: { max: 50, mailAddress: 'a@b', forms: [form({ attention: ['group_gone'], codeOld: true }), form({ id: F2, name: 'ישן', status: 'archived' })] } }) });
     const ui = mount('/subscribers/forms');
     const card = (await ui.findByRole('link', { name: 'באתר' })).closest('li')!;
     assert.deepEqual([...card.querySelectorAll('dd')].map((d) => d.textContent), ['12', '7', '3']);
     assert.ok(within(card).getByText(t.list.attention['group_gone']!) && within(card).getByText(t.status.active.word));
+    assert.ok(within(card).getByText(t.list.codeOld));
+    assert.match(within(card).getByRole('link', { name: t.action.of(t.list.codeOldGo, 'באתר') }).getAttribute('href')!, /tab=share$/);
     assert.equal(ui.queryByRole('link', { name: 'ישן' }) === null, true);
     await axeOk(ui.container);
     fireEvent.click(ui.getByRole('tab', { name: t.list.archive(1) }));
@@ -252,11 +254,16 @@ describe('a form for the owner\'s own site', () => {
     const log = installFetch({ ...base, [`GET /api/forms/${F1}`]: () => ({ json: full({ kind: 'popup', content: popup, unpublishedChanges: true }) }), [`GET /api/forms/${F1}/share`]: () => ({ json: share({ copied, leftOut: ['picture'] }) }),
       [`POST /api/forms/${F1}/code-copied`]: () => { copied = { at: '2026-12-02T09:00:00Z', same: true }; return { json: { copied: { mark: 'abcdef12', at: copied.at } } }; } });
     const ui = mount(`/subscribers/forms/${F1}?tab=share`);
-    const old = await ui.findByText(/הטופס השתנה מאז/);
+    const old = await ui.findByText(/הקוד השתנה מאז/);
     assert.ok(old.closest('.info-strip--warn') && ui.getByText(t.share.leftOut.picture) && ui.getByText(t.share.notPublished) && ui.getByText(t.share.goodCount) && ui.getByText(t.share.goodPause));
     assert.equal(ui.container.querySelector('.form-share h2')!.id, 'form-site');
     assert.ok(ui.getByText(/script-src 'sha256-AAA='/).textContent!.includes('form-action https://app.example'));
     await axeOk(ui.container);
+    // By hand too: the whole of it is a copy, a piece of it is not.
+    const area = ui.getByLabelText(t.share.code) as HTMLTextAreaElement;
+    area.setSelectionRange(0, 3); fireEvent.copy(area); assert.equal(calls(log, 'POST', `/api/forms/${F1}/code-copied`).length, 0);
+    area.select(); fireEvent.copy(area); await waitFor(() => assert.equal(calls(log, 'POST', `/api/forms/${F1}/code-copied`).length, 1));
+    await ui.findByText(/אותו קוד/); log.length = 0;
     fireEvent.click(ui.getByRole('button', { name: t.share.copyCode }));
     await ui.findByText(/הוא אותו קוד שהעתקתם/);
     assert.deepEqual(calls(log, 'POST', `/api/forms/${F1}/code-copied`).map((c) => c.body), [{ mark: 'abcdef12' }]);

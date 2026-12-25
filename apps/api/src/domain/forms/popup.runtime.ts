@@ -8,6 +8,7 @@
  *  - no `<` and no `&` anywhere: site builders rewrite them inside pasted code (`&&` to `&#038;&#038;`), and `</script>` cannot
  *    arise. So conditions are nested or turned around (`3>x`);
  *  - it makes elements and text nodes, and never parses HTML: what the owner wrote is text wherever it lands;
+ *  - its sizes are what a hand and an eye need, also on a phone showing a site made for desktops (`grown`);
  *  - everything stands in a shadow root on an element of its own beside `<body>`, so the site's CSS and this one never meet.
  */
 export const POPUP_RUNTIME = String.raw`
@@ -44,9 +45,15 @@ for(k in n[1])e.setAttribute(k,n[1][k]);
 n.slice(2).forEach(function(c){e.appendChild(make(c))});
 return e
 }
+function grown(){
+if(!w.matchMedia('(hover:none)').matches)return 1;
+var s=w.screen,real=(w.innerWidth>w.innerHeight?Math.max:Math.min)(s.width,s.height);
+return Math.max(1,d.documentElement.clientWidth/real)
+}
 function dress(){
-try{var s=new CSSStyleSheet();s.replaceSync(D.css);root.adoptedStyleSheets=[s]}
-catch(e){var t=d.createElement('style');t.textContent=D.css;root.appendChild(t)}
+var z=grown(),css=z>1.1?D.css.replace(/([\d.]+)px/g,function(m,n){return n*z+'px'}):D.css;
+try{var s=new CSSStyleSheet();s.replaceSync(css);root.adoptedStyleSheets=[s]}
+catch(e){var t=d.createElement('style');t.textContent=css;root.appendChild(t)}
 }
 function stops(){
 return [].filter.call(box.querySelectorAll('a[href],button,input'),function(x){return x.type=='hidden'?false:x.tabIndex>=0})
@@ -108,7 +115,7 @@ function moved(){
 var y=w.pageYOffset,now=Date.now(),room=d.documentElement.scrollHeight-w.innerHeight;
 if(D.scroll)if(y*100>=D.scroll*room)auto();
 if(y>=top||now-since>600){top=y;since=now}
-else if(D.leave)if(top-y>240)if(w.matchMedia('(hover:none)').matches)auto()
+else if(D.leave)if(top-y>240*grown())if(w.matchMedia('(hover:none)').matches)auto()
 }
 function start(){
 if(D.after!==null)setTimeout(auto,D.after*1000);

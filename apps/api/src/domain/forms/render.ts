@@ -34,7 +34,11 @@ export const fieldInput = (fieldId: string): string => `f_${fieldId}`;
 export const choiceInput = (groupId: string): string => `g_${groupId}`;
 
 export const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const lines = (s: string): string => esc(s).replace(/\n/g, '<br>');
+const br = (s: string): string => esc(s).replace(/\n/g, '<br>');
+/** Written only in English, on a Hebrew page: its full stop would jump to the other side. One Hebrew letter, and the line is Hebrew. */
+export const isLatin = (s: string): boolean => /[a-z]/i.test(s) && !/[\u0590-\u08ff]/.test(s);
+/** What the owner wrote, on one line or more. */
+const lines = (s: string): string => (isLatin(s) ? `<bdi dir="ltr">${br(s)}</bdi>` : br(s));
 
 type Shape = Pick<FormContent['look'], 'layout' | 'big' | 'corners' | 'align'>;
 const PLAIN_SHAPE: Shape = { layout: 'card', big: false, corners: 'soft', align: 'start' };
@@ -130,7 +134,7 @@ function document(words: FormPageWords, title: string, style: string, body: stri
 
 const head = (words: FormPageWords, look: PageLook, business: string | null, title: string, intro: string): string =>
   `<div class="head">${look.logoSrc ? `<img class="logo" src="${esc(look.logoSrc)}" alt="${esc(business ?? '')}">` : ''}`
-  + `${business ? `<p class="from">${esc(words.from(business))}</p>` : ''}<h1>${esc(title)}</h1>${intro ? `<p class="intro">${lines(intro)}</p>` : ''}</div>`;
+  + `${business ? `<p class="from">${esc(words.from(business))}</p>` : ''}<h1>${lines(title)}</h1>${intro ? `<p class="intro">${lines(intro)}</p>` : ''}</div>`;
 
 /** A long address on a narrow phone breaks before its "@", not in the middle of a word. */
 const mailLink = (address: string): string => `<a href="mailto:${esc(address)}">${esc(address).replace('@', '<wbr>@')}</a>`;
@@ -144,7 +148,7 @@ function formBody(i: FormPageInput & { view: 'form' }): string {
   const { content: c, words: w } = i;
   const mark = (required: boolean): string => (required ? '' : ` <span class="opt">${esc(w.optional)}</span>`);
   const input = (id: string, label: string, required: boolean, attrs: string): string =>
-    `<div class="f"><label for="${id}">${esc(label)}${mark(required)}</label><input id="${id}" name="${id}" ${attrs}${required ? ' required' : ''}></div>`;
+    `<div class="f"><label for="${id}">${lines(label)}${mark(required)}</label><input id="${id}" name="${id}" ${attrs}${required ? ' required' : ''}></div>`;
   const fields = c.fields.map((f) => {
     if (f.kind === 'name') return input('name', f.label || w.name, f.required, 'type="text" autocomplete="name" maxlength="100"');
     const kind = i.fieldKinds.get(f.fieldId);
@@ -153,7 +157,7 @@ function formBody(i: FormPageInput & { view: 'form' }): string {
     return input(fieldInput(f.fieldId), f.label, f.required, kind === 'date' ? 'type="date"' : kind === 'number' ? 'type="text" inputmode="decimal" maxlength="30"' : 'type="text" maxlength="200"');
   }).join('');
   const choice = c.choice && c.choice.options.length > 0
-    ? `<fieldset><legend>${esc(c.choice.label)}</legend>${c.choice.options.map((o) => `<label class="c"><input type="checkbox" name="${choiceInput(o.groupId)}" value="1"><span>${esc(o.label)}</span></label>`).join('')}</fieldset>` : '';
+    ? `<fieldset><legend>${lines(c.choice.label)}</legend>${c.choice.options.map((o) => `<label class="c"><input type="checkbox" name="${choiceInput(o.groupId)}" value="1"><span>${lines(o.label)}</span></label>`).join('')}</fieldset>` : '';
   const problems = i.problems && i.problems.length > 0
     ? `<div class="bad" role="alert">${esc(w.problems)}<ul>${i.problems.map((p) => `<li>${esc(problemText(w, p))}</li>`).join('')}</ul></div>` : '';
   const consent = c.consentTick
@@ -164,7 +168,7 @@ function formBody(i: FormPageInput & { view: 'form' }): string {
 ${fields}${choice}
 <div class="hp" aria-hidden="true"><label for="website">${esc(w.honeypot)}</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <input type="hidden" name="s" value="${esc(i.stamp)}">
-${consent}<button type="submit">${esc(c.button || c.title)}</button><p class="note">${esc(w.confirmNotice)}</p></form>`;
+${consent}<button type="submit">${lines(c.button || c.title)}</button><p class="note">${esc(w.confirmNotice)}</p></form>`;
 }
 
 export function renderFormPage(i: FormPageInput): RenderedPage {

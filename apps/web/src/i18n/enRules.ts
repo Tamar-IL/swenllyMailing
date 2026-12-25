@@ -12,7 +12,9 @@ const never = (op: string, n: number): boolean => n === 0 && op !== 'at_least';
 
 export const builder = {
   matchLead: 'People who meet',
-  setLead: 'In this set they must meet',
+  matchLeadNone: 'People who meet',
+  setLead: 'In this set they must meet', setLeadNone: 'In this set they must meet',
+  noneNote: 'Only people for whom none of these is true. People we know nothing about are included too.',
   matchSetsLead: 'People who match',
   matchSetsLabel: 'How many sets must match',
   matchSets: { any: 'at least one of the sets', all: 'all the sets' },
@@ -106,7 +108,7 @@ export const said = {
   topic: (op: string, name: string) => (op === 'chosen' ? `chose the topic ${name}` : op === 'not_chosen' ? `didn’t choose the topic ${name}` : `answered the preferences email and left out the topic ${name}`),
   choice: { paused: 'are on a break now', not_paused: 'are not on a break', general_off: 'asked for no general updates', general_on: 'didn’t turn off general updates' },
   named: (name: string) => `“${name}”`, gone: (name: string) => `“${name}” (no longer in use)`, unknown: '(deleted)',
-  joined: (match: 'all' | 'any', parts: string[]) => parts.join(match === 'all' ? ', and ' : ', or '),
+  joined: (match: 'all' | 'any' | 'none', parts: string[]) => (match === 'none' ? `it is not true that they ${parts.join('; nor that they ')}` : parts.join(match === 'all' ? ', and ' : ', or ')),
   sentence: (match: 'all' | 'any', sets: string[]) => `Who is in the group: ${sets.length === 1 ? sets[0] : sets.map((x) => `(${x})`).join(match === 'all' ? ' and ' : ' or ')}.`,
 };
 const SOURCE_SAID = {

@@ -16,8 +16,8 @@ export type World = { t: TestApp; clock: ManualClock; shop: TestTenant; s: Sessi
 export type On = { ok: boolean; reason?: string; problems?: { stepId: string | null; code: string; through?: string[] }[]; automation: AutomationView };
 
 /** A Tuesday morning, far from Shabbat unless a test goes there. */
-export async function inWorld(label: string, fn: (w: World) => Promise<void>, start = '2026-11-10T09:00:00.000Z'): Promise<void> {
-  const clock = manualClock(start), t = await createTestApp({ label, clock, env: {} });
+export async function inWorld(label: string, fn: (w: World) => Promise<void>, start = '2026-11-10T09:00:00.000Z', env: Record<string, string> = {}): Promise<void> {
+  const clock = manualClock(start), t = await createTestApp({ label, clock, env });
   try {
     const shop = await createTenant(t.db, 'shop'); await configureSender(t.db, shop.id);
     await fn({ t, clock, shop, s: await signIn(t, shop) });

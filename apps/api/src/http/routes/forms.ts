@@ -16,7 +16,7 @@ import { appears, FORM_LIMITS, type FormContent } from '../../domain/forms/model
 import { lookOf, surroundings, type Surroundings } from '../../domain/forms/page.ts';
 import { codeMark, INLINE_PICTURE_MAX, popupCode, sitePreview, type SiteCode, type SnippetInput } from '../../domain/forms/popup.ts';
 import { renderFormPage } from '../../domain/forms/render.ts';
-import { changeStatus, createForm, deleteForm, duplicateForm, getForm, lastCopied, listForms, listSignups, MAX_FORMS, publicForm, publishForm, rememberCopied, renameForm, saveDraft } from '../../domain/forms/service.ts';
+import { changeStatus, copiedForms, createForm, deleteForm, duplicateForm, getForm, lastCopied, listForms, listSignups, MAX_FORMS, publicForm, publishForm, rememberCopied, renameForm, saveDraft } from '../../domain/forms/service.ts';
 import { findPicture } from '../../domain/pictures/service.ts';
 import { findTenantById } from '../../domain/tenant/resolveAddress.ts';
 import { PREVIEW_CSP } from './design.ts';
@@ -54,6 +54,15 @@ async function siteForm(ctx: Ctx, tx: Tx, content: FormContent, around: Surround
     leftOut: [...(logo && !fits(logo) ? ['logo' as const] : []), ...(picture && !fits(picture) ? ['picture' as const] : [])] };
 }
 
+/** The forms whose code changed since it was copied here: the same comparison the share screen makes, for the list. */
+async function behind(ctx: Ctx, tx: Tx, tenant: { id: string; displayName: string; slug: string }): Promise<Set<string>> {
+  const forms = await copiedForms(tx, tenant.id), out = new Set<string>();
+  if (forms.length === 0) return out;
+  const around = await surroundings(tx, tenant.id);
+  for (const f of forms) if ((await siteForm(ctx, tx, f.content, around, tenant, f.token)).mark !== f.mark) out.add(f.id);
+  return out;
+}
+
 /** `page` is the form's own page, `thanks` what comes after it, and `site` (what a form of the owner's site opens with) a drawing of a site with the form on it. */
 async function preview(ctx: Ctx, tx: Tx, content: FormContent): Promise<string> {
   const tenant = await tenantOf(ctx, tx);
@@ -84,10 +93,13 @@ async function answer(ctx: Ctx, tx: Tx, id: string) {
 export const FORM_ROUTES: readonly DashboardRoute[] = [
   {
     method: 'GET', url: '/api/forms', auth: 'session', capability: 'read',
-    handler: async (ctx) => ctx.tenant(async (tx) => ({
-      forms: (await listForms(tx, ctx.principal.tenantId)).map((f) => ({ ...f, url: urlOf(ctx, f.token) })), max: MAX_FORMS,
-      mailAddress: subscribeAddress((await tenantOf(ctx, tx)).slug, ctx.deps.compose.platformMailDomain),
-    })),
+    handler: async (ctx) => ctx.tenant(async (tx) => {
+      const tenant = await tenantOf(ctx, tx), old = await behind(ctx, tx, tenant);
+      return {
+        forms: (await listForms(tx, tenant.id)).map((f) => ({ ...f, url: urlOf(ctx, f.token), codeOld: old.has(f.id) })), max: MAX_FORMS,
+        mailAddress: subscribeAddress(tenant.slug, ctx.deps.compose.platformMailDomain),
+      };
+    }),
   },
   {
     method: 'GET', url: '/api/form-designs', auth: 'session', capability: 'read',

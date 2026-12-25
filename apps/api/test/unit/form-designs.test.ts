@@ -107,6 +107,16 @@ describe('the code for a site', () => {
     const page = contentFrom('simple', SHOP, false);
     assert.equal(m(page), m({ ...page, place: { ...page.place, after: 99 } }), 'when to appear is nothing to a form that does not appear');
   });
+  it('as plain HTML says everything itself, so no rule of the site gets in between', () => {
+    for (const id of FORM_DESIGN_IDS.filter((x) => designOf(x).kind === 'embedded')) for (const consentTick of [true, false]) {
+      const html = embedHtml(input({ ...contentFrom(id, SHOP, false), consentTick, intro: 'א\nב', fields: [{ kind: 'name', label: 'שם', required: false }], choice: { label: 'מה', options: [{ groupId: G, label: 'כן' }] } }), 'abcdef12');
+      assert.doesNotMatch(html, /<style|<script|undefined/);
+      const [open, trap] = [html.replace(/<p hidden.*<\/p>/, ''), /<p hidden[^>]*>/.exec(html)![0]];
+      for (const tag of open.match(/<[a-z][^>]*>/g)!) assert.match(tag, / style="all:(revert|initial)!important;/, `${id} ${tag}`);
+      for (const [, css] of open.matchAll(/ style="([^"]*)"/g)) for (const d of css!.split(';')) assert.ok(d.endsWith('!important'), `${id} ${d}`);
+      assert.match(trap, /display:none!important"/);
+    }
+  });
   it('the preview is the same form, as text, on a drawing of a site', () => {
     const evil = '</title><script>1</script>';
     for (const id of kinds) assert.ok(!/<script|undefined/.test(sitePreview(input({ ...contentFrom(id, SHOP, false), title: evil, consent: evil }), null)), id);

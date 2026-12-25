@@ -60,7 +60,7 @@ export function popupTree(i: SnippetInput): Node {
       ...(kind === 'bar' ? [] : [['p', { class: 'm' }, `${w.mailRoute} `, ['a', { href: `mailto:${i.mailAddress}`, dir: 'ltr' }, i.mailAddress]] satisfies Node])]];
 }
 
-/** In px only: the letters of the site are not ours to measure by. */
+/** In px only: the letters of the site are not ours to measure by, and the runtime makes every px larger where a phone shows the page shrunk (`grown`). */
 export function popupCss(i: Pick<SnippetInput, 'content' | 'look'>): string {
   const { look: L, place: P } = i.content;
   const t = themeFor(i.look.palette, i.look.accent), k = skinOf(L.layout, i.look.palette, i.look.accent), c = CORNERS[L.corners];
@@ -69,7 +69,7 @@ export function popupCss(i: Pick<SnippetInput, 'content' | 'look'>): string {
   const pad = bar ? '14px 20px' : '22px 24px';
   const rules = [
     '*{box-sizing:border-box}',
-    `.o{position:fixed;${at};display:block;z-index:2147483600;max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;padding:0;border:0;border-radius:${bar ? 0 : c.box}px;background:${k.ground};color:${k.ink};font:${s}px/1.5 ${FONTS[i.look.font]};text-align:start;box-shadow:0 ${bar && P.edge === 'bottom' ? '-' : ''}6px 40px rgba(13,15,20,.28)}`,
+    `.o{position:fixed;${at};display:block;z-index:2147483600;max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;-webkit-text-size-adjust:100%;text-size-adjust:100%;padding:0;border:0;border-radius:${bar ? 0 : c.box}px;background:${k.ground};color:${k.ink};font:${s}px/1.5 ${FONTS[i.look.font]};text-align:start;box-shadow:0 ${bar && P.edge === 'bottom' ? '-' : ''}6px 40px rgba(13,15,20,.28)}`,
     '.o::backdrop{background:rgba(13,15,20,.58)}.old{box-shadow:0 0 0 200vmax rgba(13,15,20,.58)}',
     `.hd{padding:${pad}${ground ? `;background:${ground.ground};color:${ground.ink}` : ';padding-block-end:0'}}.bd{padding:${pad}}`,
     `h2{margin:0;padding-inline-end:36px;font-size:${bar ? s + 3 : L.big ? 30 : 24}px;line-height:1.25;font-weight:700;color:${ground ? ground.ink : k.title};outline:0;overflow-wrap:anywhere}`,
@@ -140,9 +140,10 @@ export function popupCode(i: SnippetInput, mark: string): SiteCode {
 
 /**
  * Names the owner's side of the code: words, questions, look, settings. Not our runtime: a release of ours alone never tells an
- * owner to paste again. When it must (a fault in the runtime), `CODE_EPOCH` goes up.
+ * owner to paste again. When it must (a fault in the runtime or in the plain HTML), `CODE_EPOCH` goes up.
+ *  2: the plain HTML form could be hidden by the site's CSS, and the others were tiny on a phone showing a site made for desktops.
  */
-const CODE_EPOCH = 1;
+const CODE_EPOCH = 2;
 export function codeMark(i: SnippetInput): string {
   const { groupIds: _groups, thanksTitle: _title, thanksText: _text, place, look, ...said } = i.content;
   const part = {

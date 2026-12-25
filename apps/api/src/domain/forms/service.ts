@@ -252,6 +252,13 @@ export async function lastCopied(tx: Tx, tenantId: string, id: string): Promise<
   const r = (await tx.query<{ mark: string | null; at: Date | null }>(`SELECT code_copied_mark AS mark, code_copied_at AS at FROM signup_forms WHERE tenant_id = $1 AND id = $2`, [tenantId, id])).rows[0];
   return r?.mark && r.at ? { mark: r.mark, at: r.at.toISOString() } : null;
 }
+/** The open forms whose code was copied here, each with what is published now. */
+export async function copiedForms(tx: Tx, tenantId: string): Promise<{ id: string; token: string; mark: string; content: FormContent }[]> {
+  return (await tx.query<{ id: string; token: string; mark: string; content: FormContent }>(
+    `SELECT f.id, f.token, f.code_copied_mark AS mark, v.content FROM signup_forms f
+       JOIN signup_form_versions v ON v.tenant_id = f.tenant_id AND v.form_id = f.id AND v.version = f.version
+      WHERE f.tenant_id = $1 AND f.status IN ('active', 'paused') AND f.code_copied_mark IS NOT NULL`, [tenantId])).rows.map((r) => ({ ...r, content: complete(r.content) }));
+}
 export async function rememberCopied(tx: Tx, w: Who, id: string, mark: string): Promise<void> {
   await tx.query(`UPDATE signup_forms SET code_copied_mark = $3, code_copied_at = $4 WHERE tenant_id = $1 AND id = $2`, [w.tenantId, id, mark, w.at]);
 }

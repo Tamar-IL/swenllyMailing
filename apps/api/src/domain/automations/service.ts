@@ -24,7 +24,7 @@ import { createDraft, findBroadcast, runLint, type BroadcastRow, type ComposeCon
 import { countSendable } from '../broadcast/materialize.ts';
 import type { LintFinding } from '../broadcast/filterLint.ts';
 import { HANDED_OVER_SQL } from '../broadcast/received.ts';
-import { conditionsOf, movedBy, refreshSmartGroup, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
+import { conditionsOf, movedBy, refreshSmartGroups, ruleNamesSql, type GroupRule } from '../groups/rules.ts';
 import { fieldDefs } from '../people/fields.ts';
 import { parseFieldValue, type FieldKind } from '../people/values.ts';
 import { holdField } from './dateFields.ts';
@@ -666,11 +666,10 @@ export async function activateAutomation(
   if (problems.length > 0) return refuse({ ok: false, reason: 'steps_refused', problems });
   // Whoever a smart group's rule already matches is not new: they are dated at the first activation, and only later dates
   // let anyone in. When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
-  if (a.trigger.groupId !== null
-    && await refreshSmartGroup(tx, tenantId, a.trigger.groupId, input.at, a.activatedAt === null ? input.at : new Date(a.activatedAt)) === 'busy') {
-    return refuse({ ok: false, reason: 'trigger_busy' });
-  }
-  for (const g of a.exits.flatMap((x) => (x.groupId === null ? [] : [x.groupId])).sort()) await refreshSmartGroup(tx, tenantId, g, input.at);
+  const from = a.trigger.groupId;
+  const busy = await refreshSmartGroups(tx, tenantId, [...(from === null ? [] : [from]), ...a.exits.flatMap((x) => (x.groupId === null ? [] : [x.groupId]))], input.at,
+    from === null ? {} : { joinedAt: { groupId: from, at: a.activatedAt === null ? input.at : new Date(a.activatedAt) } });
+  if (from !== null && busy.has(from)) return refuse({ ok: false, reason: 'trigger_busy' });
 
   // People halfway through: whoever should have left while it was off leaves now, before any of it can go out again; mail
   // whose moment has passed is dropped; and everybody else is placed by the flow as it was just approved.

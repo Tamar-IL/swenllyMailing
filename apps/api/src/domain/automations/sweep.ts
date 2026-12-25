@@ -23,7 +23,8 @@ import { raiseOperatorAlert } from '../alerts/alerts.ts';
 import { audit } from '../audit/log.ts';
 import { automationAllowance } from '../billing/entitlements.ts';
 import { automationWritesSql } from '../broadcast/sendable.ts';
-import { groupHeld, refreshSmartGroup } from '../groups/rules.ts';
+import { lastSignsSql } from '../groups/conditions.ts';
+import { groupHeld, refreshSmartGroups } from '../groups/rules.ts';
 import { findTenantById } from '../tenant/resolveAddress.ts';
 import { VALUE_SQL, fieldDefs, writeValues } from '../people/fields.ts';
 import { LATE_DAYS, MAX_ROUNDS, STEP_ORDER_SQL, STEP_PARENTS_SQL, orderSteps, type FlowStep, type LeftReason, type TriggerKind } from './flow.ts';
@@ -84,15 +85,6 @@ export const checkRef = (s: Pick<FlowStep, 'checkKind' | 'groupId' | 'messageId'
 const DAY_ZERO = `DATE '2000-01-01'`;
 /** Does the value row `v` say what the automation `a` waits for? A text is compared as in a smart group: without regard to capitals. */
 const SAYS = `(a.trigger_value IS NULL OR lower(${VALUE_SQL}) = lower(a.trigger_value))`;
-/**
- * The last time each address did something we know of, later than `after`: was given a file they asked for, or wrote to one of
- * our addresses (DMARC-verified, or a stranger could write it for them). With the day they joined, these are the same signs as "no
- * sign of life" in a smart group. An answer to a mailing goes to the owner's own mailbox and is not seen here; opens are never
- * measured. For everybody at once: `citext =` may not lead an index under row security, so asking per person reads the whole table each time.
- */
-const signsSince = (after: string): string => `(SELECT x.who, max(x.at) AS at FROM (
-       SELECT fr.requester_email AS who, fr.resolved_at AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted' AND fr.resolved_at > ${after}
-       UNION ALL SELECT im.from_address, im.received_at FROM inbound_messages im WHERE im.tenant_id = $1 AND im.dmarc = 'pass' AND im.received_at > ${after}) x GROUP BY x.who)`;
 /** Whole days of 24 hours: a change of the clock in between moves nobody. */
 const QUIET_FOR = `make_interval(hours => 24 * a.trigger_days)`;
 
@@ -151,11 +143,11 @@ const EVENTS: Record<TriggerKind, () => string> = {
                          JOIN broadcast_recipients br ON br.broadcast_id = x.id AND br.subscriber_id = q.subscriber_id AND br.occurrence = q.occurrence AND br.status NOT IN ('failed', 'skipped')
                         WHERE q.automation_id = $5 AND q.subscriber_id = v.subscriber_id AND q.occurrence <> v.value_date - ${DAY_ZERO}
                           AND abs(q.occurrence - (v.value_date - ${DAY_ZERO})) <= greatest(abs(a.trigger_days), ${SAME_DAY_NEARLY}))`,
-  // Whoever became quiet since it was switched on: their last sign is in the days that count, `$13` to `$14`.
+  // Whoever became quiet since it was switched on, by the same signs as "no sign of life" in a smart group: their last one is in the days that count, `$13` to `$14`.
   quiet: () => `SELECT s.id AS subscriber_id, q.at, 0 AS occurrence FROM automations a
-     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' LEFT JOIN ${signsSince('$13::timestamptz')} w ON w.who = s.email
+     JOIN subscribers s ON s.tenant_id = a.tenant_id AND s.status = 'ACTIVE' LEFT JOIN ${lastSignsSql('$13::timestamptz')} w ON w.who = s.email
      CROSS JOIN LATERAL (SELECT greatest(s.activated_at, w.at) + ${QUIET_FOR} AS at) q
-     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4 AND greatest(s.activated_at, w.at) > $13 AND greatest(s.activated_at, w.at) <= $14::timestamptz`,
+     WHERE a.tenant_id = $1 AND a.id = $5 AND $3::text IS NULL AND q.at > $4 AND greatest(s.activated_at, w.at) > $13 AND greatest(s.activated_at, w.at) < $14::timestamptz`,
 };
 /** Triggers whose events are told apart by a date, and not by "the first time". */
 const BY_DATE: readonly TriggerKind[] = ['yearly_date', 'date_offset'];
@@ -268,9 +260,10 @@ export async function applyExits(tx: Tx, tenantId: string, automationId: string,
               END AS why
                FROM automation_runs q JOIN automations a ON a.tenant_id = q.tenant_id AND a.id = q.automation_id
                JOIN subscribers s ON s.tenant_id = q.tenant_id AND s.id = q.subscriber_id
-               ${quiet ? `LEFT JOIN ${signsSince(`(SELECT min(m.started_at) - (SELECT ${QUIET_FOR} FROM automations a WHERE a.id = $2) FROM automation_runs m WHERE m.tenant_id = $1 AND m.automation_id = $2 AND m.status = 'active')`)} w ON w.who = s.email` : ''}
+               ${quiet ? `LEFT JOIN ${lastSignsSql(`(SELECT min(m.started_at) - (SELECT ${QUIET_FOR} FROM automations a WHERE a.id = $2) FROM automation_runs m WHERE m.tenant_id = $1 AND m.automation_id = $2 AND m.status = 'active')`, onlySubscriberId === null ? null : '$4::uuid')} w ON w.who = s.email` : ''}
                ${exits.includes('file') ? `LEFT JOIN (SELECT fr.requester_email AS who, max(fr.resolved_at) AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'
-                      AND EXISTS (SELECT 1 FROM automation_exits x WHERE x.automation_id = $2 AND x.kind = 'file' AND (x.file_id IS NULL OR x.file_id = fr.file_id)) GROUP BY 1) f ON f.who = s.email` : ''}
+                      AND EXISTS (SELECT 1 FROM automation_exits x WHERE x.automation_id = $2 AND x.kind = 'file' AND (x.file_id IS NULL OR x.file_id = fr.file_id))
+                      ${onlySubscriberId === null ? '' : 'AND fr.requester_email = (SELECT o.email FROM subscribers o WHERE o.tenant_id = $1 AND o.id = $4::uuid)'} GROUP BY 1) f ON f.who = s.email` : ''}
               WHERE q.tenant_id = $1 AND q.automation_id = $2 AND q.status = 'active'${onlySubscriberId === null ? '' : ' AND q.subscriber_id = $4::uuid'}) g
       WHERE r.tenant_id = $1 AND r.id = g.id AND g.why IS NOT NULL
       RETURNING r.subscriber_id, r.occurrence, r.left_reason`, onlySubscriberId === null ? [tenantId, automationId, at] : [tenantId, automationId, at, onlySubscriberId]);
@@ -318,7 +311,7 @@ export async function sweepTenant(tx: Tx, queue: Queue, tenantId: string, at: Da
   if (active.length === 0) return 0;
   const ids = active.map((a) => a.id);
   const flows = await readSteps(tx, tenantId, ids);
-  const groups = await lockGroups(tx, tenantId, active, flows, at, opts);
+  const groups = await holdGroups(tx, tenantId, active, flows, at, opts);
 
   let allowance = opts.billingEnabled ? await automationAllowance(tx, tenantId) : 1_000_000;
   let total = 0;
@@ -356,10 +349,10 @@ const worst = (of: readonly GroupState[]): GroupState => (of.includes('unusable'
 export const useClock = (tx: Tx, at: Date): Promise<unknown> => tx.query(`SELECT set_config('app.now', $1, true)`, [at.toISOString()]);
 
 /**
- * Every group the flows read or change, in one order and before the quota lock: the order a broadcast being scheduled takes
- * them in. Smart ones are brought up to date (one held still by a waiting mailing stays as it was reviewed).
+ * Every group the flows read or change, taken in one statement (`lockGroups` in groups/rules.ts) and before the quota lock: the
+ * order a broadcast being scheduled takes them in. Smart ones are brought up to date (one held still by a waiting mailing stays as it was reviewed).
  */
-async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], flows: Map<string, FlowStep[]>, at: Date, within: Within): Promise<Map<string, GroupState>> {
+async function holdGroups(tx: Tx, tenantId: string, active: readonly Active[], flows: Map<string, FlowStep[]>, at: Date, within: Within): Promise<Map<string, GroupState>> {
   const ids = active.map((a) => a.id);
   const shown = await tx.query<{ id: string }>(
     `SELECT DISTINCT b2 -> 'showTo' ->> 'groupId' AS id FROM broadcasts b, jsonb_array_elements(b.design -> 'blocks') b2
@@ -369,10 +362,13 @@ async function lockGroups(tx: Tx, tenantId: string, active: readonly Active[], f
   const changed = new Set(all.flatMap((s) => (s.kind === 'add_to_group' || s.kind === 'remove_from_group' ? [s.groupId!] : s.kind === 'move_to_group' ? [s.groupId!, s.fromGroupId!] : [])));
   const read = [...active.map((a) => a.trigger_group_id), ...all.flatMap((s) => [s.groupId, s.fromGroupId]), ...shown.rows.map((x) => x.id)].filter((x): x is string => x !== null);
   const out = new Map<string, GroupState>();
-  for (const g of [...new Set(read)].sort()) {
-    if (!changed.has(g)) { if (!within.fresh?.has(g)) { await refreshSmartGroup(tx, tenantId, g, at); within.refreshed?.add(g); } continue; }
-    const row = await tx.query(`SELECT 1 FROM groups WHERE tenant_id = $1 AND id = $2 AND rule IS NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL FOR UPDATE`, [tenantId, g]);
-    out.set(g, (row.rowCount ?? 0) === 0 ? 'unusable' : await groupHeld(tx, tenantId, g) ? 'held' : 'free');
+  const stale = [...new Set(read)].filter((g) => !changed.has(g) && !within.fresh?.has(g));
+  await refreshSmartGroups(tx, tenantId, stale, at, { also: [...changed] });
+  for (const g of stale) within.refreshed?.add(g);
+  const usable = new Set((await tx.query<{ id: string }>(
+    `SELECT id FROM groups WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND rule IS NULL AND archived_at IS NULL AND owner_saved_at IS NOT NULL`, [tenantId, [...changed]])).rows.map((x) => x.id));
+  for (const g of changed) {
+    out.set(g, !usable.has(g) ? 'unusable' : await groupHeld(tx, tenantId, g) ? 'held' : 'free');
   }
   return out;
 }

@@ -23,7 +23,8 @@ export type StoredInbound = { id: string; alreadySeen: boolean };
 export async function insertInboundMessage(
   tx: Tx,
   msg: InboundMessage,
-  opts: { provider: string; purgeAfter: Date; rawBlobKey?: string | null },
+  /** `automated`: a program wrote it. Told here, once: the headers it is told from are purged. */
+  opts: { provider: string; purgeAfter: Date; automated: boolean; rawBlobKey?: string | null },
 ): Promise<StoredInbound> {
   const params = [
     opts.provider, msg.providerMessageId, msg.recipient, msg.from || null, msg.fromDomain,
@@ -34,17 +35,17 @@ export async function insertInboundMessage(
     // RT4-03 (migration 0190): the ONE place the real parsed value still exists — write it, or it
     // is gone for good the moment stage 2 of the pipeline reloads this row from the database.
     msg.auth.headerCorroborated ?? false,
-    msg.receivedAt, opts.purgeAfter,
+    msg.receivedAt, opts.purgeAfter, opts.automated,
   ];
 
   const inserted = await tx.query<{ id: string }>(
     `INSERT INTO inbound_messages (provider, provider_message_id, recipient, from_address, from_domain,
         subject, text_body, stripped_text, headers, attachment_count, raw_blob_key, size_bytes,
         spf, dkim, dmarc, dmarc_from_domain, auth_source, auth_raw, auth_ambiguous,
-        auth_header_corroborated, received_at, purge_after)
+        auth_header_corroborated, received_at, purge_after, automated)
      VALUES ($1,$2,$3,$4::citext,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,
              $13::auth_verdict,$14::auth_verdict,$15::auth_verdict,$16,$17::auth_source,$18,$19,
-             $20,$21,$22)
+             $20,$21,$22,$23)
      ON CONFLICT (provider, provider_message_id, recipient) DO NOTHING
      RETURNING id`,
     params,

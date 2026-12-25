@@ -44,3 +44,4 @@ compatible 0431_form_already_member.sql        a new column with a default; the 
 compatible 0432_draft_ready.sql               new empty columns and a trigger that only clears them
 compatible 0455_form_code_copied.sql          two new empty columns; the old release neither writes nor reads them
 stop-first 0465_smart_group_conditions.sql    the old release cannot run a smart group saved with the new kinds of condition or with sets of them: its refresh and its sends would fail
+compatible 0466_inbound_automated.sql         a new column with a default; mail the old release takes in counts as written by a person, as before

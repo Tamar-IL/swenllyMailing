@@ -179,19 +179,21 @@ export async function groupsOf(tx: Tx, tenantId: string, d: Days, mailings: read
 }
 
 /** Messages that go out by themselves have no single date, so their numbers are since they were first switched on. */
-async function stepsOf(tx: Tx, tenantId: string): Promise<StepRow[]> {
+async function stepsOf(tx: Tx, tenantId: string, words: boolean): Promise<StepRow[]> {
   const r = await tx.query<{ id: string; subject: string; automation: string; position: number }>(
-    `SELECT b.id, b.subject, a.name::text AS automation, st.position FROM broadcasts b JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
+    // Switched off it is a draft again, and its subject may be one nobody approved: for whoever writes it.
+    `SELECT b.id, CASE WHEN $2 OR b.status <> 'draft' THEN b.subject ELSE '' END AS subject, a.name::text AS automation, st.position FROM broadcasts b JOIN automations a ON a.tenant_id = b.tenant_id AND a.id = b.automation_id
        -- The number the automation's own screen shows: its messages, in the order they are sent.
        JOIN (SELECT x.id, row_number() OVER (PARTITION BY x.automation_id ORDER BY ${STEP_ORDER_SQL})::int AS position
                FROM automation_steps x ${STEP_PARENTS_SQL}
               WHERE x.tenant_id = $1 AND x.kind = 'message') st ON st.id = b.id
-      WHERE b.tenant_id = $1 AND b.recipient_count > 0 ORDER BY a.name, a.id, st.position LIMIT ${MAX_MAILINGS}`, [tenantId]);
+      WHERE b.tenant_id = $1 AND b.recipient_count > 0 ORDER BY a.name, a.id, st.position LIMIT ${MAX_MAILINGS}`, [tenantId, words]);
   const n = await numbersOf(tx, tenantId, r.rows.map((x) => x.id));
   return r.rows.map((x) => ({ ...x, ...plain(n.get(x.id)!) })).filter((x) => x.sent > 0);
 }
 
-export async function readReport(tx: Tx, tenantId: string, period: Period): Promise<Report> {
+/** `stepWords`: may this person read the words of an automation that is switched off? */
+export async function readReport(tx: Tx, tenantId: string, period: Period, stepWords: boolean): Promise<Report> {
   const { people, ...now } = await mailingsOf(tx, tenantId, period), before = await mailingsOf(tx, tenantId, period.previous);
   const days = await movesByDay(tx, tenantId, period), daysBefore = await movesByDay(tx, tenantId, period.previous);
   const active = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM subscribers WHERE tenant_id = $1 AND status = 'ACTIVE' AND NOT is_test`, [tenantId]);
@@ -202,7 +204,7 @@ export async function readReport(tx: Tx, tenantId: string, period: Period): Prom
     highlights: highlightsOf(now.rows),
     growth: { buckets: buckets(period).map((b) => ({ ...b, ...total(days, (d) => d >= b.from && d <= b.to) })), totals: total(days, () => true), previous: total(daysBefore, () => true) },
     groups: await groupsOf(tx, tenantId, period, now.rows, GROUPS_SHOWN),
-    automations: await stepsOf(tx, tenantId),
+    automations: await stepsOf(tx, tenantId, stepWords),
     reasons: { asking: parseTenantSettings(tenant.rows[0]?.settings).askReason, counts: await countReasons(tx, tenantId, period) },
   };
 }

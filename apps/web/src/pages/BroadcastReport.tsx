@@ -141,7 +141,7 @@ export function BroadcastReportScreen() {
   return (
     <>
       <ScreenHeader
-        title={data.subject}
+        title={data.wordsHidden ? hc.report.stepTitle : data.subject}
         chip={(
           <>
             {step
@@ -188,7 +188,7 @@ export function BroadcastReportScreen() {
 
       {/* 1. A headline SENTENCE, not a chart. */}
       <p className="report-headline">
-        {data.status === 'scheduled' || data.status === 'draft' ? he.broadcasts.reportNotYet : hs.headline({
+        {data.status === 'scheduled' || (data.status === 'draft' && data.alreadyReceived === 0) ? he.broadcasts.reportNotYet : hs.headline({
           total: data.paced.total, sent: data.paced.sent, delivered: o.delivered, queued: o.queued, cancelled: data.status === 'cancelled',
         })}
       </p>
@@ -253,7 +253,7 @@ export function BroadcastReportScreen() {
 
       {/* 3. Exactly what the recipients got. */}
       <Section title={he.broadcasts.whatTheyGot}>
-        {designed ? (
+        {data.wordsHidden ? <p className="muted">{hc.report.wordsHidden}</p> : designed ? (
           <>
             <p className="preview-caption">{hg.copies.designedFrame}</p>
             {/* The real renderer's output, footer included; sandboxed with no script and no network. */}

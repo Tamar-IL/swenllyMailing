@@ -195,6 +195,7 @@ const ROUTES: Record<string, (keyof typeof OPS)[]> = {
   'DELETE /api/forms/:id': ['signupForms'],
   'PATCH /api/forms/:id': ['signupForms'],
   'POST /api/forms': ['signupForms'],
+  'POST /api/forms/:id/code-copied': ['signupForms'],
   'POST /api/forms/:id/draft': ['signupForms'],
   'POST /api/forms/:id/duplicate': ['signupForms'],
   'POST /api/forms/:id/publish': ['signupForms', 'signupFormPublish'],

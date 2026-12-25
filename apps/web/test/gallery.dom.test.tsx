@@ -7,6 +7,7 @@ import { DESIGN_LIMITS, parseDesign } from '../../api/src/domain/design/model.ts
 import { PALETTES } from '../../api/src/domain/design/theme.ts';
 import * as he from '../src/i18n/heDesigner.ts';
 import * as en from '../src/i18n/enDesigner.ts';
+import * as hp from '../src/i18n/hePictures.ts';
 import type { BlockType, DesignBlock, GalleryItem } from '../src/lib/api.ts';
 import { blockIssues, blockSummary, designText, hasOwnWords, LIMITS, newBlock, saveable, emptyDesign, ROWS } from '../src/lib/design.ts';
 
@@ -139,6 +140,13 @@ describe('blocks made of rows', () => {
     const rows = [{ name: '', note: '', price: '' }, { name: 'א', note: '', price: '' }, { name: 'ב', note: '', price: '' }];
     const ui = inApp(<Editor start={{ ...newBlock('prices'), rows } as DesignBlock} error={{ field: 'rows.1.name', message: 'סירוב' }} />);
     assert.equal(ui.getByText('סירוב').closest('fieldset')?.getAttribute('data-row'), '2');
+  });
+  it('a background is offered only for the banner that shows it, and goes when another look is chosen', () => {
+    const ui = inApp(<Editor start={newBlock('hero')} />);
+    assert.ok(ui.queryByLabelText(he.fields.band) === null);
+    fireEvent.click(ui.getByLabelText(hp.field.lookSide)); fireEvent.click(ui.getByLabelText(he.fields.band)); assert.equal(value(ui).band, 'tint');
+    fireEvent.click(ui.getByLabelText(hp.field.lookDark)); assert.ok(ui.queryByLabelText(he.fields.band) === null);
+    assert.deepEqual([value(ui).look, 'band' in value(ui)], ['dark', false]);
   });
   it('an ordinary look is left out of the block, as the server stores it', () => {
     const looks: [BlockType, string, string, 'look' | 'shape' | 'band', string][] = [['button', he.fields.shapePill, he.fields.shapeRounded, 'shape', 'pill'], ['divider', he.fields.dividerDots, he.fields.dividerPlain, 'look', 'dots'], ['text', he.fields.band, he.fields.band, 'band', 'tint'], ['heading', he.fields.rule, he.fields.rule, 'look', 'rule']];

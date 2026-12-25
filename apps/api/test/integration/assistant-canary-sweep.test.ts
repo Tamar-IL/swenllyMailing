@@ -78,7 +78,9 @@ describe('assistant: registry-driven canary sweep', () => {
     WHOLE_SCAN = WHOLE_SCAN_FN();
     auditFrom = await auditMark(su);
     const llm = createOpenAiLlm({ apiKey: 'sk-test', baseURL: BASE, projectId: 'proj_1', orgId: null, timeoutMs: 5000, maxRetries: 2, fetch: rf });
-    const gateway = createGateway(llm, { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1' });
+    const gateway = createGateway(llm, { model: 'gpt-6.2-sol', effort: 'low', maxOutputTokens: 25000, priceTable: DEFAULT_PRICE_TABLE, providerIdKeys: { k1: KEY }, providerIdCurrentKeyId: 'k1',
+      // One conversation replays every row of every tool here, longer than any real one may grow: the sweep looks for leaks, the length bound has its own test (RT91-01).
+      maxInputTokens: 250_000 });
     deps = { db: ctx.db, clock, gateway, log: (l) => logs.push(l),
       cfg: { enabled: true, platformDailyBudgetMicros: 100_000_000, maxLlmCalls: 40, cancelPollMs: 20 },
       env: { clock, platformMailDomain: 'mail.example', linkAllowlist: [], attachmentMaxBytes: 1_000_000, reservedGroupWords: ['כולם'] } };

@@ -116,13 +116,13 @@ export async function handleFileRequest(
   // non-`pass` value representable, never a rewritten `dmarc_result`.
   const request = await tx.query<{ id: string }>(
     `INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, inbound_message_id,
-        dmarc_result, trust_basis, state, auth_trust_basis, released_by_user_id, released_at)
+        dmarc_result, trust_basis, state, auth_trust_basis, released_by_user_id, released_at, created_at)
      VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,$7::requester_trust,'pending_confirmation',
-             $8::file_auth_trust_basis,$9,$10)
+             $8::file_auth_trust_basis,$9,$10,$11)
      RETURNING id`,
     [tenant.id, file.id, token.id, requester, input.inboundMessageId, input.dmarc, trust,
      input.operatorRelease ? 'operator_release' : 'dmarc_verified',
-     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null]);
+     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null, at]);
   const fileRequestId = request.rows[0]!.id;
 
   await audit(tx, {
@@ -216,13 +216,13 @@ async function requestConfirmation(
   const created = await tx.query<{ id: string }>(
     `INSERT INTO file_requests (tenant_id, file_id, token_id, requester_email, inbound_message_id,
         dmarc_result, trust_basis, state, confirm_token, auth_trust_basis, released_by_user_id,
-        released_at)
+        released_at, created_at)
      VALUES ($1,$2,$3,$4::citext,$5,$6::auth_verdict,'unknown','pending_confirmation',$7,
-             $8::file_auth_trust_basis,$9,$10)
+             $8::file_auth_trust_basis,$9,$10,$11)
      RETURNING id`,
     [tenant.id, file.id, tokenId, requester, input.inboundMessageId, input.dmarc, confirmToken,
      input.operatorRelease ? 'operator_release' : 'dmarc_verified',
-     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null]);
+     input.operatorRelease?.actorUserId ?? null, input.operatorRelease ? at : null, at]);
   const fileRequestId = created.rows[0]!.id;
 
   await enqueueMail(tx, queue, {

@@ -18,7 +18,7 @@ function ReplyTo({ view, onChanged }: { view: SectionProps['view']; onChanged: (
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>, done: () => void, refused: string) => {
     setBusy(true); setError(null);
-    try { await work(); done(); onChanged(); } catch (err) { setError(err instanceof ApiError && err.status === 400 ? refused : he.errors.saveFailed); } finally { setBusy(false); }
+    try { await work(); done(); onChanged(); } catch (err) { setError(!(err instanceof ApiError) ? he.errors.saveFailed : err.code === 'address_not_an_owner' ? ac.teamErrors[err.code]! : err.status === 400 ? refused : he.errors.saveFailed); } finally { setBusy(false); }
   };
   const request = () => run(() => api('/api/settings/reply-to/request', { method: 'POST', body: { email: replyTo } }), () => setError(null), ac.teamErrors['invalid_address']!);
   const confirm = () => run(() => api('/api/settings/reply-to/confirm', { method: 'POST', body: { code } }), () => { setCode(''); setReplyTo(''); toast(he.settings.replyToChanged); void refresh(); }, he.settings.replyToBadCode);

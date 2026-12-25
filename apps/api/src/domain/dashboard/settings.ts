@@ -282,7 +282,15 @@ export const REPLY_TO_MAX_ATTEMPTS = 5;
 
 export type ReplyToRequestResult =
   | { ok: true; proposed: string; expiresAt: Date }
-  | { ok: false; reason: 'invalid_address' | 'unchanged' };
+  | { ok: false; reason: 'invalid_address' | 'unchanged' | 'address_not_an_owner' };
+
+/** Somebody of the team who is not an owner. The business's own mail names subscribers, so it never goes to them (`team/service.ts`, `owner_address`). */
+async function isTeamButNoOwner(tx: Tx, tenantId: string, email: string): Promise<boolean> {
+  const r = await tx.query(
+    `SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id
+      WHERE m.tenant_id = $1 AND m.role <> 'owner' AND address_key(u.email::text) = address_key($2) LIMIT 1`, [tenantId, email]);
+  return (r.rowCount ?? 0) > 0;
+}
 
 /**
  * Start a reply-to change. Mails the code to the PROPOSED address — that is the whole control.
@@ -301,6 +309,7 @@ export async function requestReplyToChange(
   // back, and a stricter regex here would reject valid addresses this market actually uses.
   if (!/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(proposed)) return { ok: false, reason: 'invalid_address' };
   if (proposed === input.currentEmail.trim().toLowerCase()) return { ok: false, reason: 'unchanged' };
+  if (await isTeamButNoOwner(tx, input.tenantId, proposed)) return { ok: false, reason: 'address_not_an_owner' };
 
   await tx.query(
     `UPDATE contact_verifications SET used_at = $2
@@ -337,7 +346,7 @@ export async function requestReplyToChange(
 
 export type ReplyToConfirmResult =
   | { ok: true; ownerEmail: string }
-  | { ok: false; reason: 'invalid_code' | 'no_pending_change' };
+  | { ok: false; reason: 'invalid_code' | 'no_pending_change' | 'address_not_an_owner' };
 
 export async function confirmReplyToChange(
   tx: Tx,
@@ -362,6 +371,9 @@ export async function confirmReplyToChange(
     return { ok: false, reason: 'invalid_code' };
   }
 
+  // Asked again under the lock every change of the team takes: their role may have been made smaller since the code was sent.
+  await tx.query(`SELECT 1 FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, [input.tenantId]);
+  if (await isTeamButNoOwner(tx, input.tenantId, row.proposed_value)) return { ok: false, reason: 'address_not_an_owner' };
   await tx.query(`UPDATE contact_verifications SET used_at = $2 WHERE id = $1`, [row.id, input.at]);
   await tx.query(`UPDATE tenants SET owner_email = $2::citext WHERE id = $1`,
     [input.tenantId, row.proposed_value]);

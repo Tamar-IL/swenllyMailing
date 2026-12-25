@@ -45,7 +45,10 @@ export type Condition =
   | { kind: 'source'; op: 'is' | 'is_not'; value: SourceValue }
   /** Added to the list by that import. Whoever was already on the list when it ran is not. */
   | { kind: 'import'; op: 'from' | 'not_from'; batchId: string }
-  /** `days` is written only when asked for, so that a rule from before it reads and compares as it did. */
+  /**
+   * We sent them the file they asked for; a request that was refused, or still waits, is not one. `days` counts from the
+   * sending, and is written only when asked for, so that a rule from before it reads and compares as it did.
+   */
   | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null; days?: number }
   | { kind: 'file_count'; op: CountOp; count: number; days: number | null }
   /** Confirmed a request made in that form; `null` = in any form. A form that was deleted since keeps its people. */
@@ -55,14 +58,14 @@ export type Condition =
   | { kind: 'field'; op: FieldOp; fieldId: string; value?: string | number | string[] }
   | { kind: 'address'; op: 'contains' | 'not_contains' | 'domain' | 'not_domain'; value: string }
   | { kind: 'name'; op: TextOp | 'empty' | 'not_empty'; value?: string }
-  /** A verified mail to one of our addresses since they joined. Replies to a mailing go to the owner's own mailbox: we do not see them. */
+  /** A verified mail to one of our addresses since they joined, not written by a program for them (`inbound_messages.automated`). Replies to a mailing go to the owner's own mailbox: we do not see them. */
   | { kind: 'wrote'; op: 'within' | 'not_within'; days: number }
   /** No file request and no verified mail to one of our addresses for that long. Opens are not measured, so this is a hint. */
   | { kind: 'activity'; op: 'silent'; days: number }
   /** What the reader answered in the preference mail. `left_out`: they saw the topic and did not choose it. */
   | { kind: 'topic'; op: 'chosen' | 'not_chosen' | 'left_out'; groupId: string }
   | { kind: 'choice'; op: 'paused' | 'not_paused' | 'general_off' | 'general_on' }
-  /** The mailbox refused for the moment (full, or not answering). One that refuses for good leaves the list by itself. */
+  /** Messages a mailbox refused for the moment (full, or not answering), each counted once however often it was tried. One that refuses for good leaves the list by itself. */
   | { kind: 'bounce_count'; op: CountOp; count: number; days: number | null };
 
 const TEXT_OPS = ['is', 'is_not', 'contains', 'not_contains', 'starts', 'not_starts'] as const;
@@ -179,13 +182,35 @@ export function parseCondition(raw: unknown, f: string): Condition {
 export const groupsOf = (c: Condition): string[] => (c.kind === 'group' ? [c.groupId] : c.kind === 'groups' ? c.groupIds : []);
 
 /**
- * No sign of life since `cutoff`: they joined before it, and since then asked for no file and wrote to none of our addresses.
- * A reply to a broadcast goes to the OWNER's mailbox, which we do not see, and opens are never measured. Only mail that
- * passed DMARC counts: anyone can put a stranger's address in `From:`.
+ * The people whose address is in a table, asked ONCE for everybody. Comparing addresses inside a question about one person
+ * reads every row of the account, once per person: `citext =` is not leakproof, so under row security it may not lead an
+ * index, and inside an "or" the database cannot turn the question round by itself. `GROUP BY` keeps the set as small as the
+ * people in it; `roomForSets` (`rules.ts`) gives it the memory to stay a set.
  */
-export const silentSql = (cutoff: string): string => `coalesce(s.activated_at < ${cutoff}, false)
-  AND NOT EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.created_at >= ${cutoff})
-  AND NOT EXISTS (SELECT 1 FROM inbound_messages im WHERE im.tenant_id = s.tenant_id AND im.from_address = s.email AND im.dmarc = 'pass' AND im.received_at >= ${cutoff})`;
+const byAddress = (address: string, from: string, having = ''): string => `s.email IN (SELECT ${address} FROM ${from} GROUP BY ${address}${having && ` HAVING ${having}`})`;
+/** Wrote to one of our addresses. Only mail that passed DMARC, since anyone can put a stranger's address in `From:`, and nothing a program sent for them. */
+const BY_HAND = `im.dmarc = 'pass' AND NOT im.automated`;
+const wroteSql = (when: string): string => `s.id IN (SELECT w.id FROM subscribers w JOIN inbound_messages im ON im.tenant_id = w.tenant_id AND im.from_address = w.email
+  WHERE w.tenant_id = $1 AND ${BY_HAND}${when} GROUP BY w.id)`;
+
+/**
+ * No sign of life since `cutoff`: they joined before it, and since then asked for no file (whatever came of it) and wrote to
+ * none of our addresses. A reply to a broadcast goes to the OWNER's mailbox, which we do not see, and opens are never measured.
+ */
+const silentSql = (cutoff: string): string => `coalesce(s.activated_at < ${cutoff}, false)
+  AND NOT ${byAddress('fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.created_at >= ${cutoff}`)}
+  AND NOT ${wroteSql(` AND im.received_at >= ${cutoff}`)}`;
+
+/**
+ * The same signs as a table (`who`, `at`): the last one of each address, later than `after`. An automation that starts from
+ * "quiet for N days" needs the moment and not only a yes or no. `one` names a subscriber when only they are asked about.
+ */
+export const lastSignsSql = (after: string, one: string | null = null): string => {
+  const only = (address: string): string => (one === null ? '' : ` AND ${address} = (SELECT o.email FROM subscribers o WHERE o.tenant_id = $1 AND o.id = ${one})`);
+  return `(SELECT x.who, max(x.at) AS at FROM (
+       SELECT fr.requester_email AS who, fr.created_at AS at FROM file_requests fr WHERE fr.tenant_id = $1 AND fr.created_at > ${after}${only('fr.requester_email')}
+       UNION ALL SELECT im.from_address, im.received_at FROM inbound_messages im WHERE im.tenant_id = $1 AND ${BY_HAND} AND im.received_at > ${after}${only('im.from_address')}) x GROUP BY x.who)`;
+};
 
 /** `p` binds a value and returns its placeholder. The fragment is a complete boolean: the caller puts it in brackets. */
 export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string): string {
@@ -197,13 +222,10 @@ export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string):
     const [cmp, stop] = x.op === 'at_least' ? ['>=', x.count] : x.op === 'at_most' ? ['<=', x.count + 1] : ['=', x.count + 1];
     return `(SELECT count(*) FROM (SELECT 1 FROM ${from} LIMIT ${p(stop)}::int) seen) ${cmp} ${p(x.count)}::int`;
   };
-  /**
-   * The same by address. Comparing addresses inside a subquery about one person reads every row of the account, once per
-   * person: `citext =` is not leakproof, so under row security it may not lead an index. Counted once for everybody instead.
-   */
-  const timesOf = (x: { op: CountOp; count: number }, address: string, from: string): string => {
+  /** The same by address. `one` is what is counted once, where one thing can leave several rows. */
+  const timesOf = (x: { op: CountOp; count: number }, address: string, from: string, one = '*'): string => {
     const [none, cmp] = x.op === 'at_least' ? [false, '>='] : x.op === 'at_most' ? [true, '>'] : x.count === 0 ? [true, '>'] : [false, '='];
-    return `${not(none)}s.email IN (SELECT ${address} FROM ${from} GROUP BY ${address} HAVING count(*) ${cmp} ${p(x.count)}::int)`;
+    return `${not(none)}${byAddress(address, from, `count(${one}) ${cmp} ${p(x.count)}::int`)}`;
   };
   /** `lower` on both sides is the database's own, so the two are folded alike. */
   const text = (value: string, op: TextOp, v: string): string => {
@@ -232,22 +254,22 @@ export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string):
       return `${not(c.op === 'is_not')}EXISTS (SELECT 1 FROM import_batches ib WHERE ib.tenant_id = s.tenant_id AND ib.id = s.import_batch_id AND ${way})`;
     }
     case 'import': return `${not(c.op === 'not_from')}coalesce(s.import_batch_id = ${p(c.batchId)}::uuid, false)`;
-    case 'file': return `${not(c.op === 'not_requested')}EXISTS (SELECT 1 FROM file_requests fr WHERE fr.tenant_id = s.tenant_id AND fr.requester_email = s.email AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`}${since('fr.created_at', c.days)})`;
-    case 'file_count': return timesOf(c, 'fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${since('fr.created_at', c.days)}`);
+    case 'file': return `${not(c.op === 'not_requested')}${byAddress('fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`}${since('fr.resolved_at', c.days)}`)}`;
+    case 'file_count': return timesOf(c, 'fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${since('fr.resolved_at', c.days)}`);
     case 'form': return `${not(c.op === 'not_joined')}EXISTS (SELECT 1 FROM signup_form_submissions fs WHERE fs.tenant_id = s.tenant_id AND fs.subscriber_id = s.id AND fs.state = 'confirmed'${c.formId === null ? '' : ` AND fs.form_id = ${p(c.formId)}::uuid`})`;
     case 'automation': return `${not(c.op === 'not_started')}EXISTS (SELECT 1 FROM automation_runs ar WHERE ar.tenant_id = s.tenant_id AND ar.subscriber_id = s.id AND ar.automation_id = ${p(c.automationId)}::uuid${c.op === 'inside' ? ` AND ar.status = 'active'` : c.op === 'finished' ? ` AND ar.status = 'finished'` : ''})`;
     case 'address': return c.op === 'contains' || c.op === 'not_contains' ? text('s.email::text', c.op, c.value)
       : `${not(c.op === 'not_domain')}(right(lower(s.email::text), ${p(c.value.length + 1)}::int) IN ('@' || ${p(c.value)}::text, '.' || ${p(c.value)}::text))`;
     case 'name': return c.op === 'empty' ? `coalesce(s.display_name, '') = ''` : c.op === 'not_empty' ? `coalesce(s.display_name, '') <> ''` : text('s.display_name', c.op, c.value!);
-    // The mail that confirmed them is how they joined, not something they wrote to us afterwards. Asked once for everybody, as in `timesOf`.
-    case 'wrote': return `${not(c.op === 'not_within')}s.id IN (SELECT w.id FROM subscribers w JOIN inbound_messages im ON im.tenant_id = w.tenant_id AND im.from_address = w.email WHERE w.tenant_id = $1 AND im.dmarc = 'pass' AND im.received_at > w.activated_at${since('im.received_at', c.days)})`;
+    // The mail that confirmed them is how they joined, not something they wrote to us afterwards.
+    case 'wrote': return `${not(c.op === 'not_within')}${wroteSql(` AND im.received_at > w.activated_at${since('im.received_at', c.days)}`)}`;
     case 'activity': return silentSql(ago(c.days));
     case 'topic': {
       const g = `${p(c.groupId)}::uuid`;
       return c.op === 'left_out' ? answer(`${g} = ANY(v.offered) AND NOT ${g} = ANY(v.picked)`) : `${not(c.op === 'not_chosen')}${answer(`${g} = ANY(v.picked)`)}`;
     }
     case 'choice': return c.op === 'paused' || c.op === 'not_paused' ? `${not(c.op === 'not_paused')}${pausedSql('$2::timestamptz')}` : `${not(c.op === 'general_on')}${answer('NOT v.general')}`;
-    case 'bounce_count': return timesOf(c, 'de.email', `delivery_events de WHERE de.tenant_id = $1 AND de.event_type = 'soft_bounce'${since('de.occurred_at', c.days)}`);
+    case 'bounce_count': return timesOf(c, 'de.email', `delivery_events de WHERE de.tenant_id = $1 AND de.event_type = 'soft_bounce'${since('de.occurred_at', c.days)}`, 'DISTINCT coalesce(de.broadcast_recipient_id, de.id)');
     case 'field': {
       const v = c.value;
       const has = (test: string): string => `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.field_id = ${p(c.fieldId)}::uuid${test && ` AND ${test}`})`;

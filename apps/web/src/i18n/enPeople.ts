@@ -234,12 +234,12 @@ export const smart = {
   matching: (n: number) => (n === 0 ? 'No one right now' : people(n)),
   items: {
     new_month: { name: 'New this month', why: 'Joined in the last 30 days. A good time to introduce yourself.' },
-    asked_files: { name: 'Asked for files', why: 'Asked you for at least one file. They read and respond.' },
-    never_asked: { name: 'Haven’t asked for a file yet', why: 'They may not know they can. Tell them how to ask.' },
-    active_quarter: { name: 'Active in the last quarter', why: 'Asked for a file or wrote to our addresses in the last 90 days.' },
-    never_mailed: { name: 'Haven’t received anything yet', why: 'They joined and have not been sent a single email. A good place to start.' },
-    not_mailed: { name: 'Waiting to hear from you', why: 'On the list for two months, and sent nothing in the last 60 days.' },
-    full_boxes: { name: 'Full mailboxes', why: 'Emails to them were not accepted at least three times in the last 90 days. Worth checking with them another way.' },
+    asked_files: { name: 'Received files they asked for', why: 'Asked for at least one file and received it. They read and respond.' },
+    never_asked: { name: 'Haven’t received a file yet', why: 'You haven’t sent them any file at their request. They may not know they can ask. Tell them how to ask.' },
+    active_quarter: { name: 'Active in the last quarter', why: 'Received a file they asked for or wrote to our addresses in the last 90 days.' },
+    never_mailed: { name: 'Haven’t received a campaign yet', why: 'They joined and have not been sent a campaign or automation email. A good place to start.' },
+    not_mailed: { name: 'Waiting to hear from you', why: 'On the list for two months, and sent no campaign or automation email in the last 60 days.' },
+    full_boxes: { name: 'Full or unavailable mailboxes', why: 'At least three emails to them were temporarily refused in the last 90 days. Worth checking with them another way.' },
     silent: { name: 'No sign of life for six months', why: 'Haven’t asked for a file or written to our addresses. They may be reading quietly.' },
   } as Record<string, { name: string; why: string }>,
   dayWeek: (field: string, birthday: boolean) => (birthday

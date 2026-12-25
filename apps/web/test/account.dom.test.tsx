@@ -43,7 +43,7 @@ const M = (id: string, role: string, over = {}) => ({ userId: id, email: `${id}@
 const I = { id: 'i1', email: 'new@example.com', role: 'member', areas: null, invitedBy: 'u1', lastSentAt: '2026-12-20T00:00:00Z', expiresAt: '2026-12-27T00:00:00Z', expired: false };
 const BASE: Record<string, Handler> = {
   '/api/heartbeat': ok(HEART), '/api/home': ok(HOME), '/api/notices': ok({ items: [], unread: 0 }), '/api/billing': ok(BILLING), '/api/settings': ok(settingsFixture()),
-  '/api/settings/footer': ok({ footer: '--\nחנות\ncust-shop+unsub-testonly@mg.test' }), '/api/team': ok({ members: [M('u1', 'owner'), M('u2', 'member')], invites: [I] }),
+  '/api/settings/footer': ok({ footer: '--\nחנות\ncust-shop+unsub-testonly@mg.test' }), '/api/team': ok({ ownerAddress: 'u1@example.com', members: [M('u1', 'owner'), M('u2', 'member')], invites: [I] }),
 };
 const Signed = ({ children }: { children: React.ReactNode }) => (hooks.useAuth().state.status === 'signedIn' ? <>{children}</> : null);
 const Where = () => { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; };
@@ -214,9 +214,13 @@ const PERSONS: { name: string; role: string; areas: string[] | null }[] = [
   { name: 'a role from a later release', role: 'auditor', areas: null },
 ];
 const as = (p: { role: string; areas: string[] | null }) => ({ '/api/auth/me': ok({ ...me, user: { ...me.user, role: p.role, areas: p.areas } }) });
-/** A real answer for a person: a page with no data never draws, and so never asks, what is under it. */
+/** Real answers for a person and for an automation: a page with no data never draws, and so never asks, what is under it. */
 const PERSON = { '/api/subscribers/abc': ok({ subscriber: { id: 'abc', email: 'dan@example.com', name: null, status: 'ACTIVE', source: 'inbound_email', isTest: false, activatedAt: '2026-12-02T08:00:00Z', unsubscribedAt: null, pendingExpiresAt: null, inviteDueAt: null, createdAt: '2026-12-01T08:00:00Z', lastMessage: null },
-  proof: null, timeline: [], profile: { groups: [], fields: {}, fromForm: [], lastSentAt: null, note: null, noteAt: null } }) };
+  proof: null, timeline: [], profile: { groups: [], fields: {}, fromForm: [], lastSentAt: null, note: null, noteAt: null } }), '/api/automations/abc': () => ({ json: { automation: FLOW } }) };
+const FLOW = { id: 'abc', name: 'סדרה', status: 'draft', createdAt: '2026-12-01T10:00:00Z', activatedAt: null, planLimitedAt: null, repeatMonths: null, reviewDigest: 'a'.repeat(64), people: { active: 2, finished: 0, left: 0 },
+  trigger: { kind: 'form_confirmed', groupId: null, groupName: null, fileId: null, fileName: null, at: null, fieldId: null, fieldName: null, people: null, byDate: false, maxRepeatMonths: 24, fieldKind: null, formId: 'f1', formName: 'טופס', value: null, days: null }, exits: [],
+  steps: ['notify_owner', 'set_field'].map((kind, i) => ({ id: `s${i}`, kind, position: i + 1, delayMinutes: 0, parentId: null, path: null, number: null, broadcastId: null, subject: null, designed: false, lintStatus: null, heldUntil: null, condition: null, groupId: null, groupName: null,
+    fromGroupId: null, fromGroupName: null, fieldId: 'x1', fieldName: 'עיר', fieldKind: 'text', fieldValue: 'א', note: 'להתקשר', sent: 2, waiting: 0, upcoming: 0, skipped: 0, left: {}, answers: null })) };
 const PATHS = ['', ...ALL_ROUTE_PATHS].filter((p, i, all) => all.indexOf(p) === i);
 const filled = (path: string): string => `/${path.replace(/:[A-Za-z]+/g, 'abc')}`;
 
@@ -255,7 +259,7 @@ describe('what each role sees', () => {
     it(`${name}: has exactly these screens, and every other one says politely that it is not theirs`, async () => {
       const open: string[] = [];
       for (const path of PATHS.filter((x) => x !== 'start')) {
-        const { ui } = mount(filled(path), as(PERSONS.find((x) => x.name === name)!));
+        const { ui } = mount(filled(path), { ...as(PERSONS.find((x) => x.name === name)!), ...PERSON });
         await waitFor(() => assert.ok(ui.container.querySelector('main')));
         await wait(10);
         if (!seen(ui.queryByText(ac.refused.title))) open.push(path); else assert.ok(seen(ui.queryByText(ac.refused.ask)), path);
@@ -278,6 +282,25 @@ describe('what each role sees', () => {
     const step = mount('/broadcasts/new?draft=abc&automation=a1', p).ui; await waitFor(() => assert.ok(step.container.querySelector('main'))); await wait(20);
     assert.ok(!seen(step.queryByText(ac.refused.title))); cleanup();
     const mailing = mount('/broadcasts/new', p).ui; await mailing.findByText(ac.refused.title);
+  });
+
+  it('automations without the subscribers: the map opens, and a trial is for a made-up person only', async () => {
+    const { ui, log } = mount('/automations/abc', { ...as({ role: 'member', areas: ['automations'] }), ...PERSON,
+      '/api/automations/abc/trial': () => ({ json: { trial: { person: null, startsAt: '2026-12-24T10:00:00Z', entries: [], stoppedBy: null } } }) });
+    const flows = await import('../src/i18n/heFlows.ts');
+    fireEvent.click(await ui.findByRole('button', { name: flows.trial.open }));
+    const dialog = await ui.findByRole('dialog', { name: flows.trial.title }); await wait(30);
+    assert.ok(!seen(within(dialog).queryByText(flows.trial.real))); assert.ok(!seen(within(dialog).queryByText(flows.trial.whoLegend)));
+    for (const c of log) { const r = routeOf(c.method, c.path.split('?')[0]!); assert.ok(r && mayReach({ role: 'member', areas: ['automations'] }, r.method, r.url), `${c.method} ${c.path}`); }
+  });
+
+  it('viewer: a message of an automation that is being edited keeps its numbers, and says that its words wait for the owner', async () => {
+    const words = await import('../src/i18n/heCampaigns.ts');
+    const { broadcastSummaryFixture } = await import('./helpers/contract.ts');
+    const report = { ...broadcastSummaryFixture({ id: 'abc', status: 'draft', subject: '', automationId: 'a1', alreadyReceived: 2 }), bodyText: '', bodyHtml: null, design: null, subjectB: null, variants: [], hasAdvertisingLabel: true, hasSenderIdentification: true, hasOptoutInstructions: true,
+      lintFindings: [], failures: [], unsubscribes: [], unsubscribesTotal: 0, held: { choice: 0, pause: 0 }, peopleHidden: true, wordsHidden: true };
+    const { ui } = mount('/broadcasts/abc', { ...as({ role: 'viewer', areas: null }), '/api/broadcasts/abc': ok(report) });
+    await ui.findByRole('heading', { level: 1, name: words.report.stepTitle }); assert.ok(ui.getByText(words.report.wordsHidden)); assert.ok(!seen(ui.queryByText(he.broadcasts.reportNotYet))); await noAxe(ui.container);
   });
 
   it('bookkeeper: home is the plan, with nothing to press there, and the menu holds nothing else', async () => {
@@ -424,7 +447,7 @@ describe('the words that remove', () => {
 describe('team', () => {
   it('four roles in a sentence each, a table that says the same, and an editor who can be limited to areas', async () => {
     const limited = { ...M('u2', 'member'), areas: ['reports'] };
-    const { ui, log } = mount('/settings/team', { 'POST /api/team/invites': ok({ members: [M('u1', 'owner')], invites: [{ ...I, areas: ['files'] }] }), 'PATCH /api/team/members/u2': ok({ members: [M('u1', 'owner'), limited], invites: [] }) });
+    const { ui, log } = mount('/settings/team', { 'POST /api/team/invites': ok({ ownerAddress: 'u1@example.com', members: [M('u1', 'owner')], invites: [{ ...I, areas: ['files'] }] }), 'PATCH /api/team/members/u2': ok({ ownerAddress: 'u1@example.com', members: [M('u1', 'owner'), limited], invites: [] }) });
     fireEvent.click(await button(ui, ac.team.invite));
     const dialog = ui.getByRole('dialog');
     for (const r of Object.keys(ac.role) as (keyof typeof ac.role)[]) assert.ok(within(dialog).getByText(ac.roleExplained[r]), r);
@@ -441,7 +464,7 @@ describe('team', () => {
     await ui.findByText(new RegExp(`\\(${ac.areas.files}\\)`));
   });
   it('changing a role: a dialog with the role of today, a warning before making an owner, and the areas are dropped with the role', async () => {
-    const { ui, log } = mount('/settings/team', { '/api/team': ok({ members: [M('u1', 'owner'), { ...M('u2', 'member'), areas: ['reports'] }], invites: [] }), 'PATCH /api/team/members/u2': ok({ members: [M('u1', 'owner'), M('u2', 'viewer')], invites: [] }) });
+    const { ui, log } = mount('/settings/team', { '/api/team': ok({ ownerAddress: 'u1@example.com', members: [M('u1', 'owner'), { ...M('u2', 'member'), areas: ['reports'] }], invites: [] }), 'PATCH /api/team/members/u2': ok({ ownerAddress: 'u1@example.com', members: [M('u1', 'owner'), M('u2', 'viewer')], invites: [] }) });
     await ui.findByText('u2@example.com');
     fireEvent.click(ui.getByRole('button', { name: ac.team.more('u2') }));
     fireEvent.click(ui.getByRole('menuitem', { name: ac.team.changeRole }));
@@ -454,6 +477,36 @@ describe('team', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: ac.team.saveRole }));
     await waitFor(() => assert.deepEqual(calls(log, 'PATCH', '/api/team/members/u2')[0]?.body, { role: 'viewer' }));
     await ui.findAllByText(ac.role.viewer);
+  });
+  it('the address of the business: who holds it is on the screen, and a refused change says what to do first, with the way there', async () => {
+    const two = [M('u1', 'owner'), M('u2', 'owner')], refused = () => ({ status: 409, json: { error: 'owner_address' } });
+    const { ui, log } = mount('/settings/team', { '/api/team': ok({ ownerAddress: 'U2@example.com', members: two, invites: [] }), 'PATCH /api/team/members/u2': refused, 'DELETE /api/team/members/u2': refused });
+    await ui.findByText(ac.team.ownerAddressHere, { exact: false });
+    for (const [item, title, press] of [[ac.team.changeRole, ac.team.changeTitle('u2'), ac.team.saveRole], [ac.team.remove, ac.team.removeTitle('u2'), ac.team.remove]] as const) {
+      fireEvent.click(ui.getByRole('button', { name: ac.team.more('u2') })); fireEvent.click(ui.getByRole('menuitem', { name: item }));
+      const dialog = await ui.findByRole('dialog', { name: title });
+      if (item === ac.team.changeRole) fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(`^${ac.role.viewer}`) }));
+      fireEvent.click(within(dialog).getByRole('button', { name: press }));
+      const said = await within(dialog).findByRole('alert');
+      assert.ok(said.textContent!.startsWith(ac.teamErrors['owner_address']!)); assert.equal(within(said).getByRole('link').getAttribute('href'), '/settings/sending');
+      await noAxe(dialog); fireEvent.click(within(dialog).getByRole('button', { name: ac.team.keep }));
+    }
+    assert.equal(calls(log, 'PATCH', '/api/team/members/u2').length, 1); cleanup();
+    // As it may already stand from before this was refused.
+    const old = mount('/settings/team', { '/api/team': ok({ ownerAddress: 'u2@example.com', members: [M('u1', 'owner'), M('u2', 'member')], invites: [] }) }).ui;
+    await old.findByText(ac.team.ownerAddressNotOwner('u2@example.com'), { exact: false }); cleanup();
+    const out = mount('/settings/team', { '/api/team': ok({ ownerAddress: 'office@example.com', members: [M('u1', 'owner')], invites: [] }) }).ui;
+    await out.findByText(ac.team.ownerAddressOutside('office@example.com'), { exact: false });
+  });
+  it('moving that address to somebody who is not an owner is refused in words of its own', async () => {
+    const { ui } = mount('/settings/sending', { 'POST /api/settings/reply-to/request': () => ({ status: 409, json: { error: 'address_not_an_owner' } }) });
+    fireEvent.change(await ui.findByLabelText(he.settings.replyToChange), { target: { value: 'u2@example.com' } });
+    fireEvent.click(ui.getByRole('button', { name: he.settings.replyToChange }));
+    await ui.findByText(ac.teamErrors['address_not_an_owner']!);
+  });
+  it('an invited person who holds that address is told to ask the owner, not to open settings they have not got', async () => {
+    const { joinError } = await import('../src/components/shell/JoinDialog.tsx'); const { ApiError } = await import('../src/lib/api.ts');
+    assert.equal(joinError(new ApiError(409, 'owner_address', '')), ac.invite.ownerAddress); assert.equal(joinError(new ApiError(400, 'invalid_code', '')), ac.teamErrors['invalid_code']);
   });
   it('the table of the roles says what the server does', async () => {
     const { ui } = mount('/settings/team');
@@ -482,16 +535,15 @@ describe('team', () => {
     await waitFor(() => assert.ok(!seen(ui.queryByRole('dialog'))));
     assert.deepEqual(calls(log, 'POST', '/api/team/invites')[1]!.body, { email: 'x@example.com', role: 'member' });
   });
-  it('the only owner has no menu to lock everybody out with; removing asks, and warns about the reply address', async () => {
-    const { ui, log } = mount('/settings/team', { 'DELETE /api/team/members/u2': ok({ sessionsEnded: 1, stillReplyAddress: true, members: [M('u1', 'owner')], invites: [] }) });
+  it('the only owner has no menu to lock everybody out with; and removing asks first', async () => {
+    const { ui, log } = mount('/settings/team', { 'DELETE /api/team/members/u2': ok({ sessionsEnded: 1, ownerAddress: 'u1@example.com', members: [M('u1', 'owner')], invites: [] }) });
     await ui.findByText(ac.team.lastOwner);
     assert.ok(!seen(ui.queryByRole('button', { name: ac.team.more('u1') })));
     fireEvent.click(ui.getByRole('button', { name: ac.team.more('u2') }));
     fireEvent.click(ui.getByRole('menuitem', { name: ac.team.remove }));
     assert.equal(calls(log, 'DELETE', '/api/team/members/u2').length, 0, 'asked first');
     fireEvent.click(within(await ui.findByRole('dialog', { name: ac.team.removeTitle('u2') })).getByRole('button', { name: ac.team.remove }));
-    await ui.findByText(ac.team.stillReply, { exact: false });
-    assert.ok(!seen(ui.queryByText('u2@example.com')));
+    await waitFor(() => assert.ok(!seen(ui.queryByText('u2@example.com'))));
   });
 });
 

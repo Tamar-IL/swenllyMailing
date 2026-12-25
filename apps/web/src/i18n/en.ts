@@ -347,7 +347,9 @@ export const lintWords = (f: { rule: string; detail?: Record<string, unknown> })
     }
     case 'L-14': return d['reason'] === 'group_missing' ? lint.groupGone : lint.onlyConditional;
     case 'L-15': return own(`Sample words from the ready-made design are still in the email: “${list('samples')[0] ?? ''}”.`, 'Readers would get them as they are.', 'Replace them, or delete that part.');
-    case 'L-16': return own('The email is very long.', 'Some inboxes cut it in the middle, so the end and the unsubscribe instructions aren’t seen.', 'Shorten it, or split it into two emails.');
+    case 'L-16': return d['tooLong'] === true
+      ? own('The email is too long to be sent like this.', 'Some inboxes would cut off its end, and the unsubscribe instructions wouldn’t be seen.', 'Shorten it, or split it into two emails.')
+      : own('The email is very long.', 'Some inboxes cut it in the middle, so the end and the unsubscribe instructions aren’t seen.', 'Shorten it, or split it into two emails.');
     case 'L-17': return own(`You don’t have a field called ${(list('fields')[0] ?? '').replace(/\|.*\}$/, '}')}.`, 'Readers would see the fallback words, or the braces as they are.', 'Pick a field from the list, or delete the braces.');
     case 'L-18': return d['unfinished'] === 0
       ? own('The design is still empty.', 'Text that isn’t on screen would be sent.', 'Add at least one part with content, then check.')

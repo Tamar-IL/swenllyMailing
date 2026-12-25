@@ -13,8 +13,8 @@ export type Option = { id: string; name: string; gone: boolean };
 export type RuleOptions = {
   groups: (Option & { smart: boolean })[];
   broadcasts: Option[]; files: Option[]; forms: Option[]; automations: Option[];
-  /** `name` is the file's; `null` when names were pasted. */
-  imports: { id: string; name: string | null; at: string; people: number; gone: boolean }[];
+  /** `name` is the file's; `null` when names were pasted. Left out for an editor: a file's name can say who is in it. */
+  imports: { id: string; name?: string | null; at: string; people: number; gone: boolean }[];
   /** The topics readers choose from now, and whether they may take a break. */
   topics: Option[]; pause: boolean;
 };
@@ -22,7 +22,7 @@ export type RuleOptions = {
 /** The newest are enough to choose from; a rule that names an older one still finds it. */
 const NEWEST = 300;
 
-export async function ruleOptions(tx: Tx, tenantId: string): Promise<RuleOptions> {
+export async function ruleOptions(tx: Tx, tenantId: string, forOwner: boolean): Promise<RuleOptions> {
   // Read once: every id any rule of this account holds.
   const named = (await tx.query<{ ids: string[] }>(
     `SELECT coalesce(array_agg(DISTINCT x #>> '{}'), '{}') AS ids FROM groups g,
@@ -53,7 +53,7 @@ export async function ruleOptions(tx: Tx, tenantId: string): Promise<RuleOptions
   const config = readConfig({ settings: tenant.rows[0]?.settings ?? {} });
   return {
     groups, broadcasts: broadcasts.map((b) => ({ ...b, name: stripAdvertisingLabel(b.name) })), files, forms, automations,
-    imports: imports.map((b) => ({ id: b.id, name: b.name, at: b.at.toISOString(), people: b.people, gone: false })),
+    imports: imports.map((b) => ({ id: b.id, ...(forOwner ? { name: b.name } : {}), at: b.at.toISOString(), people: b.people, gone: false })),
     topics: config.topics.map((x) => ({ id: x.groupId, name: x.name, gone: false })), pause: config.pause,
   };
 }

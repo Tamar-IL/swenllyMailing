@@ -48,7 +48,7 @@ import {
   findSubscriber, markUnsubscribed, readConsentProof,
   SUBSCRIBER_STATUSES, type SubscriberStatus,
 } from '../../domain/dashboard/subscribers.ts';
-import { listBroadcasts, readBroadcastReport, withoutPeople } from '../../domain/dashboard/broadcasts.ts';
+import { listBroadcasts, readBroadcastReport, withoutPeople, withoutWords } from '../../domain/dashboard/broadcasts.ts';
 import {
   changeFile, FileChangeError, listFiles, readFileDetail, readFileLedger, readFileLedgerSummary, readFileUsage,
 } from '../../domain/dashboard/files.ts';
@@ -80,7 +80,7 @@ import { handoverOf, markReady, returnDraft, RETURN_NOTE_MAX } from '../../domai
 import { DesignRefused } from '../../domain/design/service.ts';
 import { UnfinishedRefused } from '../../domain/design/unfinished.ts';
 import { groupsOf } from '../../domain/design/model.ts';
-import { refreshSmartGroup } from '../../domain/groups/rules.ts';
+import { refreshSmartGroups } from '../../domain/groups/rules.ts';
 import { restUntil } from '../../lib/restTimes.ts';
 import { AudienceError, hasChoosableGroups, isResumablePause, type AudienceInput } from '../../domain/broadcast/audience.ts';
 import { countHandedOver, countQueued } from '../../domain/broadcast/received.ts';
@@ -159,6 +159,10 @@ const intParam = (v: string | string[] | undefined, dflt: number): number => {
   const n = Number(one(v));
   return Number.isInteger(n) && n > 0 ? n : dflt;
 };
+
+/** 409 for an address the business's own mail may not go to; 400, with the reason, for the rest. */
+const replyToRefused = (reason: string): HttpError =>
+  reason === 'address_not_an_owner' ? new HttpError(409, 'address_not_an_owner', 'this address belongs to somebody of the team who is not an owner') : badRequest(reason);
 
 /** A UUID that is not a UUID is a 404, not a 500 from Postgres's `invalid input syntax`. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -426,7 +430,9 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
       const report = await ctx.tenant((tx) => readBroadcastReport(tx, id));
       // A draft is not a report. An automation's message stays a `draft` row while it is sent, so what counts is whether it reached anybody.
       if (!report || (report.status === 'draft' && report.alreadyReceived === 0 && !worksOn(ctx.principal, report.automationId))) throw notFound('broadcast');
-      return seesPeople(ctx.principal) ? report : withoutPeople(report);
+      // Its words may have been changed since, and nobody approved those: they are for whoever works on it.
+      const shown = report.status === 'draft' && !worksOn(ctx.principal, report.automationId) ? withoutWords(report) : report;
+      return seesPeople(ctx.principal) ? shown : withoutPeople(shown);
     },
   },
 
@@ -592,7 +598,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         // digest then binds exactly that list.
         const smart = [...(b.audienceGroupId ? [b.audienceGroupId] : []), ...(b.design ? groupsOf(b.design) : [])];
         if (b.status === 'draft' && b.sendLockedAt === null && smart.length > 0) {
-          for (const g of [...new Set(smart)].sort()) await refreshSmartGroup(tx, b.tenantId, g, ctx.now);
+          await refreshSmartGroups(tx, b.tenantId, [...new Set(smart)], ctx.now);
           b = (await findBroadcast(tx, b.tenantId, id))!;
         }
         const group = b.audienceGroupId
@@ -1162,7 +1168,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
           at: ctx.now,
         });
       });
-      if (!result.ok) throw badRequest(result.reason);
+      if (!result.ok) throw replyToRefused(result.reason);
       return { ok: true, proposed: result.proposed, expiresAt: result.expiresAt.toISOString() };
     },
   },
@@ -1174,7 +1180,7 @@ export const DASHBOARD_ROUTES: readonly DashboardRoute[] = [
         tenantId: ctx.principal.tenantId, code: str(ctx.body['code']) ?? '',
         actorUserId: ctx.principal.user.id, actorEmail: ctx.principal.user.email, at: ctx.now,
       }));
-      if (!result.ok) throw badRequest(result.reason);
+      if (!result.ok) throw replyToRefused(result.reason);
       return result;
     },
   },

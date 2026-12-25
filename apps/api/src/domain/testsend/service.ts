@@ -19,7 +19,7 @@
 import type { Tx } from '../../db/pool.ts';
 import type { Queue } from '../../jobs/queue.ts';
 import { audit, auditRefusalThrottled } from '../audit/log.ts';
-import { WRITES_CAMPAIGNS_SQL } from '../team/roles.ts';
+import { writesMessageSql } from '../team/roles.ts';
 import { dayStart, evaluateLimit, hourStart, type TestSendLimit } from './testsendPure.ts';
 
 export type TestSourceKind = 'draft' | 'template' | 'neutral';
@@ -83,16 +83,17 @@ export async function settleTestSendFailed(tx: Tx, tenantId: string, id: string,
  * The ONE place a test send's recipient is decided, used both when the owner asks and again by the
  * job at send time. `verifiedAddressId = null` is the owner's login address; otherwise the id must
  * name a reply-to verification of THIS tenant that was proven (`used_at`) and is still the tenant's
- * current verified address. Anything else is `null`: no mail.
+ * current verified address. Anything else is `null`: no mail. `draftId`: the message tested, for an
+ * editor who works only on mailings, or only on automations.
  */
 export async function resolveTestRecipient(
-  tx: Tx, tenantId: string, userId: string | null, verifiedAddressId: string | null,
+  tx: Tx, tenantId: string, userId: string | null, verifiedAddressId: string | null, draftId: string | null = null,
 ): Promise<string | null> {
   if (verifiedAddressId === null) {
     if (userId === null) return null;
     const r = await tx.query<{ email: string }>(
       `SELECT u.email::text AS email FROM users u JOIN tenant_members m ON m.user_id = u.id
-        WHERE u.id = $1 AND m.tenant_id = $2 AND ${WRITES_CAMPAIGNS_SQL}`, [userId, tenantId]);
+        WHERE u.id = $1 AND m.tenant_id = $2 AND ${writesMessageSql('$3::uuid')}`, [userId, tenantId, draftId]);
     return r.rows[0]?.email ?? null;
   }
   const r = await tx.query<{ email: string }>(
@@ -154,7 +155,7 @@ export async function requestTestSend(
   if (!(await sourceExists(tx, input.tenantId, input.sourceKind, input.sourceId))) return { ok: false, reason: 'source_not_found' };
   if (input.sourceKind === 'draft' && await draftUnfinished(tx, input.tenantId, input.sourceId!)) return { ok: false, reason: 'draft_unfinished' };
 
-  if (await resolveTestRecipient(tx, input.tenantId, input.userId, input.verifiedAddressId) === null) {
+  if (await resolveTestRecipient(tx, input.tenantId, input.userId, input.verifiedAddressId, input.sourceKind === 'draft' ? input.sourceId : null) === null) {
     await refuse('address_not_verified');
     return { ok: false, reason: 'address_not_verified' };
   }

@@ -1935,3 +1935,6 @@ Reading the result: the rule is doc 20 section 15.6. By default (F-J) it allows 
 
 - `FOUNDER_REVIEW` lists provisional register cases the candidate lost: 14 of the 15 drafting cases are provisional until the founder's real examples arrive (F-C). Adopt only if the founder reads the candidate's text there as just as good.
 - The overall count allows **up to 2 net cases worse** by default (founder decision F-J, 2026-12-20). `--margin-cases 0` reads it strictly (no net loss); a value above 2 is refused. Doc 20 section 15.6 says in plain words what each setting lets through.
+
+## A role change and the business's address (2026-12-25)
+Before a release, on production: list tenants whose `owner_email` belongs to no owner in `tenant_members`. That address receives the "tell me" notices of automations and readers' replies. Older demotions and removals did not move it; the Team screen now shows it, nothing moves it by itself.

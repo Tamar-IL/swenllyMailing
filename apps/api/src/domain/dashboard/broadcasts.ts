@@ -216,10 +216,15 @@ export type BroadcastReport = BroadcastSummary & {
   held: { choice: number; pause: number };
   /** The two lists above were left out: this person may read the figures and not who is behind them. */
   peopleHidden?: true;
+  /** The numbers of a message that is a draft again, without its words. */
+  wordsHidden?: true;
 };
 
 /** The report for somebody who may not see subscribers. A provider's reason can quote an address, so it goes with the row. */
 export const withoutPeople = (r: BroadcastReport): BroadcastReport => ({ ...r, failures: [], unsubscribes: [], peopleHidden: true });
+/** The report for somebody who does not write this message. A finding of the check can quote the text, so the findings go too. */
+export const withoutWords = (r: BroadcastReport): BroadcastReport =>
+  ({ ...r, subject: '', bodyText: '', bodyHtml: null, design: null, subjectB: null, variants: [], lintFindings: [], wordsHidden: true });
 
 async function readHeld(tx: Tx, id: string): Promise<BroadcastReport['held']> {
   const r = await tx.query<{ choice: string; pause: string }>(

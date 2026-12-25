@@ -1,6 +1,7 @@
 /** apps/api/src/http/routes/reports.ts — the reports of a period, and the same numbers as a spreadsheet. Read only; no reader is named. */
 import type { DashboardRoute, Ctx } from '../kernel.ts';
 import { HttpError } from '../kernel.ts';
+import { mayReach } from '../editorAccess.ts';
 import { readUiLang } from '../../domain/auth/uiLang.ts';
 import { REPORT_CSV_EN } from '../../i18n/reports.en.ts';
 import { REPORT_CSV_HE } from '../../i18n/reports.he.ts';
@@ -14,8 +15,10 @@ function periodOf(ctx: Ctx): Period {
   return p;
 }
 
+const worksOnAutomations = (who: Ctx['principal']): boolean => mayReach(who, 'GET', '/api/automations');
+
 export const REPORT_ROUTES: readonly DashboardRoute[] = [
-  { method: 'GET', url: '/api/reports', auth: 'session', capability: 'read', handler: async (ctx) => { const p = periodOf(ctx); return ctx.tenant((tx) => readReport(tx, ctx.principal.tenantId, p)); } },
+  { method: 'GET', url: '/api/reports', auth: 'session', capability: 'read', handler: async (ctx) => { const p = periodOf(ctx); return ctx.tenant((tx) => readReport(tx, ctx.principal.tenantId, p, worksOnAutomations(ctx.principal))); } },
   {
     method: 'GET', url: '/api/reports/export.csv', auth: 'session', capability: 'read',
     handler: async (ctx) => {

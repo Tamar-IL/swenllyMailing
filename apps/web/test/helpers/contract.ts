@@ -200,7 +200,7 @@ const invite = obj({ id: str, email: str, role: oneOf(['owner', 'member', 'viewe
 type Rule = { test: RegExp; method: string; check: Check };
 const RULES: Rule[] = [
   { test: /^\/api\/settings$/, method: '*', check: settingsView },
-  { test: /^\/api\/team$/, method: 'GET', check: obj({ members: arr(member), invites: arr(invite) }, ['members', 'invites']) },
+  { test: /^\/api\/team$/, method: 'GET', check: obj({ members: arr(member), invites: arr(invite), ownerAddress: str }, ['members', 'invites', 'ownerAddress']) },
   { test: /^\/api\/setup(\/mode|\/[a-z_]+\/(skip|unskip))?$/, method: '*', check: (v, at) => obj({ setup: setupBody }, ['setup'])(v, at) },
   { test: /^\/api\/assistant\/config$/, method: 'GET', check: obj({ available: bool, ownerEnabled: bool, providerRetention: loose, messageMaxChars: nullable(num) }, ['available', 'ownerEnabled', 'providerRetention']) },
   { test: /^\/api\/assistant\/conversation$/, method: 'GET', check: obj({ messages: arr(convMessage), runningTurnId: nullable(str) }, ['messages', 'runningTurnId']) },

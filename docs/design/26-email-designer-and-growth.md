@@ -57,6 +57,10 @@ A rule is up to 8 conditions, match all or any; or up to 5 such sets, themselves
 are never asked about. A "not" holds for a person who has no value. `GET /api/group-rules/options` names what a condition can point at,
 and what a saved one points at after it is gone. A refusal says where: `field: 'conditions.0.conditions.2'`. Members are ordinary rows refreshed when the owner opens the group or the send
 review, and frozen while a scheduled send points at the group, so what is reviewed is what is mailed (decision O6 holds).
+Groups are locked in one order everywhere: the automations a rule asks about, then the group and every smart group its rule reads, by id, in one
+statement (`lockGroups`; several at once through `refreshSmartGroups`). What is asked by address is asked once for everybody. `file` and
+`file_count` are files we sent on request, `mailed` and `mail_count` are campaigns and automation mail, `bounce_count` counts messages, and
+`wrote` and `activity` leave out mail a program wrote (`inbound_messages.automated`, set when it arrives).
 Errors: `rule_invalid`, `rule_too_long`, `rule_too_many_sets`, `rule_group_is_smart`, `automation_in_rule` (deleting an automation a rule asks about), `group_has_members` (a hand-picked list is never replaced), `group_used_in_rule`, `group_is_smart`,
 `group_triggers_automation` (once an automation that greets the group has been turned on, a new rule would mail people who were there all along).
 
@@ -217,7 +221,7 @@ Loosening the detector means accepting that a number written as prices could pas
 
 ## 7. Lint added here
 
-L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB (Gmail cuts at about 102 KB, footer included). Merge fields are linted
+L-13 name field with no fallback; L-14 nothing for everyone, or a missing group; L-15 sample words of a starter left in; L-16 HTML over 90 KB warns and over 96 KB blocks (Gmail cuts at about 102 KB, footer included, and the way out with it). Merge fields are linted
 both as typed and as a reader with no name gets them. L-04 accepts a button only in our own renderer's output, with its whole address printed.
 
 ## 8. Rolling it out

@@ -381,6 +381,8 @@ export type BroadcastReport = BroadcastSummary & {
   unsubscribesTotal: number;
   /** The two lists are empty because this person sees numbers and not people. */
   peopleHidden?: true;
+  /** A draft again since it went out: the numbers without the words. */
+  wordsHidden?: true;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1111,7 +1113,7 @@ export type GroupRule = RuleSet | { match: 'all' | 'any'; conditions: ({ kind: '
 export type RuleOption = { id: string; name: string; gone: boolean };
 export type RuleOptions = {
   groups: (RuleOption & { smart: boolean })[]; broadcasts: RuleOption[]; files: RuleOption[]; forms: RuleOption[]; automations: RuleOption[];
-  imports: { id: string; name: string | null; at: string; people: number; gone: boolean }[]; topics: RuleOption[]; pause: boolean;
+  imports: { id: string; name?: string | null; at: string; people: number; gone: boolean }[]; topics: RuleOption[]; pause: boolean;
 };
 
 export type TriggerKind = 'subscribed' | 'joined_group' | 'file_requested' | 'any_file_requested' | 'fixed_date' | 'yearly_date'
@@ -1175,7 +1177,8 @@ export type CopyOutcome = { broadcast: DraftBroadcast; droppedFiles: number; dro
 export type Business = { id: string; name: string; role: Role; active: boolean };
 export type TeamMember = { userId: string; email: string; displayName: string; role: Role; areas: Area[] | null; joinedAt: string; you: boolean };
 export type TeamInvite = { id: string; email: string; role: Role; areas: Area[] | null; invitedBy: string | null; lastSentAt: string; expiresAt: string; expired: boolean };
-export type TeamView = { members: TeamMember[]; invites: TeamInvite[] };
+/** `ownerAddress`: where the business's own mail goes, which names subscribers at times. */
+export type TeamView = { members: TeamMember[]; invites: TeamInvite[]; ownerAddress: string };
 export type InviteSeen = { businessName: string; role: Role; areas?: Area[]; hasAccount: boolean };
 export type ApprovedMessage = { id: string; subject: string; kind: 'broadcast' | 'automation'; scheduledAt: string | null };
 export type Notice = ActionStripCard & { latestAt: string; unread: boolean };

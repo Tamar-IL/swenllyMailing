@@ -43,8 +43,8 @@ const NUMBERS = ['0', '3', '3.5', '-2', '1200'];
 type Person = {
   id: string; email: string; name: string | null; status: string; test: boolean; joined: Date; source: string; batch: string | null; lastSent: Date | null;
   groups: string[]; city: string | null; kids: string | null; born: string | null;
-  mails: { broadcast: string; status: string; at: Date }[]; requests: { file: string; state: string; at: Date }[]; forms: { form: string; state: string }[];
-  runs: { automation: string; status: string }[]; wrote: { at: Date; dmarc: string }[]; bounces: { type: string; at: Date }[];
+  mails: { broadcast: string; status: string; at: Date }[]; requests: { file: string; state: string; at: Date; resolved: Date }[]; forms: { form: string; state: string }[];
+  runs: { automation: string; status: string }[]; wrote: { at: Date; dmarc: string; automated: boolean }[]; bounces: { type: string; at: Date; mail: string | null }[];
   answers: { at: Date; offered: string[]; picked: string[]; general: boolean; pausedUntil: Date | null }[];
 };
 const person = (i: number): Person => {
@@ -54,11 +54,12 @@ const person = (i: number): Person => {
     status: chance(0.88) ? 'ACTIVE' : of(['PENDING', 'UNSUBSCRIBED', 'BOUNCED']), test: chance(0.04), joined, source: added ? 'import' : of(['inbound_email', 'web_form', 'import']), batch: added?.id ?? null,
     lastSent: chance(0.4) ? null : past(400), groups: some(groups, 0.35), city: chance(0.35) ? null : of(CITIES), kids: chance(0.35) ? null : of(NUMBERS), born: chance(0.35) ? null : of(DATES),
     mails: many(4, () => ({ broadcast: of(broadcasts), status: of(['sent', 'delivered', 'bounced', 'complained', 'queued', 'skipped', 'failed']), at: past(200) })),
-    requests: many(4, () => ({ file: of(files), state: of(['granted', 'granted', 'denied', 'pending_confirmation']), at: past(200) })),
+    requests: many(4, () => { const at = past(200); return { file: of(files), state: of(['granted', 'granted', 'denied', 'pending_confirmation']), at, resolved: chance(0.5) ? at : new Date(Math.min(NOW.getTime(), at.getTime() + int(1, 60) * DAY)) }; }),
     forms: many(2, () => ({ form: of(forms), state: of(['confirmed', 'received', 'declined']) })),
     runs: automations.flatMap((a) => (chance(0.4) ? [{ automation: a, status: of(['active', 'finished', 'left']) }] : [])),
-    wrote: many(3, () => ({ at: chance(0.3) ? joined : past(300), dmarc: of(['pass', 'pass', 'fail']) })),
-    bounces: many(4, () => ({ type: of(['soft_bounce', 'soft_bounce', 'delivered', 'deferred']), at: past(120) })),
+    wrote: many(3, () => ({ at: chance(0.3) ? joined : past(300), dmarc: of(['pass', 'pass', 'fail']), automated: chance(0.25) })),
+    // Two events of one message, and events whose message is no longer known.
+    bounces: (() => { const mails = ids(2); return many(5, () => ({ type: of(['soft_bounce', 'soft_bounce', 'delivered', 'deferred']), at: past(120), mail: of([...mails, null]) })); })(),
     answers: many(3, () => { const offered = some(groups, 0.7); return { at: past(700), offered, picked: some(offered, 0.5), general: chance(0.7), pausedUntil: chance(0.6) ? null : new Date(NOW.getTime() + int(-20, 20) * DAY + HOUR) }; }),
   };
 };
@@ -102,8 +103,8 @@ function holds(p: Person, c: Condition): boolean {
       return yes === (c.op === 'is');
     }
     case 'import': return (p.batch === c.batchId) === (c.op === 'from');
-    case 'file': return p.requests.some((r) => r.state === 'granted' && (c.fileId === null || r.file === c.fileId) && within(r.at, c.days)) === (c.op === 'requested');
-    case 'file_count': return compare(c.op, p.requests.filter((r) => r.state === 'granted' && within(r.at, c.days)).length, c.count);
+    case 'file': return p.requests.some((r) => r.state === 'granted' && (c.fileId === null || r.file === c.fileId) && within(r.resolved, c.days)) === (c.op === 'requested');
+    case 'file_count': return compare(c.op, p.requests.filter((r) => r.state === 'granted' && within(r.resolved, c.days)).length, c.count);
     case 'form': return p.forms.some((f) => f.state === 'confirmed' && (c.formId === null || f.form === c.formId)) === (c.op === 'joined');
     case 'automation': { const r = p.runs.find((x) => x.automation === c.automationId)?.status; return c.op === 'started' ? r !== undefined : c.op === 'not_started' ? r === undefined : r === (c.op === 'inside' ? 'active' : 'finished'); }
     case 'address': {
@@ -112,14 +113,17 @@ function holds(p: Person, c: Condition): boolean {
       return yes !== c.op.startsWith('not_');
     }
     case 'name': return c.op === 'empty' ? !p.name : c.op === 'not_empty' ? Boolean(p.name) : words(c.op, p.name, c.value!);
-    case 'wrote': return p.wrote.some((w) => w.dmarc === 'pass' && w.at > p.joined && within(w.at, c.days)) === (c.op === 'within');
-    case 'activity': return !within(p.joined, c.days) && !p.requests.some((r) => within(r.at, c.days)) && !p.wrote.some((w) => w.dmarc === 'pass' && within(w.at, c.days));
+    case 'wrote': return p.wrote.some((w) => w.dmarc === 'pass' && !w.automated && w.at > p.joined && within(w.at, c.days)) === (c.op === 'within');
+    case 'activity': return !within(p.joined, c.days) && !p.requests.some((r) => within(r.at, c.days)) && !p.wrote.some((w) => w.dmarc === 'pass' && !w.automated && within(w.at, c.days));
     case 'topic': { const a = answerOf(p), picked = a?.picked.includes(c.groupId) ?? false; return c.op === 'chosen' ? picked : c.op === 'not_chosen' ? !picked : !picked && (a?.offered.includes(c.groupId) ?? false); }
     case 'choice': {
       const a = answerOf(p), paused = a?.pausedUntil != null && a.pausedUntil > NOW;
       return c.op === 'paused' ? paused : c.op === 'not_paused' ? !paused : (a?.general === false) === (c.op === 'general_off');
     }
-    case 'bounce_count': return compare(c.op, p.bounces.filter((b) => b.type === 'soft_bounce' && within(b.at, c.days)).length, c.count);
+    case 'bounce_count': {
+      const b = p.bounces.filter((x) => x.type === 'soft_bounce' && within(x.at, c.days));
+      return compare(c.op, new Set(b.flatMap((x) => x.mail ?? [])).size + b.filter((x) => x.mail === null).length, c.count);
+    }
     case 'field': {
       const has = c.fieldId === FIELD.city ? p.city : c.fieldId === FIELD.kids ? p.kids : p.born, v = c.value;
       if (c.op === 'empty' || c.op === 'not_empty') return (has === null) === (c.op === 'empty');
@@ -227,12 +231,12 @@ describe(`smart group rules against a plain evaluation (seed ${SEED})`, () => {
       await put('subscriber_field_values', [...(p.city === null ? [] : [{ ...own, field_id: FIELD.city, value_text: p.city, updated_at: NOW }]), ...(p.kids === null ? [] : [{ ...own, field_id: FIELD.kids, value_num: p.kids, updated_at: NOW }]), ...(p.born === null ? [] : [{ ...own, field_id: FIELD.born, value_date: p.born, updated_at: NOW }])]);
       await put('broadcast_recipients', p.mails.map((m) => ({ ...own, broadcast_id: m.broadcast, email: p.email, status: m.status, sent_at: went(m) ? m.at : null, occurrence: ++n % 2000 })));
       const request = { requester_email: p.email, token_id: randomUUID(), dmarc_result: 'pass', trust_basis: 'subscriber' };
-      await put('file_requests', [...p.requests.map((r) => ({ ...request, tenant_id: mine, file_id: r.file, state: r.state, created_at: r.at })), { ...request, tenant_id: theirs, file_id: files[0], state: 'granted', created_at: NOW }]);
+      await put('file_requests', [...p.requests.map((r) => ({ ...request, tenant_id: mine, file_id: r.file, state: r.state, created_at: r.at, resolved_at: r.resolved })), { ...request, tenant_id: theirs, file_id: files[0], state: 'granted', created_at: NOW, resolved_at: NOW }]);
       await put('signup_form_submissions', p.forms.map((f) => ({ ...own, form_id: f.form, form_version: 1, state: f.state, submitted_at: NOW, expires_at: NOW })));
       await put('automation_runs', p.runs.map((r) => ({ ...own, automation_id: r.automation, status: r.status, started_at: NOW, created_at: NOW })));
       const mail = { from_address: p.email, recipient: 'x', purge_after: NOW };
-      await put('inbound_messages', [...p.wrote.map((w) => ({ ...mail, tenant_id: mine, provider_message_id: token(), dmarc: w.dmarc, received_at: w.at })), { ...mail, tenant_id: theirs, provider_message_id: token(), dmarc: 'pass', received_at: NOW }]);
-      await put('delivery_events', [...p.bounces.map((b) => ({ tenant_id: mine, provider_event_id: token(), event_type: b.type, email: p.email, occurred_at: b.at })), { tenant_id: theirs, provider_event_id: token(), event_type: 'soft_bounce', email: p.email, occurred_at: NOW }]);
+      await put('inbound_messages', [...p.wrote.map((w) => ({ ...mail, tenant_id: mine, provider_message_id: token(), dmarc: w.dmarc, automated: w.automated, received_at: w.at })), { ...mail, tenant_id: theirs, provider_message_id: token(), dmarc: 'pass', received_at: NOW }]);
+      await put('delivery_events', [...p.bounces.map((b) => ({ tenant_id: mine, provider_event_id: token(), event_type: b.type, email: p.email, broadcast_recipient_id: b.mail, occurred_at: b.at })), { tenant_id: theirs, provider_event_id: token(), event_type: 'soft_bounce', email: p.email, occurred_at: NOW }]);
       for (const a of p.answers) await put('preference_changes', [{ ...own, at: a.at, offered: a.offered, picked: a.picked, general: a.general, paused_until: a.pausedUntil, from_address: p.email, dmarc: 'pass', their_words: 'x' }]);
     }
   });

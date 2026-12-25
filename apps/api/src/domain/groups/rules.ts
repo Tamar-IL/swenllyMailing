@@ -117,11 +117,20 @@ export function compileRule(rule: GroupRule, at: Date): { where: string; params:
   return { where: joined(rule.match, sets), params };
 }
 
+/**
+ * A set of addresses a rule asks about is looked up in memory, and past what the server allows by default (about 170,000 of
+ * them) it would be read through again for every person instead. For the rest of this transaction only.
+ */
+export async function roomForSets(tx: Tx): Promise<void> {
+  await tx.query(`SELECT set_config('hash_mem_multiplier', '32', true)`);
+}
+
 const MATCHING = `SELECT s.id FROM subscribers s WHERE s.tenant_id = $1 AND $2::timestamptz IS NOT NULL AND s.status = 'ACTIVE' AND NOT s.is_test`;
 
 /** How many people match right now. Changes nothing: the number beside the rule while the owner builds it. */
 export async function countMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date): Promise<number> {
   const c = compileRule(rule, at);
+  await roomForSets(tx);
   const r = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM (${MATCHING} AND (${c.where})) m`, [tenantId, at, ...c.params]);
   return Number(r.rows[0]!.n);
 }
@@ -130,6 +139,7 @@ export type Match = { id: string; email: string; name: string | null };
 /** The same number, with the few who joined last: an owner sees at once that a rule means somebody else. */
 export async function previewMatching(tx: Tx, tenantId: string, rule: GroupRule, at: Date, limit = 6): Promise<{ matching: number; sample: Match[] }> {
   const c = compileRule(rule, at);
+  await roomForSets(tx);
   const r = await tx.query<{ n: string; sample: Match[] }>(
     `WITH m AS MATERIALIZED (${MATCHING} AND (${c.where}))
      SELECT (SELECT count(*) FROM m)::text AS n, coalesce((SELECT jsonb_agg(x) FROM (
@@ -165,6 +175,7 @@ export async function refreshSmartGroup(tx: Tx, tenantId: string, groupId: strin
   const c = compileRule(rule, at);
   const matching = `${MATCHING} AND (${c.where})`;
   const n = c.params.length + 3;
+  await roomForSets(tx);
   await tx.query(
     `DELETE FROM group_members gm WHERE gm.tenant_id = $1 AND gm.group_id = $${n} AND gm.subscriber_id NOT IN (${matching})`,
     [tenantId, at, ...c.params, groupId]);

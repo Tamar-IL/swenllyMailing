@@ -6,7 +6,7 @@ import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
 import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
-import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, useFolds, type MenuItem, type Tone } from '../ui'
+import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
 
 const TONE: Record<SubscriberStatus, Tone> = { active: 'live', removed: 'off', blocked: 'bad' }
@@ -113,7 +113,7 @@ export function Subscribers() {
   else if (!ready) body = <SkeletonRows rows={12} />
   else if (none) body = <StateMessage icon="contacts" title="עדיין אין מנויים" action={<div className="row"><Button cls="dark" icon="import" onClick={() => navigate('import')}>ייבוא רשימה</Button><Button cls="line" onClick={() => openDialog({ title: 'הוספת מנוי', body: <AddOne /> })}>הוספת כתובת</Button></div>}>מי ששולחים מייל לכתובת <bdi dir="ltr">{addressOf(db.studio, '')}</bdi> מצטרפים מיד. אפשר גם להתחיל מרשימה קיימת.</StateMessage>
   else body = (
-    <div className="table people" onKeyDown={rowKeys}>
+    <div className={'table people' + (filter.view === 'active' && !onlyTypos ? ' oneState' : '')} onKeyDown={rowKeys}>
       {shown.map((g) => { const n = g.ids.filter((x) => chosen.has(x)).length; return (
         <Fold key={g.key} label={g.label} count={g.total} open={folds.isOpen(g.key)} onToggle={() => { last.current = -1; folds.toggle(g.key) }}>
           <div role="table" aria-label={`מנויים: ${g.label}`} aria-rowcount={g.total + 1}>
@@ -121,7 +121,7 @@ export function Subscribers() {
             {g.rows.map((s, i) => (
             <div key={s.id} className={'tr' + (s.id === id ? ' selected' : '') + (chosen.has(s.id) ? ' chosen' : '') + (arrived(s.id) ? ' arrived' : '')} role="row" onClick={(e) => { if (!(e.target as Element).closest('button,label,input')) navigate('subscribers/' + s.id) }}>
           <span role="cell" className="cCheck"><Checkbox label={`בחירת ${s.name || s.email}`} checked={chosen.has(s.id)} onChange={(on, e) => select(g.from + i, on, !!(e.nativeEvent as MouseEvent).shiftKey)} /></span>
-          <span role="cell" className="cName"><button type="button" className="rowMain" aria-current={s.id === id || undefined} onClick={() => navigate('subscribers/' + s.id)}>{s.name || <span className="quiet">ללא שם</span>}</button></span>
+          <span role="cell" className="cName"><Face s={s} /><button type="button" className="rowMain" aria-current={s.id === id || undefined} onClick={() => navigate('subscribers/' + s.id)}>{s.name || <span className="quiet">ללא שם</span>}</button></span>
           <span role="cell" className="cMail"><bdi dir="ltr">{s.email}</bdi></span>
           <span role="cell" className="cGroups">{s.groups.map((g) => ops.groupName(db, g)).join(' · ')}</span>
           <span role="cell" className="cDate">{ops.when(s.joined)}</span>
@@ -157,11 +157,18 @@ export function Subscribers() {
       </>}
       <div className="scroll" ref={scroller} data-scroll="" key={status}>
         {ready && !!typos.length && !noted && !onlyTypos && <LaibyNote action="לבדיקה" onAction={() => { setOnly(true); setChosen(new Set()) }} onDismiss={() => { kept.noted = true; setNoted(true) }}>{typos.length === 1 ? 'בכתובת אחת' : `ב־${typos.length} כתובות`} יש כנראה שגיאת הקלדה, ולכן דיוורים לא יגיעו {typos.length === 1 ? 'אליה' : 'אליהן'}.</LaibyNote>}
+        {ready && !none && filter.view === 'active' && !narrowed && db.subscribers.length > 20 && <Growth db={db} />}
         {body}
       </div>
     </ListFrame>
   )
 }
+/** How the list grew. It steps aside as soon as the owner searches or filters. */
+function Growth({ db }: { db: Db }) {
+  const points = useMemo(() => ops.growth(db), [db]), now = points.at(-1)!.n, month = now - points.at(-2)!.n
+  return <section className="growth" aria-label="גדילת הרשימה"><div><b className="big28"><Count n={now} /></b><span>מנויים פעילים</span><small>{month === 0 ? 'בלי שינוי החודש' : <><bdi dir="ltr">{(month > 0 ? '+' : '−') + ops.num(Math.abs(month))}</bdi> מתחילת החודש</>}</small></div><Trend name="מנויים פעילים בכל חודש" points={points} show={ops.num} /></section>
+}
+const Face = ({ s }: { s: Subscriber }) => <span className="avatar" aria-hidden="true">{s.name ? ops.initials(s.name) : s.email[0].toUpperCase()}</span>
 function More({ onSeen }: { onSeen: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) onSeen() }, { rootMargin: '500px' }); o.observe(ref.current!); return () => o.disconnect() }, [])
@@ -188,6 +195,7 @@ function Detail({ s }: { s: Subscriber }) {
       <PanelHead title="פרטי המנוי" onClose={close}><IconButton icon="copy" label="העתקת הכתובת" onClick={() => void copyString(s.email)} />{can && <IconButton icon="trash" label="הסרה מהרשימה" onClick={() => removeOne([s.id])} />}</PanelHead>
       <div className="detailBody" data-scroll="">
         <div className="who">
+          <Face s={s} />
           <InlineEdit cls="big" value={s.name} label="שם" placeholder="ללא שם" onSave={(v) => act({ do: 'rename', id: s.id, name: v }, 'השם עודכן', true)} />
           {can ? <InlineEdit value={s.email} label="כתובת" ltr validate={check} onSave={address} /> : <bdi dir="ltr" className="plainMail">{s.email}</bdi>}
           <Status tone={TONE[s.status]}>{STATUS[s.status]}</Status>

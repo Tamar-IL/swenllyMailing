@@ -1,7 +1,7 @@
 /** Domain rules as pure functions: (db, input) => new db. The safety rules of PRD section 9 live here and in import.ts. */
 import type { Block } from '../workspace/model'
 import { clean, addressError, suggestion } from './email'
-import { slotError } from './calendar'
+import { instant, slotError, wall } from './calendar'
 import { contentError, GRACE, withExit } from './campaign'
 import { cleanSlug, defaultJoin, freeSlug, slugError, type Join } from './join'
 import { REQUEST_TEXT } from './seed'
@@ -66,6 +66,19 @@ export const admit = (db: Db, id: string): Db => { const h = db.held.find((x) =>
 export const dismissHeld = (db: Db, id: string): Db => ({ ...db, held: db.held.filter((x) => x.id !== id) })
 export const joinedIn = (db: Db, group: string, days: number, now = Date.now()) => { const from = new Date(now - days * 864e5).toISOString(); return recipients(db, group).filter((s) => s.joined > from).length }
 
+/** Active people at the end of each of the last months, for the growth line. */
+export function growth(db: Db, months = 12, now = new Date()) {
+  const w = wall(now)
+  return Array.from({ length: months }, (_, i) => {
+    const back = months - 1 - i, end = back ? instant(new Date(w.getFullYear(), w.getMonth() - back + 1, 1)) : now, at = end.toISOString()
+    return { label: new Date(w.getFullYear(), w.getMonth() - back, 1).toLocaleDateString('he-IL', { month: 'long', ...(back > w.getMonth() ? { year: 'numeric' } : {}) }), n: db.subscribers.filter((s) => s.joined <= at && (s.status === 'active' || !!s.ended && s.ended.at > at)).length }
+  })
+}
+/** Replies out of a hundred mails that arrived. */
+export const initials = (name: string) => name.trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2)
+export const replyRate = (c: Campaign) => c.results!.replies / (c.results!.delivered || c.results!.sent || 1) * 100
+/** This mail and the ones before it to the same audience, oldest first. */
+export const replyHistory = (db: Db, c: Campaign, max = 7) => db.campaigns.filter((x) => x.status === 'sent' && x.audience === c.audience && (x.id === c.id || x.at! < c.at!)).sort((a, b) => a.at!.localeCompare(b.at!)).slice(-max)
 export type Filter = { view: SubscriberView; q: string; group: string; source: string }
 export type SubscriberView = 'active' | 'removed' | 'blocked' | 'all'
 export function filterSubscribers(db: Db, f: Filter) {

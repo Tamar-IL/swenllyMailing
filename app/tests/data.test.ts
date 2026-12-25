@@ -302,3 +302,16 @@ describe('campaigns with a server', () => {
     expect(inverse(planned, { do: 'deleteGroup', id: 'g2' }).map((a) => a.do)).toContain('plan')
   })
 })
+
+describe('what the lists show', () => {
+  const now = new Date('2026-12-25T10:00:00Z'), d = seed(now.getTime())
+  it('growth ends with the people who are active today, and counts those who left only until they left', () => {
+    const g = ops.growth(d, 12, now); expect(g).toHaveLength(12); expect(g[11].n).toBe(ops.recipients(d, 'all').length)
+    const s = { ...d.subscribers[0], joined: '2026-10-05T10:00:00Z', status: 'removed' as const, ended: { at: '2026-11-20T10:00:00Z', reason: '' } }
+    expect(ops.growth({ ...d, subscribers: [s] }, 4, now).map((x) => x.n)).toEqual([0, 1, 0, 0])
+  })
+  it('a mail is compared only with earlier mail to the same audience', () => {
+    const c = d.campaigns.find((x) => x.title === 'ניוזלטר אוקטובר')!, h = ops.replyHistory(d, c); expect(h.at(-1)).toBe(c); expect(h.every((x) => x.audience === 'all' && x.at! <= c.at!)).toBe(true)
+  })
+  it('days are counted on the calendar in Israel', () => { expect(ops.until('2026-12-25T21:00:00Z', now)).toBe('היום'); expect(ops.until('2026-12-25T23:00:00Z', now)).toBe('מחר'); expect(ops.until('2026-12-27T16:00:00Z', now)).toBe('בעוד יומיים') })
+})

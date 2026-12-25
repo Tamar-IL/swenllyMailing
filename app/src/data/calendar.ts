@@ -45,6 +45,12 @@ export function when(iso: string, time = false, now = new Date()) {
   if (word) return word + clock
   return (d.getFullYear() === today.getFullYear() ? DAY_MONTH : DAY_MONTH_YEAR).format(d) + (time ? clock : '')
 }
+/** How far away a coming time is, in days on the calendar. */
+export function until(iso: string, now = new Date()) {
+  const a = wall(now), b = wall(new Date(iso)), n = Math.round((new Date(b.getFullYear(), b.getMonth(), b.getDate()).getTime() - new Date(a.getFullYear(), a.getMonth(), a.getDate()).getTime()) / 864e5)
+  return n <= 0 ? 'היום' : n === 1 ? 'מחר' : n === 2 ? 'בעוד יומיים' : `בעוד ${n} ימים`
+}
+export const dayMonth = (iso: string) => { const d = wall(new Date(iso)); return `${d.getDate()}.${d.getMonth() + 1}` }
 export const hour = (iso: string) => { const d = wall(new Date(iso)); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }
 const MONTH = new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric' }), months = new Map<string, string>()
 /** "דצמבר 2026". Cached, because lists ask for it for every row on every update. */

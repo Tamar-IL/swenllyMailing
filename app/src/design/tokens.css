@@ -83,6 +83,7 @@
   --text-16: 16px;   /* conversation, search */
   --text-17: 17px;   /* composer, compact dialog title */
   --text-21: 21px;   /* dialog title */
+  --text-28: 28px;   /* the one figure or name a view is about */
   --text-hero: clamp(35px, 3.2vw, 53px); /* one per product: the workspace greeting */
   --leading: 1.55;
   --leading-read: 1.78;

@@ -95,8 +95,17 @@ test('schedule, reschedule, cancel, undo', { ...DESK, hash: 'campaigns' }, async
 })
 test('send now to completion', { ...DESK, hash: 'campaigns', time: '2026-12-23T10:00:00' }, async (p) => {
   await p.locator('.rowMain', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.art .bar .dark').click(); await p.locator('dialog .select').click(); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await p.locator('.planEnd .dark').click(); ok((await p.locator('.detail .status').first().textContent()) === 'בשליחה', 'sending')
-  for (let i = 0; i < 14; i++) await p.clock.runFor(700); ok((await p.locator('.detail .status').first().textContent()) === 'נשלח', 'sent'); ok(await p.locator('.figures dd').count() === 5, 'results')
+  for (let i = 0; i < 14; i++) await p.clock.runFor(700); ok((await p.locator('.detail .status').first().textContent()) === 'נשלח', 'sent'); ok(await p.locator('.report .figures dd').count() === 4, 'results')
 })
+test('the next send leads the list, with the mail itself', { ...DESK, hash: 'campaigns' }, async (p) => {
+  const next = p.locator('.nextUp'); ok((await next.innerText()).includes('תזכורת לנרשמים'), 'earliest'); ok(await next.locator('.poster').count() === 1, 'the real mail'); await next.getByRole('button').click(); await soon(() => p.locator('.detail').isVisible(), 'opens')
+  await search(p, 'ניוזלטר'); ok(await next.count() === 0, 'steps aside for a search')
+})
+test('results are compared with earlier mails, and each bar opens its mail', { ...DESK, hash: 'campaigns' }, async (p) => {
+  await p.locator('.rowMain', { hasText: 'ניוזלטר נובמבר' }).click(); const bars = p.locator('.bars button'); await soon(async () => await bars.count() === 5, 'bars'); ok(await bars.last().getAttribute('aria-current') === 'true', 'this one is last')
+  await bars.nth(3).click(); await soon(async () => (await p.locator('.detail header b').first().textContent()) === 'ניוזלטר אוקטובר', 'opened')
+})
+test('the growth line can be read with the keyboard', { ...DESK, hash: 'subscribers' }, async (p) => { const line = p.locator('.trend [role=slider]'); await line.focus(); await p.keyboard.press('ArrowLeft'); ok((await line.getAttribute('aria-valuetext')).startsWith('נובמבר'), 'month'); ok(await p.locator('.trend .read').isVisible(), 'value'); await search(p, 'cohen'); ok(await line.count() === 0, 'steps aside') })
 test('sending is closed on Shabbat', { ...DESK, hash: 'campaigns', time: '2026-12-26T11:00:00' }, async (p) => { await p.locator('.rowMain', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.art .bar .dark').click(); ok(await p.locator('.blockedNow').isVisible(), 'explained'); await p.getByText('בחירת מועד').click(); ok(await p.locator('.calendar').isVisible(), 'planner') })
 test('duplicate, edit, delete, archive, search', { ...DESK, hash: 'campaigns' }, async (p) => {
   await p.locator('.rowMain', { hasText: 'ניוזלטר נובמבר' }).click(); await p.getByLabel('העברה לארכיון').click(); ok((await p.locator('.views button').last().textContent()).includes('3'), 'archived')

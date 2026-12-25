@@ -35,7 +35,8 @@ All tokens live in `app/src/design/tokens.css`, the only file allowed to hold ra
 | `--text-14` | 14 | Controls, navigation, rows |
 | `--text-15` | 15 | Body and the screen title in the header |
 | `--text-16` / `17` | 16 / 17 | Conversation / composer |
-| `--text-21` | 21 | Dialog title, step title. The largest text on any new screen |
+| `--text-21` | 21 | Dialog title, step title |
+| `--text-28` | 28 | The one figure a view is about: replies, active people, recipients. One per view, never a row of them |
 | `--text-hero` | 35–53 | The workspace greeting only |
 
 **Space** `--s-1…10`: 2, 4, 7, 9, 12, 15, 18, 24, 30, 42. **Radius** grows with the object: 5 tag, 7–9 control, 12 popover, 14 card, 18 dialog, 21 composer. **Elevation** is only for things that float (`--e-menu`, `--e-dialog`, `--e-tool`). A page region never has a shadow.
@@ -69,6 +70,8 @@ New list pages respond to the width of **their own region** (`@container page`, 
 - **Step flow:** a centred `--measure` column, one decision per step, the steps in the header and actions in a bottom bar. `Import.tsx` is the model.
 - **Live header:** one pine panel per screen at most, with the one thing worth copying and a brand line that runs when something really happens. `Groups.tsx` is the model.
 - **Edit in the result:** the reply is edited inside the mail itself, never in a form beside a preview. What cannot change is shown in place with a lock.
+- **Show the mail, not an icon:** wherever a campaign appears, `MailArt` draws the real mail, small. A dialog that sends it shows it whole beside the choices.
+- **What happens next leads:** `NextUp` opens the campaign list with the coming send, and becomes the live progress while it goes out. It steps aside for a search, a filter or another tab.
 - **Workspace:** conversation beside a mail canvas. It is approved; do not redesign it.
 
 ## 4. Components
@@ -93,6 +96,7 @@ Import only from `app/src/ui`.
 | `Chip` | A group or an active filter, removable in place |
 | `LaibyNote` | One finding by Laiby with one action. At most one per view, and it can be dismissed |
 | `StateMessage`, `SkeletonRows` | Empty, no result and error; loading in the shape of what will appear |
+| `Trend`, `Bars` | The only two charts. One hue, no grid, always from zero, time from left to right. Every value can be reached by pointer and keyboard, and a bar opens what it stands for. Bars compare replies only with earlier mail to the same audience |
 | `Dropzone`, `Progress`, `Calendar` | Upload, measured progress, choosing a day with blocked days explained |
 | `openMenu`, `openPop`, `openDialog`, `confirmDialog`, `toast` | The only ways to open a layer |
 

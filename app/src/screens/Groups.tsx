@@ -7,17 +7,13 @@ import * as ops from '../data/ops'
 import type { Db, Group } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
 import { Button, closeDialog, confirmDialog, copyString, Count, Field, Fold, Icon, IconButton, InlineEdit, LaibyNote, openDialog, SkeletonRows, Tabs } from '../ui'
+import { Turn } from './MailArt'
 import { showGroup } from './Subscribers'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
 
 const people = (n: number) => (n === 1 ? 'מנוי אחד' : `${ops.num(n)} מנויים`)
 const kept: { panel: Record<string, boolean>; recent: boolean } = { panel: {}, recent: true }
 
-/* The brand's "parallel turn": a mail goes out along the line and a reply comes back. It runs once whenever someone joins. */
-const TURNS = Array.from({ length: 9 }, (_, i) => { const r = 30 + i * 24; return `M${16 + i * 14} ${245 - r}H550a${r} ${r} 0 0 1 0 ${r * 2}H16` })
-function Turn({ beat }: { beat: number }) {
-  return <svg className="turn" viewBox="0 0 810 490" aria-hidden="true">{TURNS.map((d, i) => <path key={i} d={d} />)}<path className="way" d="M100 71H550a174 174 0 0 1 0 348H16" />{beat > 0 && <path key={beat} className="run" pathLength={1} d="M100 71H550a174 174 0 0 1 0 348H16" />}</svg>
-}
 function useBeat() { const [n, set] = useState(0); useEffect(() => onArrival(() => set((x) => x + 1)), []); return n }
 
 function Hero({ db }: { db: Db }) {
@@ -140,7 +136,7 @@ function Reply({ id, db, join, address }: { id: string; db: Db; join: Join; addr
       <div className="exchange">
         <p className="incoming"><small>מרים כותבת אל <bdi dir="ltr">{address}</bdi></small>שלום, אשמח להצטרף לרשימה</p>
         <article className={'replyMail ' + view} aria-label="מייל ההצטרפות">
-          <header><span className="avatar" aria-hidden="true">{db.studio.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span><div><b>{db.studio.name}</b><small>נשלח מיד, בתוך אותה התכתבות</small></div></header>
+          <header><span className="avatar" aria-hidden="true">{ops.initials(db.studio.name)}</span><div><b>{db.studio.name}</b><small>נשלח מיד, בתוך אותה התכתבות</small></div></header>
           {view === 'edit'
             ? <><input className="replySubject" aria-label="שורת הנושא" value={subject} maxLength={LIMITS.subject} aria-invalid={!subject.trim()} onChange={(e) => setSubject(e.target.value)} onBlur={() => save()} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); area.current?.focus() } }} />
               <textarea ref={area} className="replyText" aria-label="תוכן המייל" value={text} maxLength={LIMITS.text} aria-invalid={!text.trim()} onChange={(e) => setText(e.target.value)} onBlur={() => save()} />

@@ -1,0 +1,22 @@
+/* Charts: one hue, thin marks, no grid */
+.trend { margin: 0; min-width: 0; }
+.trend .plot { position: relative; height: 92px; touch-action: pan-y; cursor: crosshair; outline-offset: 6px; border-radius: var(--r-tag); }
+.trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.trend .stroke { fill: none; stroke: var(--pine); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.trend .fill { fill: var(--fill-soft); stroke: none; }
+.trend .dot { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--pine); box-shadow: 0 0 0 3px var(--surface); }
+.trend .cross { position: absolute; inset-block: 0; width: 1px; background: var(--line-control); }
+.trend .read { position: absolute; bottom: calc(100% + 2px); transform: translateX(-50%); white-space: nowrap; font-size: var(--text-12); color: var(--text-muted); }
+.trend .read b { color: var(--text); }
+.trend figcaption { display: flex; justify-content: space-between; margin-top: 6px; font-size: var(--text-12); color: var(--text-muted); }
+.bars { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; height: 112px; padding-top: 24px; border-bottom: 1px solid var(--line-control); }
+.bars button { position: relative; flex: 1 1 0; max-width: 54px; height: 100%; padding: 0; display: flex; flex-direction: column-reverse; justify-content: flex-start; align-items: center; background: none; border-radius: var(--r-tag) var(--r-tag) 0 0; }
+.bars button > i { width: 100%; height: max(3px, calc(var(--h) * 87px)); border-radius: 4px 4px 0 0; background: var(--mint); transition: background var(--t-fast); flex: none; transform-origin: bottom; animation: growUp var(--t-panel) var(--ease) both; }
+.bars button:hover > i { background: var(--line-flow); }
+.bars [aria-current] > i { background: var(--pine); }
+.bars [aria-current]:hover > i { background: var(--pine-hover); }
+.bars button > b { font-size: var(--text-13); line-height: 1.6; font-variant-numeric: tabular-nums; }
+.bars .mean { position: absolute; inset-inline: 0; bottom: calc(var(--h) * 87px); border-top: 1px dashed var(--line-quote); z-index: 1; pointer-events: none; }
+.bars button > small { position: absolute; top: calc(100% + 6px); font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; }
+.bars [aria-current] > small { color: var(--text); font-weight: 700; }
+@keyframes growUp { from { transform: scaleY(0); } }

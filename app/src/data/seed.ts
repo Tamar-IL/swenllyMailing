@@ -53,6 +53,8 @@ function people(now: number): Subscriber[] {
 }
 
 export const FOOT: Block = { type: 'footer', text: 'סטודיו אגוז　·　להסרה השיבו ״הסרה״' }
+/** Studios do not send the same cover every time. */
+const LOOKS: Partial<Block>[] = [{ photo: true }, { photo: false, bg: '#cae6d8', fg: '#003e35' }, { photo: false }, { photo: false, bg: '#edf4ee', fg: '#003e35' }]
 export const mail = (subject: string, title: string, text: string, cta: string): Block[] => [{ type: 'subject', text: subject }, { type: 'cover', text: title, caption: 'EGOZ　/　STUDIO', photo: true }, { type: 'text', text }, { type: 'cta', text: cta }, structuredClone(FOOT)]
 
 type Sent = [title: string, daysAgo: number, audience: string, sent: number, bounced: number, replies: number, removed: number, archived: boolean, content: Block[]]
@@ -77,7 +79,7 @@ export function seed(now = Date.now()): Db {
   const all = people(now)
   const sent: Campaign[] = SENT.map(([title, ago, audience, count, bounced, replies, removed, archived, content], i) => {
     const at = weekday(now, -ago, [10, 9, 11, 9, 12, 9, 18, 9, 8][i])
-    return { id: 'c' + i, title, status: 'sent', archived, audience, at, updated: at, content, results: { sent: count, delivered: count - bounced, bounced, replies, removed, complaints: i === 3 ? 1 : 0 },
+    return { id: 'c' + i, title, status: 'sent', archived, audience, at, updated: at, content: content.map((b) => (b.type === 'cover' ? { ...b, ...LOOKS[i % LOOKS.length] } : b)), results: { sent: count, delivered: count - bounced, bounced, replies, removed, complaints: i === 3 ? 1 : 0 },
       to: all.filter((s) => s.joined < at && (!s.ended || s.ended.at > at) && (audience === 'all' || s.groups.includes(audience))).map((s) => s.id) }
   })
   // The workspace's own mail drafts join the list by docId (see syncDrafts); two of them are already scheduled.

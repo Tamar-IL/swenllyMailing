@@ -201,8 +201,8 @@ own time, and undo is a `PATCH` back.
 **The rule behind all of this: skip a person sooner than send a wrong mail.**
 
 - **An event found by comparing has no time of its own.** A smart group is only looked at while something reads it. When it was not looked at for more than
-  7 days, whoever left it gets a departure of unknown time (dated 1970), and whoever is new in it entered at an unknown time: neither starts anything. Only the first
-  turning on dates people back; after a shorter pause whoever came in is greeted, as in a plain group.
+  7 days, whoever left it gets a departure of unknown time (dated 1970), and whoever is new in it entered at an unknown time: neither starts anything. After
+  a shorter pause whoever came in meanwhile is greeted, as in a plain group.
 - **A mailing that waits holds the list, not the clock.** While a mailing to a smart group is scheduled, or a block of one is shown to it, its members do not
   move. The rule is asked all the same, and whoever it would move is written down with that day (`smart_group_waits`, 0443; `rule_looked_at`). When the mailing has
   gone they are moved with that date: whoever came in during the last 7 days is greeted, and whoever came earlier is not.

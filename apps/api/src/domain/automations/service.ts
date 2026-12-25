@@ -770,12 +770,10 @@ export async function activateAutomation(
     else if (lint.warnings.length > 0 && !input.acknowledgeWarnings) problems.push({ ...at, reason: 'warnings_not_acknowledged', findings: lint.warnings });
   }
   if (problems.length > 0) return refuse({ ok: false, reason: 'steps_refused', problems });
-  // Whoever a smart group's rule already matches is not new: at the first activation they get its own date, and only later dates let
-  // anyone in. Afterwards they are dated like at any other look, so whoever came in during a short pause is greeted and, after a long
-  // one, nobody is (`refresh`). When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
+  // Whoever a smart group's rule already matches is not new: at the first activation they get its own moment, and only later ones let
+  // anyone in. After a short pause whoever came in meanwhile gets this moment too, and is greeted; after a long one nobody is (`refresh`). When a scheduled send holds the group still that cannot be done now, and doing it later would mail them all.
   const from = a.trigger.groupId;
-  const busy = await refreshSmartGroups(tx, tenantId, [...(from === null ? [] : [from]), ...a.exits.flatMap((x) => (x.groupId === null ? [] : [x.groupId]))], input.at,
-    from === null || a.activatedAt !== null ? {} : { joinedAt: { groupId: from, at: input.at } });
+  const busy = await refreshSmartGroups(tx, tenantId, [...(from === null ? [] : [from]), ...a.exits.flatMap((x) => (x.groupId === null ? [] : [x.groupId]))], input.at);
   if (from !== null && busy.has(from)) return refuse({ ok: false, reason: 'trigger_busy' });
 
   // People halfway through: whoever should have left while it was off leaves now, before any of it can go out again; mail

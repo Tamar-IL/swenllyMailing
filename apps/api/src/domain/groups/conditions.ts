@@ -45,7 +45,10 @@ export type Condition =
   | { kind: 'source'; op: 'is' | 'is_not'; value: SourceValue }
   /** Added to the list by that import. Whoever was already on the list when it ran is not. */
   | { kind: 'import'; op: 'from' | 'not_from'; batchId: string }
-  /** `days` is written only when asked for, so that a rule from before it reads and compares as it did. */
+  /**
+   * We sent them the file they asked for; a request that was refused, or still waits, is not one. `days` counts from the
+   * sending, and is written only when asked for, so that a rule from before it reads and compares as it did.
+   */
   | { kind: 'file'; op: 'requested' | 'not_requested'; fileId: string | null; days?: number }
   | { kind: 'file_count'; op: CountOp; count: number; days: number | null }
   /** Confirmed a request made in that form; `null` = in any form. A form that was deleted since keeps its people. */
@@ -55,14 +58,14 @@ export type Condition =
   | { kind: 'field'; op: FieldOp; fieldId: string; value?: string | number | string[] }
   | { kind: 'address'; op: 'contains' | 'not_contains' | 'domain' | 'not_domain'; value: string }
   | { kind: 'name'; op: TextOp | 'empty' | 'not_empty'; value?: string }
-  /** A verified mail to one of our addresses since they joined. Replies to a mailing go to the owner's own mailbox: we do not see them. */
+  /** A verified mail to one of our addresses since they joined, not written by a program for them (`inbound_messages.automated`). Replies to a mailing go to the owner's own mailbox: we do not see them. */
   | { kind: 'wrote'; op: 'within' | 'not_within'; days: number }
   /** No file request and no verified mail to one of our addresses for that long. Opens are not measured, so this is a hint. */
   | { kind: 'activity'; op: 'silent'; days: number }
   /** What the reader answered in the preference mail. `left_out`: they saw the topic and did not choose it. */
   | { kind: 'topic'; op: 'chosen' | 'not_chosen' | 'left_out'; groupId: string }
   | { kind: 'choice'; op: 'paused' | 'not_paused' | 'general_off' | 'general_on' }
-  /** The mailbox refused for the moment (full, or not answering). One that refuses for good leaves the list by itself. */
+  /** Messages a mailbox refused for the moment (full, or not answering), each counted once however often it was tried. One that refuses for good leaves the list by itself. */
   | { kind: 'bounce_count'; op: CountOp; count: number; days: number | null };
 
 const TEXT_OPS = ['is', 'is_not', 'contains', 'not_contains', 'starts', 'not_starts'] as const;
@@ -187,7 +190,7 @@ export const groupsOf = (c: Condition): string[] => (c.kind === 'group' ? [c.gro
 const byAddress = (address: string, from: string, having = ''): string => `s.email IN (SELECT ${address} FROM ${from} GROUP BY ${address}${having && ` HAVING ${having}`})`;
 /** Wrote to one of our addresses. Only mail that passed DMARC, since anyone can put a stranger's address in `From:`, and nothing a program sent for them. */
 const wroteSql = (when: string): string => `s.id IN (SELECT w.id FROM subscribers w JOIN inbound_messages im ON im.tenant_id = w.tenant_id AND im.from_address = w.email
-  WHERE w.tenant_id = $1 AND im.dmarc = 'pass'${when} GROUP BY w.id)`;
+  WHERE w.tenant_id = $1 AND im.dmarc = 'pass' AND NOT im.automated${when} GROUP BY w.id)`;
 
 /**
  * No sign of life since `cutoff`: they joined before it, and since then asked for no file (whatever came of it) and wrote to
@@ -239,8 +242,8 @@ export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string):
       return `${not(c.op === 'is_not')}EXISTS (SELECT 1 FROM import_batches ib WHERE ib.tenant_id = s.tenant_id AND ib.id = s.import_batch_id AND ${way})`;
     }
     case 'import': return `${not(c.op === 'not_from')}coalesce(s.import_batch_id = ${p(c.batchId)}::uuid, false)`;
-    case 'file': return `${not(c.op === 'not_requested')}${byAddress('fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`}${since('fr.created_at', c.days)}`)}`;
-    case 'file_count': return timesOf(c, 'fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${since('fr.created_at', c.days)}`);
+    case 'file': return `${not(c.op === 'not_requested')}${byAddress('fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${c.fileId === null ? '' : ` AND fr.file_id = ${p(c.fileId)}::uuid`}${since('fr.resolved_at', c.days)}`)}`;
+    case 'file_count': return timesOf(c, 'fr.requester_email', `file_requests fr WHERE fr.tenant_id = $1 AND fr.state = 'granted'${since('fr.resolved_at', c.days)}`);
     case 'form': return `${not(c.op === 'not_joined')}EXISTS (SELECT 1 FROM signup_form_submissions fs WHERE fs.tenant_id = s.tenant_id AND fs.subscriber_id = s.id AND fs.state = 'confirmed'${c.formId === null ? '' : ` AND fs.form_id = ${p(c.formId)}::uuid`})`;
     case 'automation': return `${not(c.op === 'not_started')}EXISTS (SELECT 1 FROM automation_runs ar WHERE ar.tenant_id = s.tenant_id AND ar.subscriber_id = s.id AND ar.automation_id = ${p(c.automationId)}::uuid${c.op === 'inside' ? ` AND ar.status = 'active'` : c.op === 'finished' ? ` AND ar.status = 'finished'` : ''})`;
     case 'address': return c.op === 'contains' || c.op === 'not_contains' ? text('s.email::text', c.op, c.value)
@@ -254,7 +257,7 @@ export function conditionSql(c: Condition, at: Date, p: (v: unknown) => string):
       return c.op === 'left_out' ? answer(`${g} = ANY(v.offered) AND NOT ${g} = ANY(v.picked)`) : `${not(c.op === 'not_chosen')}${answer(`${g} = ANY(v.picked)`)}`;
     }
     case 'choice': return c.op === 'paused' || c.op === 'not_paused' ? `${not(c.op === 'not_paused')}${pausedSql('$2::timestamptz')}` : `${not(c.op === 'general_on')}${answer('NOT v.general')}`;
-    case 'bounce_count': return timesOf(c, 'de.email', `delivery_events de WHERE de.tenant_id = $1 AND de.event_type = 'soft_bounce'${since('de.occurred_at', c.days)}`);
+    case 'bounce_count': return timesOf(c, 'de.email', `delivery_events de WHERE de.tenant_id = $1 AND de.event_type = 'soft_bounce'${since('de.occurred_at', c.days)}`, 'DISTINCT coalesce(de.broadcast_recipient_id, de.id)');
     case 'field': {
       const v = c.value;
       const has = (test: string): string => `EXISTS (SELECT 1 FROM subscriber_field_values v WHERE v.tenant_id = s.tenant_id AND v.subscriber_id = s.id AND v.field_id = ${p(c.fieldId)}::uuid${test && ` AND ${test}`})`;

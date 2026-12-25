@@ -31,6 +31,7 @@ import type { Queue } from '../../jobs/queue.ts';
 import type { InboundMailPort, RawRequest } from '../../ports/types.ts';
 import { audit } from '../../domain/audit/log.ts';
 import { raiseAnomaly } from '../../domain/audit/anomalies.ts';
+import { isAutomated } from '../../domain/preferences/parse.ts';
 import { claimNonce, insertInboundMessage } from '../../db/repositories/inbound.ts';
 
 export type InboundWebhookDeps = {
@@ -132,6 +133,7 @@ export function registerInboundWebhook(app: AppServer, deps: InboundWebhookDeps)
       const stored = await insertInboundMessage(tx, message, {
         provider: deps.inboundMail.provider,
         purgeAfter,
+        automated: isAutomated(message.headers, message.from, message.subject),
       });
 
       if (stored.alreadySeen) {

@@ -81,9 +81,9 @@ describe('red team 91: the assistant can be made to misbehave', () => {
       // A stand-in for the provider's context window: the base request (developer message, one owner message) fits, two reads of the draft do not.
       const LIMIT = 27_000;
       const { fake, port } = guardedFake((input) => JSON.stringify(input).length > LIMIT, 'context_too_long');
-      // The history budget sits under that window (here 55,000 estimated tokens; the estimate is UTF-8 bytes + 2,000, tools included: the
-      // ~38 KB prefix plus one excerpt fits, two do not).
-      const deps = depsFor(port, 55_000);
+      // The history budget sits under that window (here 65,000 estimated tokens; the estimate is UTF-8 bytes + 2,000, tools included: the
+      // ~48 KB prefix plus one excerpt fits, two do not).
+      const deps = depsFor(port, 65_000);
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'קראתי את הטיוטה.' });
       assert.equal(await turn(deps, t, 'תקרא את הטיוטה'), 'completed', 'one read fits');
       fake.script.push({ kind: 'tool', name: 'get_draft', args: { id: d.rows[0]!.id } }, { kind: 'text', text: 'שוב.' });

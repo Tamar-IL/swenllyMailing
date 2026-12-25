@@ -202,7 +202,7 @@ describe('a trial account that waits for our approval', () => {
     const ui = mountScreen();
     fireEvent.click(await ui.findByRole('button', { name: 'ייבוא 197 נרשמים' }));
     for (const w of words) await ui.findByText(w);
-    assert.ok(ui.queryByRole('button', { name: /ייבוא 197/ }) === null);
+    await waitFor(() => assert.ok(ui.queryByRole('button', { name: /ייבוא 197/ }) === null));
     assert.equal(log.filter((l) => l.path.endsWith('/commit')).length, 1);
     cleanup();
     installFetch({ '/api/imports/config': () => ({ json: config }), [`/api/imports/${ID}`]: () => ({ json: { ...ready, waitingForApprovalSince: '2026-12-13T12:41:00Z' } }) });

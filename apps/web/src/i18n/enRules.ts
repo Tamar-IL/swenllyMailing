@@ -37,7 +37,7 @@ export const kindGroups = { who: 'Who they are', choice: 'Groups and choices', s
 export const kinds = {
   joined: 'When they joined', source: 'How they joined', import: 'A particular import', form: 'Sign-up form', address: 'Email address', name: 'Name', field: 'Field value',
   group: 'Group membership', topic: 'A topic they chose', choice: 'Breaks and general updates',
-  broadcast: 'A particular campaign', mailed: 'Last send', mail_count: 'How many emails were sent', automation: 'Automation', bounce_count: 'Emails not accepted for now',
+  broadcast: 'A particular campaign', mailed: 'Campaign or automation lately', mail_count: 'How many emails were sent', automation: 'Automation', bounce_count: 'Emails not accepted for now',
   file: 'A file they asked for and received', file_count: 'How often they received files', wrote: 'Wrote to our addresses', activity: 'No sign of life',
 };
 const COUNT_OPS = { at_least: 'At least', at_most: 'At most', exactly: 'Exactly' };
@@ -52,7 +52,7 @@ export const ops = {
   topic: { chosen: 'Chose the topic', not_chosen: 'Did not choose the topic', left_out: 'Answered and left it out' },
   choice: { paused: 'On a break now', not_paused: 'Not on a break', general_off: 'Asked for no general updates', general_on: 'Did not turn off general updates' },
   broadcast: { received: 'Was sent to them', not_received: 'Was not sent to them' },
-  mailed: { within: 'Were sent a campaign or automation email in the last days', not_within: 'Weren’t sent a campaign or automation email in the last days' },
+  mailed: { within: 'Sent in the last days', not_within: 'Not sent in the last days' },
   mail_count: COUNT_OPS, file_count: COUNT_OPS, bounce_count: COUNT_OPS,
   automation: { started: 'Started it', not_started: 'Did not start it', inside: 'Are in it now', finished: 'Finished it' },
   file: { requested: 'Received it', not_requested: 'Did not receive it' },
@@ -74,7 +74,7 @@ export const hints: Record<string, string> = {
   wrote: 'An email to one of the addresses you were given here. Replies to campaigns go straight to your own mailbox, so they are not counted. Neither are automatic replies, or email whose sender can’t be verified.',
   activity: 'Only people who have been on the list all that time. An automatic reply is not a sign of life. We never check who opened an email, so they may well be reading.',
   import: 'Only people this import added to the list. Anyone who was already on it is not included.',
-  mailed: 'Sign-up emails and files they asked for are not counted.', mail_count: 'Campaigns and automation emails. Sign-up emails and files they asked for are not counted.',
+  mailed: 'Campaigns and automation emails. Sign-up emails and files they asked for are not counted.', mail_count: 'Campaigns and automation emails. Sign-up emails and files they asked for are not counted.',
   file: 'A file we sent because they asked for it. A request that was refused or is still waiting is not counted.', file_count: 'Files we sent because they asked for them. A request that was refused or is still waiting is not counted.',
   form: 'Anyone who filled in the form and confirmed by email, including people who were already on the list.',
   bounce_count: 'The mailbox was full or did not answer. Each email counts once, even if a later try was accepted. A mailbox that doesn’t exist leaves the list by itself.',

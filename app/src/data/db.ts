@@ -3,10 +3,11 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from '../ui/overlay'
 import { apply, inverse, type Action } from './actions'
 import { api, ApiError, connected } from './api'
-import { joinByMail } from './ops'
+import { joinByMail, mergeDrafts } from './ops'
 import { seed, STUDIO } from './seed'
 import type { Campaign, Db, Repository } from './types'
 import { revert } from './undo'
+import { brand } from '../workspace/model'
 
 const KEY = 'laiby.demo.v2', MAILS = 'laiby.mails.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
@@ -26,16 +27,18 @@ export const mockRepository: Repository = {
   async save(db) { if (flag() !== 'empty') localStorage.setItem(KEY, JSON.stringify(db)) },
   reset() { localStorage.removeItem(KEY) },
 }
-/** People, groups and join addresses come from the server. Mail drafts still live in this browser until sending is connected. */
+/** Everything comes from the server except drafts: a draft is a conversation in this browser until it is scheduled or sent.
+    What is kept here is which conversation each mail came from. */
 export const apiRepository: Repository = {
   mock: false,
   async load() {
-    const { owner: _, ...people } = await api.state()
-    let campaigns: Campaign[] = []
-    try { campaigns = JSON.parse(localStorage.getItem(MAILS) ?? '[]') as Campaign[] } catch { /* start without drafts */ }
-    return { ...people, campaigns }
+    const { owner, campaigns: there, ...people } = await api.state()
+    brand.name = people.studio.name; brand.mark = '　' + people.studio.name
+    let here: Campaign[] = []
+    try { here = JSON.parse(localStorage.getItem(MAILS) ?? '[]') as Campaign[] } catch { /* start without drafts */ }
+    return { ...people, studio: { ...people.studio, owner }, campaigns: mergeDrafts(there, here) }
   },
-  async save(db) { localStorage.setItem(MAILS, JSON.stringify(db.campaigns)) },
+  async save(db) { localStorage.setItem(MAILS, JSON.stringify(db.campaigns.filter((c) => c.docId != null).map(({ id, title, docId, status, audience, updated, stored }) => ({ id, title, docId, status, audience, updated, stored })))) },
   reset() {},
 }
 const repo = connected ? apiRepository : mockRepository
@@ -117,7 +120,7 @@ if (connected) {
   // Changes made elsewhere, above all people joining by mail. A reload waits until our own changes were stored.
   let stop: (() => void) | undefined, timer = 0
   const refresh = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (waiting) stale = true; else void load(true) }, 120) }
-  listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
+  listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh, (c) => { if (store.db.campaigns.some((x) => x.id === c.id && x.status !== 'draft')) set({ ...store, db: { ...store.db, campaigns: store.db.campaigns.map((x) => (x.id === c.id ? { ...x, ...c } : x)) } }) }); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
 } else {
   // Another tab changed the demo data.
   window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) { const next = JSON.parse(e.newValue) as Db; const before = store.db; set({ ...store, db: next }); noteArrivals(before, next) } else void load() })

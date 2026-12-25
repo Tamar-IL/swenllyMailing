@@ -26,6 +26,16 @@ export function slotError(d: Date, now = new Date()) {
   if (d.getTime() < now.getTime() - 6e4) return 'השעה הזאת כבר עברה'
 }
 
+/** A send that was stopped by a closed day goes on at 8:00 on the next open one. Undefined while sending is open. */
+export function resumesAt(now: Date): Date | undefined {
+  const w = wall(now), before = new Date(w); before.setDate(w.getDate() - 1)
+  const early = w.getHours() < 8 && !!dayClosed(before)
+  if (!early && !slotError(now, now)) return
+  const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + (early && !dayClosed(w) ? 0 : 1), 8)
+  while (dayClosed(d)) d.setDate(d.getDate() + 1)
+  return instant(d)
+}
+
 const DAY = 864e5, dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 const DAY_MONTH = new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'long' }), DAY_MONTH_YEAR = new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'long', year: 'numeric' })
 /** Short relative date for lists: "היום, 10:20", "אתמול, 9:00", "23 בדצמבר", and the year when it differs. */

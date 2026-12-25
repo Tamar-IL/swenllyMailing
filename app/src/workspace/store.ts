@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
 import { cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
+import { connected } from '../data/api'
 import * as dialogs from './dialogs'
 
 type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
@@ -20,8 +21,10 @@ export const ws = {
   target: null as Block | null, updated: -1, job: null as Job | null, doneMsg: -1, fresh: false, slash: -1, n: 0,
 }
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) || 'null') as T } catch { return null } }
-ws.data = read<Doc[]>(KEY) ?? SAMPLES.map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
-ws.seq = Math.max(9, ...ws.data.map((d) => d.id)) + 1
+ws.data = read<Doc[]>(KEY) ?? (connected ? [] : SAMPLES).map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
+// A number is never used again, even after its conversation was deleted: a sent mail may still point to it.
+const used = [...(read<{ docId?: number }[]>('laiby.mails.v1') ?? []), ...(read<{ campaigns?: { docId?: number }[] }>('laiby.demo.v2')?.campaigns ?? [])].map((c) => c.docId ?? 0)
+ws.seq = Math.max(9, ...ws.data.map((d) => d.id), ...used) + 1
 ws.savedItems = read<Favorite[]>(FAV) ?? []
 
 const listeners = new Set<() => void>()

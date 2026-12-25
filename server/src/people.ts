@@ -3,9 +3,11 @@ import type { Action } from '../../app/src/data/actions.ts'
 import { addressError, clean } from '../../app/src/data/email.ts'
 import { cleanSlug, defaultJoin, localPart, replyError, slugError } from '../../app/src/data/join.ts'
 import type { Q, Row } from './db.ts'
-import { join, studio, welcome } from './inbound.ts'
+import { campaigns, isStep, loseGroup, plan } from './campaigns.ts'
+import { join, welcome } from './inbound.ts'
+import { Problem, studio, type Day } from './studio.ts'
+export { Problem }
 
-export class Problem extends Error { status: number; constructor(message: string, status = 422) { super(message); this.status = status } }
 const iso = (d: Date) => d.toISOString()
 
 export async function state(q: Q, tenant: string, domain: string) {
@@ -18,7 +20,7 @@ export async function state(q: Q, tenant: string, domain: string) {
     return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '' } } : {}) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  return { owner: s.owner, studio: { name: s.name, handle: s.handle, domain, join: joins.get('all') }, groups: groups.map((g) => ({ ...g, join: joins.get(g.id) })), subscribers, held }
+  return { owner: s.owner, studio: { name: s.name, handle: s.handle, domain, join: joins.get('all') }, groups: groups.map((g) => ({ ...g, join: joins.get(g.id) })), subscribers, held, campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */
@@ -44,8 +46,9 @@ async function reserve(q: Q, tenant: string, handle: string, g: string, raw: unk
   return slug
 }
 
-export async function perform(q: Q, d: { tenant: string; domain: string; now: Date }, a: Action): Promise<void> {
+export async function perform(q: Q, d: Day, a: Action): Promise<void> {
   const { tenant, now } = d
+  if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'owner', $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a))])
   switch (a.do) {
     case 'add': {
       const email = clean(text(a.email, 300)), bad = addressError(email), groups = ids(a.groups, 100)
@@ -84,7 +87,7 @@ export async function perform(q: Q, d: { tenant: string; domain: string; now: Da
       break
     }
     case 'renameGroup': { const g = await group(q, a.id); await q('update groups set name = $2 where id = $1', [g, await groupName(q, a.name, g)]); break }
-    case 'deleteGroup': await q('update groups set deleted_at = $2 where id = $1 and deleted_at is null', [id(a.id), now]); break
+    case 'deleteGroup': await q('update groups set deleted_at = $2 where id = $1 and deleted_at is null', [id(a.id), now]); await loseGroup(q, a.id, now); break
     case 'restoreGroup': { const g = id(a.id), [was] = await q('select name from groups where id = $1 and deleted_at > $2', [g, new Date(now.getTime() - 36e5)]); if (was) { await groupName(q, was.name, g); await q('update groups set deleted_at = null where id = $1', [g]) } break }
     case 'join': {
       const g = a.group === 'all' ? 'all' : await group(q, a.group), [was] = await q('select slug, subject, body from joins where audience = $1', [g]), set = a.set ?? {}

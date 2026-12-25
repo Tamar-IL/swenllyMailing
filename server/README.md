@@ -1,6 +1,6 @@
 # Laiby server
 
-People join by mailing an address, get one reply, and appear on the owner's screen at once. Node 22 runs the TypeScript directly; there is no build step.
+People join by mailing an address, get one reply, and appear on the owner's screen at once. Campaigns are planned, sent and counted here. Node 22 runs the TypeScript directly; there is no build step.
 
 ## Try it on your computer
 
@@ -20,10 +20,10 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 |---|---|
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
 | `MAIL_DOMAIN` | The domain of all join addresses |
-| `PUBLIC_URL` | The address of the site, `https://…` |
+| `PUBLIC_URL` | The address of the site, `https://…`. Pictures in mail are loaded from it |
 | `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
 | `BREVO_KEY` | Brevo API key, for sending |
-| `BREVO_HOOK_TOKEN` | A long random word that Brevo sends back with bounce reports |
+| `BREVO_HOOK_TOKEN` | A long random word that Brevo sends back with delivery reports |
 | `PROXIES` | How many proxies stand in front of the server, usually `1`. Needed for a fair sign-in limit |
 | `PORT` | Default 8787 |
 
@@ -32,7 +32,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 Not yet tried with live accounts.
 
 1. **Receiving (Mailgun):** point the domain's MX records to Mailgun. Create a route that matches every recipient at the domain and forwards to `<PUBLIC_URL>/hooks/mail/mime`. The address must end in `mime`, so that the raw message arrives and its signature can be checked.
-2. **Sending (Brevo):** verify the same domain, with its SPF, DKIM and DMARC records. Add a webhook for hard bounces, invalid addresses and complaints to `<PUBLIC_URL>/hooks/brevo`, with bearer token `BREVO_HOOK_TOKEN`.
+2. **Sending (Brevo):** verify the same domain, with its SPF, DKIM and DMARC records. Add a webhook for delivered, soft and hard bounces, invalid addresses, blocked, errors and complaints to `<PUBLIC_URL>/hooks/brevo`, with bearer token `BREVO_HOOK_TOKEN`. Without the reports, sent mail stays "בדרך" on the screen.
 3. Run **one** server process: live updates and the sign-in limit are kept in its memory. The mail queue itself is safe with several.
 
 ## What happens to a mail
@@ -49,15 +49,32 @@ Not yet tried with live accounts.
 
 **Accepted risk:** a forged "הסרה" can remove a person. The other choice is to keep mailing someone who asked to stop. The record says when the sender was not verified.
 
+## How a campaign is sent
+
+1. The owner approves the mail; the content is checked and stored as it is. Drafts stay in the browser until then.
+2. At its time, the recipients are written down, one row per person. That row is why nobody gets the same mail twice.
+3. Mail goes out 25 at a time. Before each batch the calendar and each person's status are read again. At 14:00 before Shabbat or a festival the send stops, and goes on at 8:00 on the next open day.
+4. A mail that could not start within an hour of its time returns to draft, and the owner is told by mail.
+
+| Trouble | What happens |
+|---|---|
+| No answer from Brevo, or a crash | Tried again with the same key for 25 minutes. Brevo refuses a second copy with that key. After that it is counted as not delivered, unless a report says otherwise |
+| Brevo is unreachable, too busy or out of credit | Everything waits and goes on by itself, for up to five days |
+| Address refused | Counted as not delivered; the others go on |
+| Hard bounce or complaint | The person is blocked |
+
+Every mail ends with the unsubscribe line, which cannot be hidden or restyled. Decorative images are not sent; the owner's own pictures are made lighter, stored here and shown to whoever has their random address.
+
 ## Files
 
-`inbound.ts` receiving and joining · `people.ts` what the owner sees and does · `mail.ts` building, queue, Brevo · `http.ts` web, sign-in, live updates · `schema.sql` tables; PostgreSQL itself keeps studios apart
+`campaigns.ts` planning, sending, counting · `render.ts` blocks to mail · `media.ts` pictures · `inbound.ts` receiving and joining · `people.ts` what the owner sees and does · `mail.ts` building, queue, Brevo · `http.ts` web, sign-in, live updates · `schema.sql` tables; PostgreSQL itself keeps studios apart
 
 ## Checks
 
 ```bash
 npm run check
 node scripts/e2e.cjs
+node scripts/e2e-campaigns.cjs
 ```
 
 `TEST_DATABASE_URL=postgres://…` runs the tests on a real PostgreSQL. **It empties that database.**

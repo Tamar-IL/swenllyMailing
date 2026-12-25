@@ -5,22 +5,20 @@ import PostalMime, { addressParser } from 'postal-mime'
 import { addressError, clean } from '../../app/src/data/email.ts'
 import { ownText, safeName, wantsOut } from '../../app/src/data/join.ts'
 import type { Database, Q } from './db.ts'
+import { credit } from './campaigns.ts'
 import { enqueue, toOwner, toSubscriber } from './mail.ts'
+import { studio } from './studio.ts'
+import { words } from './words.ts'
+export { words }
 
 export type Resolver = (name: string, type: string) => Promise<any>
-export type Deps = { db: Database; domain: string; resolver?: Resolver; now?: () => Date; changed?: (tenant: string) => void }
+export type Deps = { db: Database; domain: string; resolver?: Resolver; now?: () => Date; changed?: (tenant: string) => void; base?: string }
 export type Outcome = 'joined' | 'returned' | 'grouped' | 'forwarded' | 'removed' | 'held' | 'ignored' | 'repeat' | 'unknown'
 export const REASONS = { sender: 'לא ניתן לאמת שהמייל נשלח מהכתובת הזאת', hidden: 'כתובת ההצטרפות לא הופיעה בשורת הנמענים', old: 'המייל נחתם לפני יותר מיומיים', left: 'הכתובת הוסרה בעבר, ולא ניתן לאמת את הנמען של המייל', flood: 'הגיעו פניות רבות בזמן קצר' }
-const LIMIT = { sender: 5, unverified: 200, tenant: 300, forward: 50 }
+const LIMIT = { sender: 5, unverified: 200, tenant: 300, forward: 500 }
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex').slice(0, 40)
-type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; doubled: boolean }
-/** HTML to words. Every step is linear: this runs on mail from anyone, before anything is verified. */
-export function words(html: string) {
-  let s = html.slice(0, 200_000)
-  for (const tag of ['style', 'script']) { const low = s.toLowerCase(); let out = '', at = 0; for (;;) { const a = low.indexOf('<' + tag, at); if (a < 0) { out += s.slice(at); break } out += s.slice(at, a); const b = low.indexOf(`</${tag}`, a); if (b < 0) break; at = b } s = out }
-  return s.replace(/<(br|\/p|\/div)[^<>]*>/gi, '\n').replace(/<[^<>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
-}
+type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; answers?: string; doubled: boolean }
 const SINGLE = ['from', 'to', 'cc', 'subject', 'message-id', 'date', 'content-type']
 export async function read(mime: Buffer): Promise<Letter | undefined> {
   const m = await PostalMime.parse(mime), head = (k: string) => m.headers.filter((h) => h.key === k).map((h) => h.value.toLowerCase())
@@ -31,7 +29,7 @@ export async function read(mime: Buffer): Promise<Letter | undefined> {
   const plain = (m.text ?? words(m.html ?? '')).slice(0, 50_000), list = (l: typeof m.to) => (l ?? []).slice(0, 200).flatMap((a) => ('address' in a && a.address ? [a.address] : ((a as { group?: { address?: string }[] }).group ?? []).map((x) => x.address ?? ''))).map((a) => a.toLowerCase())
   const auto = head('auto-submitted')[0], automatic = (!!auto && !auto.startsWith('no')) || head('precedence').some((v) => /bulk|junk|list|auto_reply/.test(v)) || head('x-autoreply').length > 0 || head('x-autorespond').length > 0 || head('list-id').length > 0 || head('content-type').some((v) => v.startsWith('multipart/report')) || /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([+._-].*)?@/.test(from)
   return { from, name: safeName((m.from.name ?? '').slice(0, 200)), subject: (m.subject ?? '').slice(0, 500), text: plain, messageId: /^<[^<>\s]{3,250}>$/.test(m.messageId ?? '') ? m.messageId : undefined, id: 'u' + sha(m.messageId ? from + m.messageId : mime),
-    to: list(m.to), cc: list(m.cc), automatic, answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1) }
+    to: list(m.to), cc: list(m.cc), automatic, answers: /<[^<>\s]{3,250}>/.exec(m.inReplyTo ?? '')?.[0], answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1) }
 }
 
 /** What a passing signature proves: who wrote it, when, which lines it covers, and a fingerprint nobody can change. */
@@ -50,7 +48,6 @@ export async function verified(mime: Buffer, m: Pick<Letter, 'from' | 'doubled'>
   }
 }
 
-export async function studio(q: Q, tenant: string, domain: string) { const [t] = await q('select id, name, handle, owner_email from tenants where id = $1', [tenant]); return { id: t.id as string, name: t.name as string, handle: t.handle as string, owner: t.owner_email as string, domain } }
 /** Queues the reply the owner wrote for this address. */
 export async function welcome(q: Q, d: { tenant: string; domain: string; now: Date }, audience: string, person: { id?: string; email: string; name: string }, messageId?: string, kind = 'welcome') {
   const s = await studio(q, d.tenant, d.domain), [j] = await q('select slug, subject, body from joins where audience = $1', [audience])
@@ -87,7 +84,11 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
   const id = sha((proof?.id ?? m.id) + audience)
 
   const outcome = await db.tenant(tenant, async (q): Promise<Outcome> => {
-    if (leaving && !(await q("select 1 from subscribers where email = $1 and status = 'active'", [m.from])).length) return 'ignored'
+    if (leaving && !(await q("select 1 from subscribers where email = $1 and status = 'active'", [m.from])).length) {
+      // Already taken off by the owner: now it is the person's own wish too, and undo cannot bring them back.
+      if (!m.automatic) await q("update subscribers set ended_by = 'person', ended_reason = 'ביקשו הסרה במייל' where email = $1 and status = 'removed' and ended_by = 'owner'", [m.from])
+      return 'ignored'
+    }
     // Mail nobody vouches for is counted apart, so a forger can neither use up a real person's share nor fill the studio's records.
     if (!proof && !leaving) { const [n] = await q('select count(*)::int as n, count(*) filter (where sender = $1)::int as mine from inbound where not verified and at > $2', [m.from, new Date(now.getTime() - 864e5)]); if (n.mine >= LIMIT.sender || n.n >= LIMIT.unverified) return 'ignored' }
     const seen = await q("insert into inbound (tenant_id, id, at, sender, name, audience, body, outcome, verified) values ($1, $2, $3, $4, $5, $6, $7, 'new', $8) on conflict do nothing returning 1", [tenant, id, now, m.from, m.name, audience, said, !!proof])
@@ -96,6 +97,7 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
     // Leaving is honoured even when the sender cannot be verified: the worst a forger achieves is less mail.
     if (leaving) {
       const gone = m.automatic ? [] : await q("update subscribers set status = 'removed', ended_at = $2, ended_by = 'person', ended_reason = $3 where email = $1 and status = 'active' returning id", [m.from, now, proof ? 'ביקשו הסרה במייל' : 'ביקשו הסרה במייל. לא ניתן היה לאמת את השולח'])
+      if (gone.length) await credit(q, gone[0].id, 'left_at', m.answers, now)
       return end(gone.length ? 'removed' : 'ignored')
     }
     if (m.automatic) return end('ignored', 'automatic mail')
@@ -112,6 +114,7 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
     // Someone who left and then answers one of our mails ("thank you") is talking, not joining. Only a new mail brings them back.
     if (!(past && m.answer)) { const how = await join(q, d, { id, email: m.from, name: m.name, audience, text: said, messageId: m.messageId }); if (how !== 'known') return end(how) }
     // A message to the studio. The owner gets it and can answer the person directly.
+    if (m.answer) { const [p] = await q('select id from subscribers where email = $1', [m.from]); if (p) await credit(q, p.id, 'replied_at', m.answers, now) }
     const [passed] = await q("select count(*)::int as n from inbound where outcome = 'forwarded' and at > $1", [new Date(now.getTime() - 864e5)])
     if (passed.n >= LIMIT.forward) return end('ignored', 'too many forwarded')
     const s = await studio(q, tenant, domain)
@@ -120,18 +123,6 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
   })
   if (outcome !== 'repeat' && outcome !== 'ignored') deps.changed?.(tenant)
   return outcome
-}
-
-/** The provider reports that an address does not exist, or that a mail was marked as spam. Either way, nothing more is sent to it. */
-export async function delivery(deps: Deps, e: { id: string; email: string; kind: 'bounce' | 'spam' }) {
-  const now = deps.now?.() ?? new Date(), [m] = await deps.db.system((q) => q("select tenant_id, subscriber_id from outbox where provider_id = $1 and mail->>'to' = $2 and subscriber_id is not null", [e.id, clean(e.email)]))
-  if (!m) return false
-  await deps.db.tenant(m.tenant_id, async (q) => {
-    await q("update subscribers set status = 'blocked', ended_at = $2, ended_by = 'provider', ended_reason = $3 where id = $1 and status = 'active'", [m.subscriber_id, now, e.kind === 'spam' ? 'הדיוור סומן כדואר זבל' : 'הכתובת אינה קיימת'])
-    await audit(q, m.tenant_id, e.kind, { subscriber: m.subscriber_id }, now)
-  })
-  deps.changed?.(m.tenant_id)
-  return true
 }
 
 /** The words of a mail are kept only while they are needed; the consent record has its own copy. */

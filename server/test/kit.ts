@@ -21,9 +21,11 @@ export async function letter(o: { from?: string; name?: string; to?: string; sub
   const s = await dkimSign(Buffer.from(mime), { canonicalization: 'relaxed/relaxed', algorithm: 'rsa-sha256', signTime: o.at ?? new Date(), ...(o.covers ? { headerList: o.covers.split(':') } : {}), signatureData: [{ signingDomain: o.sign ?? from.split('@')[1], selector: 'k1', privateKey }] } as any)
   return Buffer.from(s.signatures + mime)
 }
+/** One database for the whole file, emptied before every test: starting one takes over a second. */
+let shared: ReturnType<typeof openDatabase> | undefined
 export async function setup() {
-  const db = await openDatabase(process.env.TEST_DATABASE_URL)
-  if (process.env.TEST_DATABASE_URL) await db.system((q) => q('truncate tenants, login_codes, outbox cascade'))
+  const db = { ...(await (shared ??= openDatabase(process.env.TEST_DATABASE_URL))), close: async () => {} }
+  await db.system((q) => q('truncate tenants, login_codes, outbox cascade'))
   const tenant = await db.system((q) => createStudio(q, { name: 'סטודיו אגוז', handle: 'egoz', owner: 'owner@studio.example' }))
   const sent: Mail[] = [], provider = async (m: Mail) => { sent.push(m); return 'p' + sent.length }
   return { db, tenant, sent, provider, deps: { db, domain: DOMAIN, resolver } }

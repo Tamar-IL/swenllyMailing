@@ -2,6 +2,10 @@ import { useRef, useState } from 'react'
 import { Button, Icon, IconButton } from '../ui/core'
 import { Select, Switch, Tabs } from '../ui/controls'
 import { closeDialog, copyString, openDialog, toast } from '../ui/overlay'
+import { connected } from '../data/api'
+import { contentError } from '../data/campaign'
+import { liveContent, withPictures } from '../data/content'
+import { send, useData } from '../data/db'
 import { BlockView } from './Blocks'
 import { kindIcon, labelFor, NAMES, readImage, SAMPLES, type Block, type Doc } from './model'
 import { blocks, build, change, checkpoint, copyFavorite, edit, emit, openChat, restoreVersion, save, start, storeItems, targetChange, targetOptions, versionBlocks, ws, setBlock } from './store'
@@ -91,16 +95,23 @@ export function historyOpen() {
 /* Test send. Only addresses already verified on the account are offered. */
 const ADDRESSES = [{ id: 'owner', address: 'tamar@example.com', verified: true }, { id: 'team', address: 'studio@example.com', verified: true }]
 function TestSend() {
-  const verified = ADDRESSES.filter((a) => a.verified), [to, setTo] = useState(''), [done, setDone] = useState(false), pick = verified.find((a) => a.id === to)
+  const owner = useData().db.studio.owner, verified = connected ? (owner ? [{ id: 'owner', address: owner }] : []) : ADDRESSES.filter((a) => a.verified), [to, setTo] = useState(connected ? 'owner' : ''), [done, setDone] = useState(false), pick = verified.find((a) => a.id === to)
+  /** With a server the mail really goes out, to the owner only. */
+  const go = () => {
+    if (!connected) return setDone(true)
+    const doc = ws.current!, c = { id: '', title: doc.title, docId: doc.id, status: 'draft', audience: 'all', updated: '' } as const, content = liveContent(c), why = contentError(content)
+    if (why) return toast(why)
+    setDone(true); withPictures(content, c, (ready) => void send({ do: 'try', content: ready }).then((ok) => { if (ok) toast('הטסט בדרך לתיבת המייל') ; else setDone(false) }), (e) => { setDone(false); toast(e) })
+  }
   return (
     <div className="testbox">
-      <small>הדגמה בלבד · לא יישלח מייל בפועל</small>
+      {!connected && <small>הדגמה בלבד · לא יישלח מייל בפועל</small>}
       <label htmlFor="toTest">כתובת מאומתת בחשבון</label>
       <Select id="toTest" value={to} onChange={setTo} placeholder="בחרי כתובת מאומתת" disabled={done || !verified.length} ltr options={verified.map((a) => ({ value: a.id, label: a.address }))} />
       <small>ניתן לשלוח טסט רק לכתובת שכבר אומתה בחשבון.</small>
       <div className="vActions">
-        <small id="testNote" role="status">{!verified.length ? 'אין כתובות מאומתות בחשבון. יש לאמת כתובת לפני שליחת טסט.' : done ? `הבדיקה הסתיימה עבור ${pick!.address}. לא נשלח מייל בפועל.` : ''}</small>
-        <Button cls="dark" id="sendTest" disabled={!pick || done} onClick={() => setDone(true)}>{done ? 'נבדק בהדגמה' : 'שליחת טסט'}</Button>
+        <small id="testNote" role="status">{!verified.length ? 'אין כתובות מאומתות בחשבון. יש לאמת כתובת לפני שליחת טסט.' : done && !connected ? `הבדיקה הסתיימה עבור ${pick!.address}. לא נשלח מייל בפועל.` : ''}</small>
+        <Button cls="dark" id="sendTest" disabled={!pick || done} onClick={go}>{done ? (connected ? 'נשלח' : 'נבדק בהדגמה') : 'שליחת טסט'}</Button>
       </div>
     </div>
   )

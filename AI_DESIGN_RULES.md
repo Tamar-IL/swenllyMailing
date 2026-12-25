@@ -43,7 +43,8 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 - The detail view shows the person's words or the stated source, and when.
 - Every mail carries the line that tells people how to leave. If it was deleted, it is added back.
 - A missed send waits for the owner. It never goes out late by itself.
-- No sending on Shabbat or festivals, or from 14:00 the day before.
+- No sending on Shabbat or festivals, or from 14:00 the day before. A send in progress stops and goes on at 8:00 on the next open day.
+- Rules about content, time and audience live in `app/src/data/campaign.ts` and `calendar.ts`, shared with the server. Change them there, never in one place only.
 
 ## Copy
 

@@ -2,9 +2,19 @@
     with a server it is also sent there, where the same rules are checked again before anything is stored. */
 import * as ops from './ops'
 import type { Join } from './join'
-import type { Db } from './types'
+import type { Block } from '../workspace/block'
+import type { Campaign, Db } from './types'
 
+/** `content` is what the owner approved, frozen at that moment. `try` sends it to the owner only. */
+export type CampaignAction =
+  | { do: 'plan'; id: string; title: string; audience: string; at: string; content: Block[] }
+  | { do: 'send'; id: string; title: string; audience: string; content: Block[] }
+  | { do: 'content'; id: string; title: string; content: Block[] }
+  | { do: 'unplan' | 'discard'; id: string }
+  | { do: 'archive'; id: string; on: boolean }
+  | { do: 'try'; content: Block[] }
 export type Action =
+  | CampaignAction
   | { do: 'add'; id: string; email: string; name: string; groups: string[] }
   | { do: 'rename'; id: string; name: string }
   | { do: 'address'; id: string; email: string }
@@ -18,6 +28,8 @@ export type Action =
   | { do: 'import'; people: { id: string; email: string; name: string }[]; group: string; source: string; at: string }
   | { do: 'test'; group: string }
 
+/** The rules answer with the same data when a mail has moved on since the screen was drawn. */
+const moved = (db: Db, next: Db) => (next === db ? { error: 'מצב הדיוור השתנה, והפעולה לא בוצעה' } : next)
 export function apply(db: Db, a: Action): Db | { error: string } {
   switch (a.do) {
     case 'add': { const r = ops.addSubscriber(db, a); return 'error' in r ? r : r.db }
@@ -31,21 +43,32 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'join': return ops.setJoin(db, a.group, a.set)
     case 'admit': return ops.admit(db, a.id)
     case 'dismiss': return ops.dismissHeld(db, a.id)
+    case 'plan': { const bad = ops.sendError(db, a.audience, a.content, new Date(a.at)); return bad ? { error: bad } : moved(db, ops.schedule(db, a.id, new Date(a.at), a.audience, a.content)) }
+    case 'send': { const bad = ops.sendError(db, a.audience, a.content); return bad ? { error: bad } : moved(db, ops.beginSend(db, a.id, a.audience, a.content)) }
+    case 'content': { const bad = ops.contentError(a.content); return bad ? { error: bad } : moved(db, ops.updateContent(db, a.id, a.content)) }
+    case 'unplan': return moved(db, ops.unschedule(db, a.id))
+    case 'discard': return ops.removeCampaign(db, a.id)
+    case 'archive': return ops.archive(db, a.id, a.on)
     default: return db // imports are applied by importBatch; the rest happens on the server only
   }
 }
 
+const again = (c?: Campaign): Action[] => (c?.status === 'scheduled' && c.content ? [{ do: 'plan', id: c.id, title: c.title, audience: c.audience, at: c.at!, content: c.content }] : [])
 /** What to ask the server for when the owner presses undo. Computed from the state before the change. */
 export function inverse(db: Db, a: Action): Action[] {
-  const s = 'id' in a ? db.subscribers.find((x) => x.id === a.id) : undefined, g = 'id' in a ? db.groups.find((x) => x.id === a.id) : undefined
+  const c = 'id' in a ? db.campaigns.find((x) => x.id === a.id) : undefined, s = 'id' in a ? db.subscribers.find((x) => x.id === a.id) : undefined, g = 'id' in a ? db.groups.find((x) => x.id === a.id) : undefined
   switch (a.do) {
     case 'rename': return s ? [{ ...a, name: s.name }] : []
     case 'address': return s ? [{ ...a, email: s.email }] : []
     case 'group': { const set = new Set(a.ids), ids = db.subscribers.filter((x) => set.has(x.id) && x.groups.includes(a.group) !== a.on).map((x) => x.id); return ids.length ? [{ ...a, ids, on: !a.on }] : [] }
     case 'remove': { const set = new Set(a.ids); return [{ do: 'restore', ids: db.subscribers.filter((x) => set.has(x.id) && x.status === 'active').map((x) => x.id) }] }
     case 'renameGroup': return g ? [{ ...a, name: g.name }] : []
-    case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }]
+    case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }, ...db.campaigns.filter((x) => x.audience === a.id).flatMap(again)]
     case 'join': { const was = ops.joinOf(db, a.group); return was ? [{ ...a, set: Object.fromEntries(Object.keys(a.set).map((k) => [k, was[k as keyof Join]])) }] : [] }
+    case 'plan': return c?.status === 'scheduled' ? again(c) : [{ do: 'unplan', id: a.id }]
+    case 'unplan': return again(c)
+    case 'content': return c?.content ? [{ ...a, title: c.title, content: c.content }] : []
+    case 'archive': return [{ ...a, on: !a.on }]
     default: return []
   }
 }

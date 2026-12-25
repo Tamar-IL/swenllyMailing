@@ -2,10 +2,12 @@
 import { EXIT, fill } from '../../app/src/data/join.ts'
 import type { Database, Q } from './db.ts'
 
-export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string> }
+export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string>; /** The same key means the same mail: the provider refuses a second copy and names it in its reports. */ key?: string }
 /** Sends one mail and returns the provider's id for it. `Refused` means that trying again cannot help. */
 export type Provider = (m: Mail) => Promise<string>
 export class Refused extends Error {}
+/** The provider took nothing: no connection, no credit, or too fast. Safe to try again later. */
+export class Busy extends Error {}
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim()
@@ -29,7 +31,7 @@ const TRIES = 6, LEASE = 2 * 6e4
 /** Sends what is due. A row is claimed before the provider is called, so two workers never take the same one.
     If the process dies during a send, the row is tried again after the lease: a rare second copy is better than a lost reply. */
 export async function flush(db: Database, send: Provider, now = new Date()): Promise<number> {
-  const due = await db.system((q) => q(`update outbox set status = 'sending', tries = tries + 1, next_at = $2 where id in (select id from outbox where status in ('queued', 'sending') and next_at <= $1 order by id limit 20 for update skip locked) returning id, tenant_id, subscriber_id, kind, mail, tries`, [now, new Date(now.getTime() + LEASE)]))
+  const due = await db.system((q) => q(`with due as materialized (select id as this from outbox where status in ('queued', 'sending') and next_at <= $1 order by id limit 20 for update skip locked) update outbox set status = 'sending', tries = tries + 1, next_at = $2 from due where id = this returning id, tenant_id, subscriber_id, kind, mail, tries`, [now, new Date(now.getTime() + LEASE)]))
   await Promise.all(due.map(async (m) => {
     const done = (status: string, extra: { id?: string; error?: string; at?: Date } = {}) => db.system((q) => q('update outbox set status = $2, provider_id = $3, error = $4, next_at = coalesce($5, next_at) where id = $1', [m.id, status, extra.id ?? null, extra.error ?? null, extra.at ?? null]))
     // Someone who left between the queue and the send gets nothing.
@@ -43,12 +45,15 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
   return due.length
 }
 
+const OFFLINE = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
 export const brevo = (key: string): Provider => async (m) => {
   const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ sender: m.from, to: [{ email: m.to }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, headers: m.headers }) })
+    body: JSON.stringify({ sender: m.from, to: [{ email: m.to }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, headers: { ...m.headers, ...(m.key ? { idempotencyKey: m.key } : {}) }, ...(m.key ? { tags: [m.key] } : {}) }) })
+    .catch((e) => { const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code; throw OFFLINE.includes(code) ? new Busy(`Brevo cannot be reached: ${code}`) : e })
   if (r.ok) return ((await r.json()) as { messageId: string }).messageId
-  const why = `Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`
-  throw r.status >= 400 && r.status < 500 && ![401, 402, 403, 408, 429].includes(r.status) ? new Refused(why) : new Error(why)
+  const said = (await r.text()).slice(0, 200), why = `Brevo ${r.status}: ${said}`
+  if (m.key && said.includes('duplicate_parameter')) return '' // an earlier try did arrive
+  throw [401, 402, 403, 429].includes(r.status) ? new Busy(why) : r.status >= 400 && r.status < 500 && r.status !== 408 ? new Refused(why) : new Error(why)
 }
 /** For development: prints the mail instead of sending it. */
 export const printer: Provider = async (m) => { console.log(`\n--- mail to ${m.to} (not sent) ---\n${m.subject}\n\n${m.text}\n---`); return 'printed-' + Date.now() }

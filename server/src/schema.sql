@@ -44,10 +44,29 @@ create table if not exists outbox (
 create index if not exists outbox_due on outbox (next_at) where status in ('queued', 'sending');
 create index if not exists outbox_provider on outbox (provider_id) where provider_id is not null;
 
+-- A mail to many people. content is what the owner approved; it never changes once the send starts. results is counted from deliveries, again whenever dirty is set.
+create table if not exists campaigns (
+  tenant_id text not null references tenants on delete cascade, id text not null, title text not null, status text not null check (status in ('draft', 'scheduled', 'sending', 'sent')),
+  archived boolean not null default false, audience text not null, audience_name text, subject text not null, content jsonb not null, at timestamptz, missed timestamptz,
+  updated_at timestamptz not null, results jsonb, dirty boolean not null default false, primary key (tenant_id, id), check (status = 'draft' or at is not null));
+create index if not exists campaigns_due on campaigns (at) where status in ('scheduled', 'sending');
+create index if not exists campaigns_dirty on campaigns (tenant_id, id) where dirty;
+-- The send log: one row per person and campaign, so nobody can get the same mail twice. key goes to the provider with every try and comes back with every report.
+create table if not exists deliveries (
+  tenant_id text not null, campaign_id text not null, subscriber_id text not null, key uuid not null default gen_random_uuid() unique, email text not null default '',
+  status text not null default 'queued' check (status in ('queued', 'sending', 'sent', 'delivered', 'bounced', 'failed', 'cancelled')),
+  -- unsure: an earlier try may have gone out, so its key must stay.
+  tries int not null default 0, next_at timestamptz not null, first_at timestamptz, unsure boolean not null default false, sent_at timestamptz, provider_id text, error text, replied_at timestamptz, left_at timestamptz, spam_at timestamptz,
+  primary key (tenant_id, campaign_id, subscriber_id), foreign key (tenant_id, campaign_id) references campaigns on delete cascade, foreign key (tenant_id, subscriber_id) references subscribers on delete cascade);
+create index if not exists deliveries_due on deliveries (tenant_id, campaign_id, next_at) where status in ('queued', 'sending');
+create index if not exists deliveries_person on deliveries (tenant_id, subscriber_id, sent_at desc);
+-- Pictures inside mail. The id is random, because anyone who has it can see the picture.
+create table if not exists media (id text primary key, tenant_id text not null references tenants on delete cascade, hash text not null, type text not null, bytes bytea not null, created_at timestamptz not null, unique (tenant_id, hash));
+
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -58,5 +77,6 @@ drop policy if exists own on tenants;
 create policy own on tenants to laiby_app using (id = current_setting('app.tenant', true));
 grant usage on schema public to laiby_app;
 grant select on tenants to laiby_app;
-grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound to laiby_app;
-grant select, insert on consents, audit, outbox to laiby_app;
+grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns to laiby_app;
+grant select, insert, update on deliveries to laiby_app;
+grant select, insert on consents, audit, outbox, media to laiby_app;

@@ -6,6 +6,7 @@ import { check, decode, parsePaste, parseText, readFile } from '../src/data/pars
 import { COUNTS, seed } from '../src/data/seed'
 import { groupBy, openAtFirst } from '../src/ui/lists'
 import { apply, inverse } from '../src/data/actions'
+import { contentError, withExit } from '../src/data/campaign'
 import { fill, freeSlug, safeName, wantsOut } from '../src/data/join'
 import type { Db } from '../src/data/types'
 import { revert } from '../src/data/undo'
@@ -113,7 +114,7 @@ describe('sending', () => {
   it('refuses closed days, a missing audience and an empty mail', () => {
     expect(ops.beginSend(db, 'd2', 'all', MAIL, SHABBAT)).toBe(db); expect(ops.beginSend(db, 'd2', '', MAIL, OPEN)).toBe(db); expect(ops.beginSend(db, 'd2', 'all', [], OPEN)).toBe(db)
   })
-  it('always carries the way out', () => { expect(camp(ops.beginSend(db, 'd2', 'all', MAIL, OPEN), 'd2').content!.at(-1)!.text).toContain('הסרה'); expect(ops.withExit(ops.withExit(MAIL))).toHaveLength(3) })
+  it('always carries the way out', () => { expect(camp(ops.beginSend(db, 'd2', 'all', MAIL, OPEN), 'd2').content!.at(-1)!.text).toContain('הסרה'); expect(withExit(withExit(MAIL, 'א'), 'א')).toHaveLength(3) })
   it('holds mail whose time passed while sending was closed', () => {
     const due = (at: string) => ({ ...db, campaigns: db.campaigns.map((c) => (c.id === 'd2' ? { ...c, at: new Date(at).toISOString(), content: MAIL } : c)) })
     expect(camp(ops.runDue(due('2026-12-23T10:00:00+02:00'), 'd2', new Date('2026-12-23T10:00:05+02:00')), 'd2').status).toBe('sending')
@@ -266,3 +267,38 @@ async function xlsx(files: Record<string, string>) {
   const e = new Uint8Array(22), ev = new DataView(e.buffer); ev.setUint32(0, 0x06054b50, true); ev.setUint16(10, central.length, true); ev.setUint32(16, at, true)
   return new Blob([...local, ...central, e] as BlobPart[])
 }
+
+describe('campaigns with a server', () => {
+  const at = (s: string) => new Date(s), draft = (id: string, docId: number, more = {}) => ({ id, docId, title: id, status: 'draft' as const, audience: 'all', updated: '', ...more })
+  it('the exit line is always ours, last, and quick to find', () => {
+    const out = withExit([...MAIL, { type: 'footer', text: 'להסרה השיבו ״הסרה״', fg: '#ffffff', size: 8, rich: '<i></i>', plain: 'x' }], 'א')
+    expect(out).toHaveLength(3); expect(out[2]).toEqual({ type: 'footer', text: 'א　·　להסרה השיבו ״הסרה״' })
+    expect(withExit([{ type: 'footer', text: 'רחוב 5 · להסרה השיבו ״הסרה״' }, MAIL[1]], 'א').map((b) => b.text)).toEqual(['רחוב 5', 'שלום', 'א　·　להסרה השיבו ״הסרה״'])
+    expect(withExit([{ type: 'footer', text: 'לעולם אל תשיבו הסרה' }], 'א')).toHaveLength(2)
+    const t = performance.now(); for (const s of ['השיבו' + ' '.repeat(19_990), ' '.repeat(19_990) + 'x', '·'.repeat(19_990)]) withExit([{ type: 'footer', text: s }], 'א'); expect(performance.now() - t).toBeLessThan(50)
+    expect(withExit([{ type: 'html', text: '<!-- השיבו הסרה -->' }], 'א')).toHaveLength(2)
+  })
+  it('refuses empty mail and a button that leads nowhere', () => {
+    expect(contentError([MAIL[0], { type: 'text', text: ' ' }])).toBe('הדיוור ריק')
+    expect(contentError([...MAIL, { type: 'button', text: 'לחצו' }])).toBeTruthy(); expect(contentError([...MAIL, { type: 'button', text: 'לחצו', url: 'javascript:alert(1)' }])).toBeTruthy()
+    expect(contentError([...MAIL, { type: 'button', text: 'לחצו', url: 'https://a.example/b' }])).toBeUndefined()
+  })
+  it('a send stopped by a closed day goes on in the morning after it', () => {
+    expect(ops.resumesAt(at('2026-12-25T13:59:00+02:00'))).toBeUndefined()
+    for (const t of ['2026-12-25T14:00:00+02:00', '2026-12-26T21:00:00+02:00', '2026-12-27T03:00:00+02:00']) expect(ops.resumesAt(at(t))?.toISOString()).toBe('2026-12-27T06:00:00.000Z')
+    expect(ops.resumesAt(at('2026-12-28T03:00:00+02:00'))).toBeUndefined()
+    // Rosh Hashana on Shabbat and Sunday: closed from Friday 14:00 until Monday.
+    expect(ops.resumesAt(at('2026-09-11T15:00:00+03:00'))?.toISOString()).toBe('2026-09-14T05:00:00.000Z')
+  })
+  it('drafts stay in the browser, everything else comes from the server', () => {
+    const there = [{ ...draft('a', 0, { stored: true, title: 'שרת' }), docId: undefined, status: 'sent' as const }]
+    const out = ops.mergeDrafts(there, [draft('a', 4, { status: 'scheduled' }), draft('b', 5, { status: 'scheduled' }), draft('c', 6, { stored: true })])
+    expect(out.map((c) => [c.id, c.docId, c.status])).toEqual([['b', 5, 'draft'], ['a', 4, 'sent']])
+  })
+  it('undo asks the server for the plan that was there before', () => {
+    const planned = ops.schedule(db, 'd2', at('2026-12-28T10:00:00+02:00'), 'g2', MAIL, OPEN)
+    expect(inverse(ops.unschedule(db, 'd2'), { do: 'plan', id: 'd2', title: '', audience: 'all', at: '', content: MAIL })).toEqual([{ do: 'unplan', id: 'd2' }])
+    expect(inverse(planned, { do: 'unplan', id: 'd2' })).toMatchObject([{ do: 'plan', audience: 'g2', at: '2026-12-28T08:00:00.000Z' }])
+    expect(inverse(planned, { do: 'deleteGroup', id: 'g2' }).map((a) => a.do)).toContain('plan')
+  })
+})

@@ -1,11 +1,7 @@
 import type { IconName } from '../ui/icons'
 
-export type BlockType = 'subject' | 'cover' | 'heading' | 'text' | 'cta' | 'button' | 'picture' | 'rule' | 'gap' | 'footer' | 'field' | 'submit' | 'trigger' | 'send' | 'pause' | 'tag' | 'notify' | 'end' | 'html'
-export type Block = {
-  type: BlockType; text: string; slot?: number; caption?: string; photo?: boolean; src?: string; rich?: string; plain?: string; url?: string
-  fieldType?: string; required?: boolean; placeholder?: string; fromType?: BlockType
-  fg?: string; bg?: string; size?: number; bold?: boolean; align?: string; pad?: number; radius?: number; width?: number; height?: number
-}
+import type { Block, BlockType } from './block'
+export type { Block, BlockType }
 /** undefined = email, talk = conversation without an artifact yet */
 export type DocKind = undefined | 'flow' | 'form' | 'talk'
 export type Doc = {
@@ -35,12 +31,14 @@ export const labelFor = (k: DocKind) => (k === 'form' ? 'טופס הרשמה' : 
 export const isRich = (b: Block) => ['text', 'heading', 'cta', 'footer'].includes(b.type)
 export const esc = (s: unknown) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
+/** Whose name new mail carries. The demo studio, until a signed-in studio is loaded. */
+export const brand = { name: 'סטודיו אגוז', mark: 'EGOZ　/　STUDIO' }
 export function initBlocks(kind: DocKind, v: string[]): Block[] {
   const b = (type: BlockType, slot: number, other: Partial<Block> = {}): Block => ({ type, slot, text: v[slot], ...other })
-  const banner = (slot: number) => b('cover', slot, { caption: 'EGOZ　/　STUDIO', photo: true })
+  const banner = (slot: number) => b('cover', slot, { caption: brand.mark, photo: true })
   if (kind === 'flow') return [b('trigger', 0, { caption: 'תחילת התהליך' }), b('send', 1, { caption: 'מייל קבלת פנים' }), b('pause', 2, { caption: 'המתנה של' }), b('send', 3, { caption: 'מייל המשך' }), { type: 'end', text: 'סיום' }]
   if (kind === 'form') return [banner(0), b('text', 1), b('field', 2, { fieldType: 'email', required: true, placeholder: 'you@example.com' }), b('submit', 3)]
-  return [b('subject', 0), banner(1), b('text', 2), b('cta', 3), { type: 'footer', text: 'סטודיו אגוז　·　להסרה השיבו ״הסרה״' }]
+  return [b('subject', 0), banner(1), b('text', 2), b('cta', 3), { type: 'footer', text: `${brand.name}　·　להסרה השיבו ״הסרה״` }]
 }
 
 const RICH_TAGS = ['STRONG', 'B', 'I', 'EM', 'U', 'BR', 'UL', 'OL', 'LI', 'DIV', 'P', 'SPAN', 'A', 'H1', 'H2', 'H3', 'H4', 'S']
@@ -69,9 +67,9 @@ export function previewDocument(code: string) {
   tpl.innerHTML = code
   tpl.content.querySelectorAll('script,iframe,frame,object,embed,link,base,meta,noscript,portal,template,svg,math').forEach((el) => el.remove())
   tpl.content.querySelectorAll('*').forEach((el) => {
-    for (const a of [...el.attributes]) if (/^on|^(href|action|formaction|srcdoc|autofocus|srcset|target|ping|poster|background)$/i.test(a.name) || (a.name === 'src' && !/^data:image\/(png|gif|jpe?g|webp);base64,/i.test(a.value))) el.removeAttribute(a.name)
+    for (const a of [...el.attributes]) if (/^on|^(href|action|formaction|srcdoc|autofocus|srcset|target|ping|poster|background)$/i.test(a.name) || (a.name === 'src' && !/^data:image\/(png|gif|jpe?g|webp);base64,|^\/media\/[\w-]+$/i.test(a.value))) el.removeAttribute(a.name)
   })
-  return `<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>body{margin:0;display:flow-root;overflow-wrap:anywhere;font:16px/1.5 Arial;color:#003e35}img,table{max-width:100%}</style></head><body>${tpl.innerHTML}</body></html>`
+  return `<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: ${location.origin}/media/; base-uri 'none'; form-action 'none'"><style>body{margin:0;display:flow-root;overflow-wrap:anywhere;font:16px/1.5 Arial;color:#003e35}img,table{max-width:100%}</style></head><body>${tpl.innerHTML}</body></html>`
 }
 export async function readImage(f: File) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type) || f.size > 4_500_000) throw new Error('type')

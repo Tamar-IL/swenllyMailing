@@ -4,7 +4,8 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import type { Action } from '../../app/src/data/actions.ts'
 import { EXIT, wantsOut } from '../../app/src/data/join.ts'
 import { serve } from '../src/http.ts'
-import { delivery, REASONS, receive, tidy, words } from '../src/inbound.ts'
+import { report } from '../src/campaigns.ts'
+import { REASONS, receive, tidy, words } from '../src/inbound.ts'
 import { flush, Refused } from '../src/mail.ts'
 import { createStudio, perform, state } from '../src/people.ts'
 import { DOMAIN, letter, setup } from './kit.ts'
@@ -139,8 +140,8 @@ describe('sending', () => {
   it('two workers never send the same mail', async () => { for (let i = 0; i < 4; i++) await mail({ from: `p${i}@post.example` }); await Promise.all([flush(k.db, k.provider), flush(k.db, k.provider)]); assert.equal(k.sent.length, 4) })
   it('a bounce blocks the address, and a stranger’s report does not', async () => {
     await mail(); await flush(k.db, k.provider)
-    assert.equal(await delivery(k.deps, { id: 'p1', email: 'other@post.example', kind: 'bounce' }), false)
-    assert.equal(await delivery(k.deps, { id: 'p1', email: 'miriam@post.example', kind: 'bounce' }), true); assert.equal((await person())!.status, 'blocked')
+    assert.equal(await report(k.db, { id: 'p1', email: 'other@post.example', kind: 'bounce' }, new Date()), undefined)
+    assert.equal(await report(k.db, { id: 'p1', email: 'miriam@post.example', kind: 'bounce' }, new Date()), k.tenant); assert.equal((await person())!.status, 'blocked')
   })
 })
 

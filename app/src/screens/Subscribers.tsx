@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { act, arrived, db as current, load, newId, useData } from '../data/db'
+import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
-import type { Source, Subscriber, SubscriberStatus } from '../data/types'
+import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
 import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, useFolds, type MenuItem, type Tone } from '../ui'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
@@ -167,8 +168,14 @@ function More({ onSeen }: { onSeen: () => void }) {
   return <div ref={ref} style={{ height: 1 }} />
 }
 
+/** The mails this person got. With a server the send log answers, once per opened panel. */
+function useMails(db: Db, s: Subscriber) {
+  const [ids, set] = useState<string[]>([])
+  useEffect(() => { if (!connected) return; let on = true; api.mailsTo(s.id).then((x) => on && set(x), () => {}); return () => { on = false } }, [s.id])
+  return connected ? ids.flatMap((id) => db.campaigns.find((c) => c.id === id) ?? []) : ops.deliveries(db, s)
+}
 function Detail({ s }: { s: Subscriber }) {
-  const { db } = useData(), can = s.status === 'active', hint = s.status === 'active' ? suggestion(s.email) : undefined, mails = ops.deliveries(db, s), [all, setAll] = useState(false), [, redraw] = useState(0), close = () => navigate('subscribers')
+  const { db } = useData(), can = s.status === 'active', hint = s.status === 'active' ? suggestion(s.email) : undefined, mails = useMails(db, s), [all, setAll] = useState(false), [, redraw] = useState(0), close = () => navigate('subscribers')
   const fold = (key: string) => ({ plain: true, open: kept.panel[key] ?? true, onToggle: () => { kept.panel[key] = !(kept.panel[key] ?? true); redraw((n) => n + 1) } })
   const address = (v: string) => {
     if (clean(v) === s.email) return

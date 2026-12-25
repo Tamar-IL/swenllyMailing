@@ -5,7 +5,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join as path, resolve, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { clean } from '../../app/src/data/email.ts'
-import { delivery, receive, type Deps } from './inbound.ts'
+import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns.ts'
+import { receive, type Deps } from './inbound.ts'
+import { store as keep, picture } from './media.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
 
@@ -44,8 +46,11 @@ export function form(raw: Buffer, type: string): (k: string) => string {
 
 export function serve(deps: Deps, config: Config) {
   const { db, domain } = deps, now = () => deps.now?.() ?? new Date(), secure = config.publicUrl.startsWith('https:'), streams = new Map<string, Set<ServerResponse>>(), used = new Map<string, number>(), knocks = new Map<string, { n: number; at: number }>()
-  const changed = (tenant: string) => { config.kick?.(); streams.get(tenant)?.forEach((r) => r.write('event: change\ndata: {}\n\n')) }
-  const inside: Deps = { ...deps, changed }
+  const tell = (tenant: string, event: 'change' | 'campaign', data: object = {}) => streams.get(tenant)?.forEach((r) => r.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+  const changed = (tenant: string) => { config.kick?.(); tell(tenant, 'change') }
+  /** New numbers for one campaign. Sent alone, so a long send does not make every open page load the whole list again and again. */
+  const counted = ({ tenant, ...c }: Tally) => tell(tenant, 'campaign', c)
+  const inside: Deps = { ...deps, changed }, base = config.publicUrl || 'http://localhost'
   const beat = setInterval(() => { streams.forEach((s) => s.forEach((r) => r.write(': \n\n'))); knocks.clear(); used.forEach((t, k) => { if (Date.now() - t > 32 * 6e4) used.delete(k) }) }, 25_000); beat.unref()
 
   const reply = (req: IncomingMessage, res: ServerResponse, status: number, data: object) => {
@@ -97,15 +102,17 @@ export function serve(deps: Deps, config: Config) {
   }
   async function brevoHook(req: IncomingMessage, res: ServerResponse) {
     if (!config.brevoHook || !same(String(req.headers.authorization ?? ''), 'Bearer ' + config.brevoHook)) return reply(req, res, 401, { error: 'not allowed' })
-    const e = JSON.parse((await body(req, MB)).toString()) as Record<string, unknown>, kind = ({ hard_bounce: 'bounce', invalid_email: 'bounce', spam: 'spam', complaint: 'spam' } as const)[String(e.event)]
-    if (kind) await delivery(inside, { id: String(e['message-id'] ?? ''), email: String(e.email ?? ''), kind })
+    const e = JSON.parse((await body(req, MB)).toString()) as Record<string, unknown>, kind = ({ delivered: 'delivered', soft_bounce: 'soft', blocked: 'soft', error: 'soft', hard_bounce: 'bounce', invalid_email: 'bounce', spam: 'spam', complaint: 'spam', unsubscribed: 'left' } as Record<string, Report['kind']>)[String(e.event)]
+    if (kind) { const tenant = await report(db, { id: String(e['message-id'] ?? ''), key: Array.isArray(e.tags) ? String(e.tags[0] ?? '') : undefined, email: String(e.email ?? ''), kind }, now()); if (tenant) changed(tenant); else config.kick?.() }
     reply(req, res, 200, { ok: true })
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, route: string) {
     if (req.method === 'POST') {
       // Another site cannot act for a signed-in owner: the browser states where a request came from.
-      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host || !String(req.headers['content-type']).startsWith('application/json')) throw new Problem('not allowed', 403)
+      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type)
+      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host || !(image || type.startsWith('application/json'))) throw new Problem('not allowed', 403)
+      if (image) { const tenant = await who(req), bytes = await body(req, 2 * MB); return reply(req, res, 200, { src: await db.tenant(tenant, (q) => keep(q, tenant, bytes, now())) }) }
       const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}')
       if (route === '/auth/start' || route === '/auth/verify') {
         const ip = visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 })
@@ -114,9 +121,11 @@ export function serve(deps: Deps, config: Config) {
         res.setHeader('set-cookie', cookie(await verify(req, clean(String(input.email ?? '')), String(input.code ?? '')), WEEK / 1000)); return reply(req, res, 200, { ok: true })
       }
       if (route === '/auth/leave') { const t = token(req); if (t) await db.system((q) => q('delete from sessions where hash = $1', [sha(t)])); res.setHeader('set-cookie', cookie('', 0)); return reply(req, res, 200, { ok: true }) }
-      if (route === '/act') { const tenant = await who(req); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now() }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
+      if (route === '/act') { const tenant = await who(req); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
       if (route === '/state') { const tenant = await who(req); return reply(req, res, 200, await db.tenant(tenant, (q) => state(q, tenant, domain))) }
+      const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []
+      if (kind) { const tenant = await who(req), found = await db.tenant<object | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, found) }
       if (route === '/events') {
         const tenant = await who(req), set = streams.get(tenant) ?? new Set(); streams.set(tenant, set)
         if (set.size >= 20) throw new Problem('too many open pages', 429)
@@ -145,6 +154,11 @@ export function serve(deps: Deps, config: Config) {
       if (pathname === '/health') return reply(req, res, 200, { ok: (await db.system((q) => q('select 1 as ok'))).length === 1 })
       if (pathname === '/hooks/mail/mime' && req.method === 'POST') return await mailHook(req, res)
       if (pathname === '/hooks/brevo' && req.method === 'POST') return await brevoHook(req, res)
+      if (pathname.startsWith('/media/') && req.method === 'GET') {
+        const p = await picture(db, pathname.slice(7))
+        if (!p) throw new Problem('not found', 404)
+        return void res.writeHead(200, { 'content-type': p.type, 'cache-control': 'public, max-age=31536000, immutable', 'content-security-policy': "default-src 'none'", 'cross-origin-resource-policy': 'cross-origin' }).end(p.bytes)
+      }
       if (pathname.startsWith('/api/')) return await api(req, res, pathname.slice(4))
       file(req, res, pathname)
     } catch (e) {
@@ -155,5 +169,5 @@ export function serve(deps: Deps, config: Config) {
   })
   server.requestTimeout = 60_000
   server.on('close', () => clearInterval(beat))
-  return { server, changed, close: () => { streams.forEach((s) => s.forEach((r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
+  return { server, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
 }

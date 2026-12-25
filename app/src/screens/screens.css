@@ -329,3 +329,6 @@ dialog.planDlg { width: min(384px, 94vw); padding: 22px 24px; }
   .turn { opacity: .55; }
 }
 @media (max-width: 850px) { .signArt { display: none; } }
+/* Real mail has no decorative image, because a filter could hide it. The preview shows what people will get. */
+.asSent .poster:not(.plain)::before { background: linear-gradient(135deg, var(--pine-hover), var(--pine) 55%, var(--pine-deep)); }
+.asSent .poster:not([style*="url"])::after, .asSent .poster small::before { display: none; }

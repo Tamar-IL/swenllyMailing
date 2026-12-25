@@ -10,18 +10,20 @@
     "start": "node src/main.ts",
     "tenant": "node src/tenant.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --test-force-exit test/*.test.ts",
     "check": "npm run typecheck && npm run test"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
     "mailauth": "^8.2.3",
     "pg": "^8.23.1",
-    "postal-mime": "^4.3.0"
+    "postal-mime": "^4.3.0",
+    "sanitize-html": "^2.19.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "@types/sanitize-html": "^2.16.2",
     "typescript": "^7.1.2"
   }
 }

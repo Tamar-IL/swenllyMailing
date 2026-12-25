@@ -153,10 +153,10 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 |---|---|---|---|
 | Workspace editing, undo, versions, image, forms, flows | Ported | | Runs fully in the browser |
 | Laiby's answers and generation | Scripted | Scripted | No |
-| Test mail, publishing | Simulated | Simulated | No |
+| Publishing a form or flow | Simulated | Simulated | No |
 | Subscribers, groups, consent records | | Without a server: invented people, saved in this browser | Yes, through `server/` |
 | Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
-| Scheduling and sending | | Simulated by a timer; no mail leaves | No |
+| Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |
 | Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving: yes, through `server/` |
 
 **Two modes, one interface.** When `server/` delivers the app, it adds `<meta name="laiby-api">` and the lists come from the server; otherwise the app is a demo. Every change is an `Action` (`app/src/data/actions.ts`), applied on screen at once and checked again in `server/src/people.ts`. A new rule belongs in both. Campaigns are not on the server yet: in connected mode they are labelled as samples and cannot be sent.

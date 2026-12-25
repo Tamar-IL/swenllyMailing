@@ -1,6 +1,6 @@
 # Laiby app
 
-React, TypeScript and Vite. No interface library. On its own it runs on demo data; served by `../server` it uses real subscribers. **Sending campaigns and AI answers are still mock**; see `DESIGN_SYSTEM.md` section 9.
+React, TypeScript and Vite. No interface library. On its own it runs on demo data; served by `../server` it uses real subscribers and really sends campaigns. **AI answers are still mock**; see `DESIGN_SYSTEM.md` section 9.
 
 | Command | Does |
 |---|---|

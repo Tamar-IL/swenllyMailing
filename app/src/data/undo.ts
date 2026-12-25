@@ -2,7 +2,7 @@ import type { Db } from './types'
 
 /** Compared by content, not identity: with a server, every refresh replaces all objects, orders keys and groups its own way and stamps its own time. */
 const canon = (v: unknown): unknown => (Array.isArray(v) ? (v.every((x) => typeof x === 'string') ? [...v].sort() : v.map(canon)) : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)]) : v ?? null)
-const same = (a: unknown, b: unknown) => a === b || JSON.stringify(canon(a)) === JSON.stringify(canon(b))
+export const same = (a: unknown, b: unknown) => a === b || JSON.stringify(canon(a)) === JSON.stringify(canon(b))
 const why = (x: { ended?: unknown }) => (x.ended as { reason?: string } | undefined)?.reason
 type Item = { id: string; status?: string; ended?: unknown }
 /** Reverses one change (before -> next) on top of the current state, record by record and field by field.

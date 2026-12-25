@@ -8,7 +8,6 @@
  * silently and nothing is half-removed.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, Modal, TextField } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
 import { RefusalStrip, templateRefusal, type TemplateRefusal } from './templateParts.tsx';
@@ -18,6 +17,7 @@ import { reusableDesign } from '../lib/design.ts';
 import { designer as heD } from '../i18n/index.ts';
 import { describeRemoved, removeFileBlocks } from '../lib/ft2.ts';
 import { useToast } from '../lib/hooks.tsx';
+import { ScreenLink } from './refused.tsx';
 
 type Done = { id: string; name: string; warnings: number };
 
@@ -90,7 +90,7 @@ export function SaveAsTemplateDialog({
             {he.interpolate(done.warnings > 0 ? he.tmpl.savedWarnings : he.tmpl.saved, { name: done.name, n: done.warnings }).join('')}
           </p>
           {removedText ? <InfoStrip><p role="status">{removedText}</p></InfoStrip> : null}
-          <p><Link to={`/broadcasts/templates/${done.id}`}>{he.tmpl.edit}</Link></p>
+          <p><ScreenLink to={`/broadcasts/templates/${done.id}`}>{he.tmpl.edit}</ScreenLink></p>
         </>
       ) : (
         <form className="mini-form" onSubmit={(e) => { e.preventDefault(); if (!empty) void save(); }}>

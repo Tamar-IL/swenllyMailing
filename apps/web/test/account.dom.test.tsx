@@ -26,6 +26,8 @@ const { uploadFile, uploadImportFile } = await import('../src/lib/api.ts');
 const { downloadSelection } = await import('../src/lib/people.ts');
 const ac = await import('../src/i18n/heAccount.ts');
 const hw = await import('../src/i18n/heWriting.ts');
+const hd = await import('../src/i18n/heDesigner.ts');
+const { accessOf, opens } = await import('../src/lib/access.ts');
 const hh = await import('../src/i18n/heHelp.ts');
 const hf = await import('../src/i18n/heFlows.ts');
 const hg = await import('../src/i18n/heGrowth.ts');
@@ -145,7 +147,7 @@ describe('the session ended while a screen is open', () => {
     const at = { out: false, gone: false, alone: false, tenant: 't1' };
     const no = { status: 401, json: { error: 'unauthorized' } };
     const TWO = [{ id: 't1', name: 'חנות', role: 'owner', active: true }, { id: 't2', name: 'ספרייה', role: 'member', active: false }];
-    const guarded = Object.fromEntries(Object.entries({ ...BASE, '/api/files': ok({ files: [], hidden: 0, removed: [] }) }).map(([k, h]) => [k, ((r) => (at.out ? no : h(r))) as Handler]));
+    const guarded = Object.fromEntries(Object.entries({ ...BASE, '/api/files': ok({ files: [], hidden: 0, removed: [] }), 'POST /api/files': ok({}) }).map(([k, h]) => [k, ((r) => (at.out ? no : r.business !== undefined && r.business !== at.tenant ? { status: 409, json: { error: 'business_changed' } } : h(r))) as Handler]));
     return { at, routes: { ...guarded,
       '/api/auth/me': () => (at.out ? no : { json: { ...me, tenant: { ...me.tenant, id: at.tenant } } }),
       'POST /api/auth/login': ({ body }) => {
@@ -186,6 +188,7 @@ describe('the session ended while a screen is open', () => {
       const phone = await typed(ui);
       w.at.out = true; w.at.gone = true; await save(ui); await enter(ui, 'right');
       const dialog = await ui.findByRole('dialog', { name: hw.signIn.removedTitle('חנות') });
+      await rtl.act(async () => { await uploadFile(new File(['x'], 'a.pdf')).catch(() => undefined); });
       await noAxe(dialog); assert.equal(ui.getAllByRole('dialog').length, 1, 'and not a second question about the business');
       fireEvent.click(within(dialog).getByRole('button', { name: hw.signIn.copyFirst }));
       assert.equal(phone.value, '03-1234567');
@@ -343,6 +346,66 @@ describe('what each role sees', () => {
       assert.deepEqual(open.sort(), [...has].sort());
     });
   }
+
+  // ---- links ----
+  /** Screens with something on them, so that the links that only come with data are there too. */
+  const FULL: Record<string, Handler> = { ...PERSON, '/api/home': ok({ ...HOME, checklist: { ...HOME.checklist, firstBroadcastSent: false, complete: false }, actionStrip: ['sending_stopped', 'broadcast_paused', 'quarantine', 'approvals', 'files_waiting', 'drafts_ready'].map((kind) => ({ kind, severity: 'warn', count: 2, broadcastId: 'abc', subject: 'עלון' })) }),
+    '/api/groups/abc': ok({ group: { id: 'abc', name: 'לקוחות', nameOrigin: 'owner_typed', createdByAssistant: false, ownerSaved: true, createdAt: '2026-12-01T10:00:00Z', archivedAt: null, members: 2, active: 2, pending: 0, sendable: 2, rule: null, ruleSyncedAt: null } }),
+    '/api/subscribers/history': ok({ items: [{ id: 'i:1', at: '2026-12-01T10:00:00Z', who: 'רבקה', type: 'import', batchId: 'b1', source: 'file_csv', status: 'committed', filename: 'a.csv', errorCode: null, rows: 1, counts: { new: 1 }, invited: 1, confirmed: 1, bounced: 0, declined: 0, openable: true }], nextCursor: null }),
+    '/api/subscribers/cleanup': ok({ active: 9, pending: 2, nextExpiry: '2026-12-29T10:00:00Z', bounced: 1, silent: 3, days: 180 }) };
+  it('every address of the app is open to exactly the people the table of links says', async () => {
+    const wrong: string[] = [];
+    for (const p of PERSONS) for (const path of PATHS.filter((x) => x !== 'start' && x !== '')) {
+      const { ui } = mount(filled(path), { ...as(p), ...PERSON });
+      await waitFor(() => assert.ok(ui.container.querySelector('main'))); await wait(10);
+      const open = !seen(ui.queryByText(ac.refused.title)) && !seen(ui.queryByText(ac.ownerOnly.title)), said = opens(filled(path), accessOf(p as never));
+      // `/settings` has no screen of its own for whoever has only the plan: it goes to the plan.
+      if (open !== said && !(path === 'settings' && p.role === 'bookkeeper')) wrong.push(`${p.name}: /${path} is ${open ? 'open' : 'closed'}, the table says ${said ? 'open' : 'closed'}`);
+      cleanup();
+    }
+    assert.deepEqual(wrong, []);
+  });
+  for (const p of PERSONS) {
+    it(`${p.name}: no link on any screen leads to a screen that is not theirs`, async () => {
+      const wrong = new Set<string>();
+      for (const path of [...PATHS.filter((x) => opens(filled(x), accessOf(p as never))), 'broadcasts/new?mode=text']) {
+        const { ui } = mount(path.includes('?') ? `/${path}` : filled(path), { ...as(p), ...FULL });
+        await waitFor(() => assert.ok(ui.container.querySelector('main'))); await wait(30);
+        for (const toggle of path.startsWith('broadcasts/new') ? [null, ...ui.queryAllByRole('button', { name: hd.mode.text })] : [null]) {
+          if (toggle) { fireEvent.click(toggle); await wait(10); }
+          for (const a of ui.container.querySelectorAll('a[href^="/"]')) { const to = a.getAttribute('href')!; if (!to.startsWith('/api/') && !opens(to, accessOf(p as never))) wrong.add(`/${path} -> ${to}`); }
+        }
+        cleanup();
+      }
+      assert.deepEqual([...wrong], []);
+    });
+  }
+  it('every plain link to a screen of the owner is listed here with the reason nobody else meets it; the rest use ScreenLink', () => {
+    const WHY: Record<string, string> = {
+      'app/Shell.tsx': 'the menu asks what each screen needs', 'app/routes.tsx': 'sends the owner, and the bookkeeper to the plan',
+      'components/assistant.tsx': 'the assistant is the owner\'s', 'components/assistantCards.tsx': 'the assistant is the owner\'s',
+      'components/automation.tsx': 'a start by a form is offered to the owner alone', 'components/automationActivate.tsx': 'only the owner turns an automation on',
+      'components/drive.tsx': 'the home page asks about the drive for the owner alone', 'components/forms/FormEditor.tsx': 'the forms are the owner\'s',
+      'components/import.tsx': 'the lists are the owner\'s', 'components/integrations/shared.tsx': 'an owner screen',
+      'components/shell/AccountMenu.tsx': 'asks for the owner', 'components/shell/Bell.tsx': 'asks for the owner', 'components/shell/UsageBar.tsx': 'drawn only with the plan',
+      'components/status.tsx': 'asks for the owner', 'components/subnav.tsx': 'asks for the owner', 'pages/FormDetail.tsx': 'an owner screen', 'pages/ImportBatch.tsx': 'an owner screen', 'pages/ImportUpload.tsx': 'an owner screen',
+      'pages/Reports.tsx': 'asks for the owner', 'pages/Settings.tsx': 'an owner screen', 'pages/SignupKit.tsx': 'asks for the owner', 'pages/Subscribers.tsx': 'asks for the owner', 'pages/settings/Team.tsx': 'an owner screen',
+      // Not right yet: an editor meets these. They are waiting for the work on the template editor to end.
+      'components/designer/ThemePanel.tsx': 'OPEN', 'pages/TemplateEditor.tsx': 'OPEN', 'pages/Templates.tsx': 'OPEN',
+    };
+    const root = new URL('../src/', import.meta.url), found = new Set<string>(), dead = new Set<string>();
+    const known = ALL_ROUTE_PATHS.map((x) => new RegExp(`^/${x.replace(/:[A-Za-z]+/g, '[^/]+')}$`));
+    for (const f of (readdirSync(root, { recursive: true }) as string[]).filter((x) => x.endsWith('.tsx'))) {
+      for (const m of readFileSync(new URL(f, root), 'utf8').matchAll(/(?:<(?:Link|NavLink)\b[^>]*?\bto=|navigate\(|\bto[:=]\s*)[{"'`]*(\/[a-z][^"'`}]*)/g)) {
+        const to = m[1]!.replace(/[?#].*$/, ''), head = to.replace(/\$\{.*/, '');
+        if (!to.startsWith('/api/') && !(to === head ? known.some((re) => re.test(to)) : ALL_ROUTE_PATHS.some((x) => `/${x}`.startsWith(head)))) dead.add(`${f}: ${m[1]}`);
+        if (opens(m[1]!.replace(/\$\{.*/, 'x'), accessOf({ role: 'member', areas: null }))) continue;
+        if (!/<ScreenLink\b[^>]*$/.test(readFileSync(new URL(f, root), 'utf8').slice(0, m.index + 1))) found.add(f);
+      }
+    }
+    assert.deepEqual([...dead], [], 'an address the app does not answer');
+    assert.deepEqual([...found].filter((f) => !WHY[f]).sort(), [], 'a new plain link to a screen of the owner: use ScreenLink, or say here why nobody else meets it');
+  });
 
   it('a start by a sign-up form is offered to the owner alone, who alone may see the forms', async () => {
     for (const role of ['owner', 'member'] as const) {

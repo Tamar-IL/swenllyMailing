@@ -270,6 +270,12 @@ export const uses = {
     mailing: 'דיוור', draft: 'טיוטה', part: 'חלק בדיוור', automation_starts: 'אוטומציה', automation_changes: 'אוטומציה', automation_asks: 'אוטומציה',
     automation_ends: 'אוטומציה', automation_part: 'אוטומציה', form: 'טופס הרשמה', rule: 'קבוצה חכמה', import: 'ייבוא', api: 'מפתח API', topic: 'נושא שהנמענים בוחרים',
   } as Record<string, string>,
+  /** What the thing does with the group, for the list before deleting: which place to change. */
+  place: {
+    mailing: 'הקבוצה היא הנמענים של הדיוור.', part: 'חלק בתוכן מיועד לקבוצה.',
+    automation_starts: 'הצטרפות לקבוצה או יציאה ממנה מתחילה אותה.', automation_changes: 'יש בה שלב שמוסיף לקבוצה או מוציא ממנה.', automation_asks: 'יש בה תנאי שבודק מי נמצא בקבוצה.',
+    automation_ends: 'יש בה כלל יציאה שתלוי בקבוצה.', automation_part: 'יש בה הודעה עם חלק שמיועד לקבוצה.', rule: 'יש בה תנאי שבודק מי נמצא בקבוצה הזאת.',
+  } as Record<string, string>,
   archived: {
     mailing: 'לא יישלח. בשעה שנקבעה הוא יעצור ויחכה שתבחרו למי לשלוח.',
     draft: 'לא תישלח עד שתבחרו בה למי לשלוח.',

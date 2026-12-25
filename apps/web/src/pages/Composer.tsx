@@ -91,6 +91,7 @@ import {
   assistantEnabled, audienceComplete, codeOf, pauseView, stripSubjectLabel, type PauseView,
 } from '../lib/ft2.ts';
 import { useAuth, useIsOwner, useMe, useQuery, useToast, whoIsSignedIn } from '../lib/hooks.tsx';
+import { ScreenLink } from '../components/refused.tsx';
 
 type PreviewTab = 'filtered' | 'emailOnly' | 'plain';
 
@@ -1195,7 +1196,7 @@ function Composer({ who }: { who: string }) {
             <div className="studio__edit">
               <DesignEditor history={history} groups={choosableGroups(groups)} errors={refused?.blocks ?? {}} disabled={readOnly} onOpenGallery={() => setGalleryOpen(true)} />
               {saveLine}
-              <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+              <ScreenLink to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</ScreenLink>
             </div>
             <div className="studio__preview">
               <PreviewPane
@@ -1245,7 +1246,7 @@ function Composer({ who }: { who: string }) {
 
           <Section title={he.composer.footerPreview}>
             <pre className="paste-block paste-block--compact" dir="rtl" lang="he">{footer}</pre>
-            <Link to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</Link>
+            <ScreenLink to="/settings/business" className="btn btn--text btn--sm">{he.composer.editSignature}</ScreenLink>
           </Section>
         </div>
 

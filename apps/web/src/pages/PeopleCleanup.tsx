@@ -18,6 +18,7 @@ import { formatDate } from '../lib/format.ts';
 import { useMe, useQuery, useToast } from '../lib/hooks.tsx';
 import { main as he } from '../i18n/index.ts';
 import { people as t } from '../i18n/index.ts';
+import { ScreenLink } from '../components/refused.tsx';
 
 const RANGES = [90, 180, 365, 730];
 
@@ -79,7 +80,7 @@ export function PeopleCleanupScreen() {
                   {owner ? (group
                     ? <Link className="btn btn--secondary btn--md" to={`/subscribers/groups/${group.id}`}>{t.cleanup.openGroup}</Link>
                     : <Button variant="secondary" loading={busy} onClick={() => void makeGroup()}>{t.cleanup.makeGroup}</Button>) : null}
-                  {group ? <Link className="btn btn--primary btn--md" to="/broadcasts/new">{t.cleanup.write}</Link> : null}
+                  {group ? <ScreenLink className="btn btn--primary btn--md" to="/broadcasts/new">{t.cleanup.write}</ScreenLink> : null}
                   <Link className="btn btn--text btn--md" to={`/subscribers?status=ACTIVE&silent=${days}`}>{t.cleanup.show}</Link>
                 </div>
                 {group ? <p className="footnote" role="status">{t.cleanup.groupMade(group.name)}</p> : null}

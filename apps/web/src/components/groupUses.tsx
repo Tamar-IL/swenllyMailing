@@ -11,6 +11,7 @@ import { codeOf, fallbackMessage } from '../lib/ft2.ts';
 import { formatDate, formatDateTime } from '../lib/format.ts';
 import { Button, ErrorState, Loading, Modal } from './primitives.tsx';
 import { InfoStrip } from './status.tsx';
+import { ScreenLink } from './refused.tsx';
 
 export type GroupEnd = 'archive' | 'delete';
 const t = hg.uses;
@@ -28,21 +29,35 @@ const whenOf = (u: GroupUse): string | null => {
   if (u.how === 'api') return t.lastUsed(formatDate(u.at));
   return u.how === 'mailing' || u.how === 'part' ? (u.status === 'scheduled' ? t.due(formatDateTime(u.at)) : null) : null;
 };
+const nameOf = (u: GroupUse): string => u.name ?? (u.at ? t.importOf(formatDate(u.at)) : t.noName);
 const effectOf = (u: GroupUse, end: GroupEnd): string => {
   if (end === 'delete') return u.blocksDelete ? t.blocks : t.deleted[u.how] ?? t.blocks;
   // A mailing already waiting for the owner does not stop again.
   return u.how === 'mailing' && u.status === 'paused' ? t.pausedMailing : t.archived[u.how] ?? '';
 };
 
+/** One line for each thing: an automation that uses the group in three places is one automation, and its line names the three. */
+export function thingsOf(uses: readonly GroupUse[]): GroupUse[][] {
+  const things = new Map<string, GroupUse[]>();
+  for (const u of uses) {
+    // Two topics may stand on one group, and both carry its id.
+    const key = u.how === 'topic' ? `topic:${u.name}` : `${pathOf(u)}`;
+    things.set(key, [...(things.get(key) ?? []), u]);
+  }
+  return [...things.values()];
+}
+
 export function GroupUsesList({ uses, end }: { uses: readonly GroupUse[]; end: GroupEnd }) {
   return (
     <ul className="group-uses">
-      {uses.map((u) => {
-        const when = whenOf(u);
+      {thingsOf(uses).map((places) => {
+        const u = places[0]!, when = whenOf(u);
+        const effects = [...new Set(places.map((p) => effectOf(p, end)))];
         return (
-          <li key={`${u.how}:${u.id}`}>
-            <p><span className="muted">{t.kind[u.how]}</span> <Link to={pathOf(u)}><bdi>{u.name ?? (u.at ? t.importOf(formatDate(u.at)) : t.noName)}</bdi></Link>{when ? <span className="muted"> · {when}</span> : null}</p>
-            <p className="field__help">{effectOf(u, end)}</p>
+          <li key={`${u.how}:${u.id}:${u.name}`}>
+            <p><span className="muted">{t.kind[u.how]}</span> <ScreenLink to={pathOf(u)} instead={<bdi>{nameOf(u)}</bdi>}><bdi>{nameOf(u)}</bdi></ScreenLink>{when ? <span className="muted"> · {when}</span> : null}</p>
+            {end === 'delete' && t.place[u.how] ? <p className="field__help">{places.map((p) => t.place[p.how]).join(' ')}</p> : null}
+            <p className="field__help">{effects.join(' ')}</p>
           </li>
         );
       })}
@@ -110,7 +125,7 @@ export function GroupEndDialog({ end: asked, group, onClose, onDone }: {
             : <p>{he.interpolate(end === 'archive' ? he.groups.archiveConfirm : he.groups.deleteConfirm, { name: group.name }).join('')}</p>}
           {data.uses.length > 0 ? (
             <>
-              <p className="field__label">{t.intro(data.uses.length)}</p>
+              <p className="field__label">{t.intro(thingsOf(data.uses).length)}</p>
               <GroupUsesList uses={data.uses} end={end} />
             </>
           ) : stuck ? null : <p className="muted">{t.none}</p>}

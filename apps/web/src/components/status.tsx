@@ -22,7 +22,9 @@ import { account as accountWords_ } from '../i18n/index.ts';
 const { cards: accountCards } = accountWords_;
 import { writing as hw } from '../i18n/index.ts';
 import { firstHour } from '../i18n/index.ts';
+import { ScreenLink } from './refused.tsx';
 import { useAccess, type Access } from '../lib/access.ts';
+import { useIsOwner } from '../lib/hooks.tsx';
 import { formatDateTime, formatNumber, formatRelative, plural } from '../lib/format.ts';
 import type { ActionStripCard as Card, Heartbeat as HeartbeatData } from '../lib/api.ts';
 
@@ -51,9 +53,12 @@ export function ConsentModeChip({ mode }: { mode: 'double_opt_in' | 'single_opt_
   const label = mode === 'double_opt_in'
     ? `${he.consentMode.double} ${he.consentMode.recommended}`
     : he.consentMode.single;
+  const words = he.interpolate(he.consentMode.chip, { mode: label }).join('');
+  // Only the owner can change it; the others see which it is.
+  if (!useIsOwner()) return <span className="chip-setting">{words}</span>;
   return (
     <Link to="/settings/signup" className="chip-setting">
-      {he.interpolate(he.consentMode.chip, { mode: label }).join('')}
+      {words}
       <IconChevron size={14} className="icon-mirror" />
     </Link>
   );
@@ -161,7 +166,7 @@ export function ActionStripCard({ card }: { card: Card }) {
     // One sentence, one action. A second action means it should have been two cards (§4.16).
     <div className={`action-card action-card--${card.severity}`}>
       <p className="action-card__text">{cardText(card)}</p>
-      <Link to={cardTarget(card, may)} className="btn btn--secondary btn--sm">{wordsOf(card).action}</Link>
+      <ScreenLink to={cardTarget(card, may)} className="btn btn--secondary btn--sm">{wordsOf(card).action}</ScreenLink>
     </div>
   );
 }

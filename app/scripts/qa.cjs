@@ -71,7 +71,7 @@ test('duplicate, edit, delete, archive, search', { ...DESK, hash: 'campaigns' },
 })
 test('a link in a draft raises the filter warning', { ...DESK, hash: '' }, async (p) => {
   await p.evaluate(() => localStorage.setItem('laiby.workspace.v1', JSON.stringify([{ id: 0, day: 'היום', title: 'טיוטה עם קישור', versions: [['נושא', 'כותרת', 'טקסט', 'סיום']], msgs: ['א', 'ב'], blocks: [{ type: 'subject', text: 'נושא' }, { type: 'button', text: 'לאתר', url: 'https://example.com' }] }])))
-  await p.goto(base + '/#/campaigns'); await p.reload(); await p.locator('.rowMain', { hasText: 'טיוטה עם קישור' }).click(); ok(await p.locator('.detail .warnings').getByText('כפתור שמוביל לאתר חיצוני').isVisible(), 'warning')
+  await p.goto(base + '/#/campaigns'); await p.reload(); await p.locator('.rowMain', { hasText: 'טיוטה עם קישור' }).click(); await soon(() => p.locator('.detail .warnings').getByText('כפתור שמוביל לאתר חיצוני').isVisible(), 'warning')
 })
 
 /* Import */

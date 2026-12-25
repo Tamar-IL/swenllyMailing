@@ -73,7 +73,7 @@ import { campaigns as hc } from '../i18n/index.ts';
 import { designer as heD } from '../i18n/index.ts';
 import { writing as hw } from '../i18n/index.ts';
 import { LeaveGuard } from '../components/LeaveGuard.tsx';
-import { SignInAgain } from '../components/SignInAgain.tsx';
+import { SignInAgain, useOwnSignIn } from '../components/SignInAgain.tsx';
 import { dropUnsaved, keepUnsaved, listUnsaved, newClientKey, newPageId, SIGNED_OUT, unsavedKey, type UnsavedEntry } from '../lib/unsaved.ts';
 import {
   addBlock, designText, emptyDesign, fieldKey, fieldsWithoutFallback, hasOwnWords, incompleteBlocks, insertAt, isNameToken, isContentBlock, joinDesign, newBlock, onlyConditional, splitDesign,
@@ -738,6 +738,8 @@ function Composer({ who }: { who: string }) {
   const loadNewer = async () => { if (idRef.current) await openDraft(idRef.current, currentKey()); };
   /** Signed in again, or back in this business: what waited is saved. */
   const goOn = () => { setSigningIn(false); setTrouble(null); if (openedRef.current || !draftParam) void saveNow.current(); };
+  // Whatever was refused, a save or a list: the words are put aside in this browser, and the question comes up here.
+  useOwnSignIn(() => { stash(); setTrouble((was) => was ?? 'expired'); setSigningIn(true); });
   const comeBack = async () => { if (await returnHere()) goOn(); else toast(hw.business.failed); };
   /** A message of an automation has one place, so there is no copy to keep: the owner may put theirs over the newer one. */
   const putMineOver = async () => {
@@ -994,8 +996,9 @@ function Composer({ who }: { who: string }) {
     : broadcastId === null || editPending || saveState === 'saving' || emptyMessage ? he.composerFt2.saveBeforeTest : undefined;
   // Words the server does not have. Inside the app a save on its way is let finish; a failed one is asked about.
   const mayLose = !readOnly || (locked && saveState === 'error');
-  const failed = mayLose && (saveState === 'error' || trouble !== null);
   const atRisk = mayLose && (editPending || saveState === 'saving' || saveState === 'error');
+  // A session that ended while everything was already saved takes nothing with it.
+  const failed = mayLose && (saveState === 'error' || (trouble !== null && (trouble !== 'expired' || atRisk)));
   atRiskRef.current = atRisk;
   const trySave = async () => { await saveNow.current(); await chainRef.current; return lastSavedRef.current === currentKey(); };
 
@@ -1073,7 +1076,7 @@ function Composer({ who }: { who: string }) {
   const saveLine = (
     <p className="footnote save-line" role={trouble === null ? "status" : undefined}>
       {trouble === 'offline' ? (kept ? hw.save.offline : hw.save.offlineOnly)
-        : trouble === 'expired' ? hw.save.expired
+        : trouble === 'expired' ? (atRisk ? hw.save.expired : hw.signIn.ended)
         : trouble === 'other' ? hw.save.other
         : trouble === 'business' ? hw.save.business
         : trouble === 'conflict' ? hw.save.conflict
@@ -1104,7 +1107,7 @@ function Composer({ who }: { who: string }) {
     </InfoStrip>
   ) : trouble === 'expired' || trouble === 'other' ? (
     <InfoStrip tone="warn">
-      <p role="alert">{trouble === 'other' ? hw.save.other : hw.save.expired}</p>
+      <p role="alert">{trouble === 'other' ? hw.save.other : atRisk ? hw.save.expired : hw.signIn.ended}</p>
       <p><Button variant="secondary" size="sm" onClick={() => setSigningIn(true)}>{hw.signIn.open}</Button></p>
     </InfoStrip>
   ) : (
@@ -1120,7 +1123,7 @@ function Composer({ who }: { who: string }) {
   return (
     <>
       <LeaveGuard active={failed} closing={atRisk} kept={kept} trySave={trySave} />
-      <SignInAgain open={signingIn} other={trouble === 'other'} onClose={() => setSigningIn(false)}
+      <SignInAgain open={signingIn} other={trouble === 'other'} kept={kept} onClose={() => setSigningIn(false)}
         onDone={goOn} />
       {isStep ? <p><Link to={`/automations/${automationId}`} onClick={leaveStep} className="btn btn--text btn--sm">{heD.step.back}</Link></p> : null}
       <ScreenHeader

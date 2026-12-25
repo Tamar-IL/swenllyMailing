@@ -150,7 +150,7 @@ describe('another tab', () => {
     s.signOut(); s.landsIn = elsewhereMe; s.removed = true; type(ui, 'שלי');
     const pass = await ui.findByLabelText(he.login.password, undefined, L);
     fireEvent.change(pass, { target: { value: 'right' } }); fireEvent.submit(pass.closest('form')!);
-    await ui.findByText(hw.signIn.notHere, undefined, L);
+    await ui.findByText(hw.signIn.removedBody, undefined, L);
     assert.deepEqual([s.writes.length, s.rows.size, field(ui).value, kept().length], [1, 1, 'שלי', 1]);
   });
   it('a copy belongs to a person in a business: in another business of the same person it is not offered', async () => {

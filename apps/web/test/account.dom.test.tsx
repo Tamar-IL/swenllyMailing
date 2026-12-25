@@ -25,6 +25,7 @@ const { openBusiness } = await import('../src/lib/business.ts');
 const { uploadFile, uploadImportFile } = await import('../src/lib/api.ts');
 const { downloadSelection } = await import('../src/lib/people.ts');
 const ac = await import('../src/i18n/heAccount.ts');
+const hw = await import('../src/i18n/heWriting.ts');
 const hh = await import('../src/i18n/heHelp.ts');
 const hf = await import('../src/i18n/heFlows.ts');
 const hg = await import('../src/i18n/heGrowth.ts');
@@ -135,6 +136,80 @@ describe('the bell', () => {
     const down = mount('/files', { '/api/notices': () => ({ status: 500, json: { error: 'x' } }) });
     fireEvent.click(await button(down.ui, ac.bell.open));
     await down.ui.findByText(ac.bell.failed);
+  });
+});
+
+describe('the session ended while a screen is open', () => {
+  /** One person in two businesses. `out`: their session ended; `gone`: they were also removed from the open one. */
+  const world = () => {
+    const at = { out: false, gone: false, alone: false, tenant: 't1' };
+    const no = { status: 401, json: { error: 'unauthorized' } };
+    const TWO = [{ id: 't1', name: 'חנות', role: 'owner', active: true }, { id: 't2', name: 'ספרייה', role: 'member', active: false }];
+    const guarded = Object.fromEntries(Object.entries({ ...BASE, '/api/files': ok({ files: [], hidden: 0, removed: [] }) }).map(([k, h]) => [k, ((r) => (at.out ? no : h(r))) as Handler]));
+    return { at, routes: { ...guarded,
+      '/api/auth/me': () => (at.out ? no : { json: { ...me, tenant: { ...me.tenant, id: at.tenant } } }),
+      'POST /api/auth/login': ({ body }) => {
+        if (body!['password'] !== 'right' || at.alone) return { status: 401, json: { error: 'invalid_credentials' } };
+        at.out = false; at.tenant = at.gone ? 't2' : 't1'; return { json: { ok: true, csrfToken: 'x' } };
+      },
+      'POST /api/businesses/switch': ({ body }) => (at.gone && body!['businessId'] === 't1' ? { status: 404, json: { error: 'not_found' } } : { json: { ok: true } }),
+      '/api/businesses': () => (at.out ? no : { json: { businesses: at.gone ? [TWO[1]!] : TWO } }),
+    } as Record<string, Handler> };
+  };
+  const typed = async (ui: Ui) => { const phone = await ui.findByLabelText(ac.business.phone); fireEvent.change(phone, { target: { value: '03-1234567' } }); return phone as unknown as { value: string }; };
+  const save = async (ui: Ui) => fireEvent.click(await ui.findByRole('button', { name: ac.save.save }));
+  const enter = async (ui: Ui, word: string) => { const pass = await ui.findByLabelText(he.login.password); fireEvent.change(pass, { target: { value: word } }); fireEvent.submit(pass.closest('form')!); };
+
+  it('it is said over the page; signing in again keeps what was typed, and what did not load loads by itself', async () => {
+    const w = world(), { ui } = mount('/settings/business', w.routes);
+    const phone = await typed(ui);
+    w.at.out = true; await save(ui);
+    const dialog = await ui.findByRole('dialog', { name: hw.signIn.title });
+    await noAxe(dialog); assert.ok(within(dialog).getByText(hw.signIn.screenLost));
+    await enter(ui, 'wrong'); await within(dialog).findByText(hw.signIn.refused('חנות'));
+    await enter(ui, 'right');
+    await waitFor(() => assert.ok(!seen(ui.queryByRole('dialog'))));
+    assert.equal(phone.value, '03-1234567');
+  });
+  it('a screen opened after it ended loads by itself once they are back', async () => {
+    const w = world(), { ui } = mount('/settings/business', w.routes);
+    await ui.findByLabelText(ac.business.phone); w.at.out = true;
+    fireEvent.click(ui.getAllByRole('link').find((a) => a.getAttribute('href') === '/settings/team')!);
+    await enter(ui, 'right');
+    await ui.findByText('u2@example.com');
+  });
+  it('removed from this business: told so, what was typed can still be copied, and the way on is their other business', async () => {
+    const went: string[] = [], original = window.location.assign;
+    Object.defineProperty(window.location, 'assign', { value: (p: string) => went.push(p), configurable: true });
+    try {
+      const w = world(), { ui } = mount('/settings/business', w.routes);
+      const phone = await typed(ui);
+      w.at.out = true; w.at.gone = true; await save(ui); await enter(ui, 'right');
+      const dialog = await ui.findByRole('dialog', { name: hw.signIn.removedTitle('חנות') });
+      await noAxe(dialog); assert.equal(ui.getAllByRole('dialog').length, 1, 'and not a second question about the business');
+      fireEvent.click(within(dialog).getByRole('button', { name: hw.signIn.copyFirst }));
+      assert.equal(phone.value, '03-1234567');
+      fireEvent.click(ui.getByRole('button', { name: hw.signIn.open }));
+      fireEvent.click(await ui.findByRole('button', { name: hw.signIn.myBusiness }));
+      assert.deepEqual(went, ['/']);
+    } finally { Object.defineProperty(window.location, 'assign', { value: original, configurable: true }); }
+  });
+  it('removed and in no other business: the sentence says it may be that, and the sign-in screen is one press away', async () => {
+    const w = world(), { ui } = mount('/settings/business', w.routes);
+    await typed(ui); w.at.out = true; w.at.alone = true; await save(ui); await enter(ui, 'right');
+    await ui.findByText(hw.signIn.refused('חנות'));
+    fireEvent.click(ui.getByRole('button', { name: hw.signIn.screen }));
+    await waitFor(() => assert.ok(!seen(ui.queryByTestId('where')), 'the app is closed; the entry point shows the sign-in screen'));
+  });
+  it('an upload that is refused says it too, and only the newest dialog closes with Escape', async () => {
+    const w = world(), { ui } = mount('/settings/team', w.routes);
+    fireEvent.click(await button(ui, ac.team.invite));
+    fireEvent.change(await ui.findByLabelText(ac.team.inviteEmail), { target: { value: 'new@example.com' } });
+    w.at.out = true; await rtl.act(async () => { await uploadFile(new File(['x'], 'a.pdf')).catch(() => undefined); });
+    await ui.findByRole('dialog', { name: hw.signIn.title });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => assert.ok(!seen(ui.queryByRole('dialog', { name: hw.signIn.title }))));
+    assert.equal((ui.getByLabelText(ac.team.inviteEmail) as unknown as { value: string }).value, 'new@example.com');
   });
 });
 

@@ -200,3 +200,15 @@ the PRD may only be made stricter, never relaxed.
 
 > **System 2** (the standalone file-sharing product) lives in its own repository,
 > **`swenllyShare`**. Do **not** build it here.
+
+---
+
+## 10. Interface work: read the design rules first
+
+Before creating or changing **any** screen, component, style or interface copy, every agent reads
+`DESIGN_SYSTEM.md` and `AI_DESIGN_RULES.md`, and opens the closest existing screen in `app/`.
+
+- Use the tokens in `app/src/design/tokens.css` and the components in `app/src/ui`. Extend them; never bypass them.
+- The AI workspace is approved (`design/reference/laiby-workspace-v12.html`). Do not redesign it.
+- Finish with `npm run check`, `node scripts/qa.cjs` and `docs/design/QA_CHECKLIST.md`.
+- Mock data and simulated actions stay labelled until they are really connected.

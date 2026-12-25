@@ -1,0 +1,54 @@
+# AI Design Rules
+
+For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; this file is the short list of what to do and never do.
+
+## Before you write code
+
+1. Read the PRD requirement and its acceptance criterion.
+2. Open `#/showcase` and the closest existing screen. Start from its pattern, not from a blank page.
+3. Answer in one line each: What is the person trying to finish? What is the one main action? What can wait until it is asked for? What can go wrong? Where can Laiby save real work? What happens on a phone?
+4. Decide routine visual matters yourself. Ask the founder only when the answer changes the product, consent, or the business.
+
+## Always
+
+- Import from `src/ui` and use tokens. If something is missing, add it to the library and the showcase first, then use it.
+- One dark button per view. Lists are flat rows with hairlines.
+- Design loading, empty, no result, error and populated before calling a screen finished.
+- Offer undo for reversible changes; confirm only what cannot be undone or reaches other people.
+- Write logical CSS, isolate Latin text with `<bdi>`, and use the Hebrew singular.
+- Label mock data and mock actions on the screen. Never report a success that did not happen.
+- Use invented people and `example.com` addresses.
+
+## Never
+
+- Redesign the workspace, redraw the logo, or replace its icons.
+- Add a component library, icon package, chart library or new font.
+- Put a card in a card, build a grid of statistic cards, or use large headline numbers.
+- Add gradients, glass, glow, sparkles, emoji, or a colour that is not a token.
+- Use lime as a background, for text on white, or for more than one thing in a view.
+- Use native select, date, colour, `alert`, `confirm` or `title` tooltips.
+- Use weight 500 or 600, text above `--text-21` outside the workspace greeting, or `left` / `right` in new CSS.
+- Leave a visible control that does nothing, or hide the only way to do something behind hover.
+- Show open or click rates. The PRD excludes them, and filtered inboxes make them false.
+
+## Consent rules the interface must never bend
+
+- Nobody becomes active without their own "כן". Added, imported and changed addresses are pending.
+- Pending, removed and blocked people are never counted as recipients or mailed.
+- A removed or blocked person cannot be restored by the owner, by import, or by undoing something else.
+- The detail view shows what was asked, what was answered, and when.
+- No sending on Shabbat or festivals, or from 14:00 the day before.
+
+## Copy
+
+Short, natural, plain Hebrew. Name the action on the button. Say what happened, what is safe, and what to do next. No slogans, exclamation marks or technical words such as "שגיאה 500".
+
+| Instead of | Write |
+|---|---|
+| האם אתה בטוח? | להסיר 5 מנויים? |
+| הפעולה בוצעה בהצלחה | 5 מנויים הוסרו |
+| קלט לא תקין | חסר הסימן @ |
+
+## Before you say it is done
+
+Run `npm run check` and `node scripts/qa.cjs`, look at screenshots at 1440, 820 and 390, then go through `docs/design/QA_CHECKLIST.md`. If the workspace changed, rerun the prototype comparison. Report what you did not check.

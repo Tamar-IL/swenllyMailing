@@ -140,7 +140,7 @@ export const rules = {
   removeCondition: 'Remove condition {n}',
   remove: 'Remove',
   counting: 'Counting…',
-  matching: 'Matching now: {n} active subscribers',
+  matching: 'Matching now: {n:1 active subscriber|# active subscribers}',
   matchingNone: 'No one matches right now',
   incomplete: 'Complete the conditions to see how many match.',
   countFailed: 'We couldn’t count.',

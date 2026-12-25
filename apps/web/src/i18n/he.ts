@@ -179,15 +179,15 @@ export const feed: Record<string, string> = {
   'subscribe.requested': '{who} ביקש להצטרף. שלחנו בקשת אישור.',
   'subscribe.already_active': '{who} ביקש להצטרף, וכבר נמצא ברשימה. הודענו לו על כך.',
   'subscribe.confirmed': '{who} אישר והצטרף לרשימה. שלחנו מייל ברוכים הבאים.',
-  'subscribe.expired': 'בקשת ההצטרפות של {who} פגה אחרי {days} ימים ללא אישור. לא נוסף לרשימה.',
+  'subscribe.expired': 'בקשת ההצטרפות של {who} פגה אחרי {days:יום אחד|# ימים} ללא אישור. לא נוסף לרשימה.',
   'subscribe.clarification_sent': 'לא הצלחנו לקרוא את התשובה של {who}. ביקשנו ממנו להשיב "כן" בלבד.',
   unsubscribe: '{who} ביקש להסיר את עצמו. הסרנו מיד ושלחנו אישור.',
   'inbound.quarantined': 'הודעה מ{who} נחסמה: לא הצלחנו לאמת שהיא נשלחה באמת מהכתובת הזו. לא בוצעה שום פעולה.',
   'inbound.rate_limited': 'הודעות מ{who} נחסמו זמנית: יותר מדי בקשות בזמן קצר.',
-  'broadcast.sent': 'הדיוור "{subject}" נשלח ל-{n} נרשמים.',
+  'broadcast.sent': 'הדיוור "{subject}" נשלח {n:לנרשם אחד|ל-# נרשמים}.',
   'broadcast.settled': 'הדיוור "{subject}": {delivered} נמסרו, {bounced} חזרו, {complained} סומנו כספאם.',
   'broadcast.cancelled': 'שליחת הדיוור "{subject}" בוטלה. לא יצאה אף הודעה.',
-  'broadcast.failed': 'הדיוור "{subject}" נכשל. {n} הודעות לא יצאו.',
+  'broadcast.failed': 'הדיוור "{subject}" נכשל. {n:הודעה אחת לא יצאה|# הודעות לא יצאו}.',
   'file.attached': '{who} ביקש את "{fileName}". שלחנו אליו כקובץ מצורף.',
   'file.shared': '{who} ביקש את "{fileName}". שיתפנו איתו בגוגל דרייב.',
   // Drive connection tier, UX §4.3: the SAME event, when the private-share lane fell back to
@@ -361,7 +361,7 @@ export const broadcasts = {
   suppressionNote: 'כתובות שחזרו הוסרו אוטומטית מהרשימה כדי שהדיוורים הבאים ימשיכו להגיע לשאר.',
   sendVerification: 'אימות שליחה',
   unsubscribesHere: 'הסרות בעקבות הדיוור הזה',
-  cancelWindow: 'הדיוור יישלח בעוד {n} שניות.',
+  cancelWindow: 'הדיוור יישלח בעוד {n:שנייה אחת|# שניות}.',
   cancelSend: 'ביטול שליחה',
   cancelledToast: 'השליחה בוטלה. שום הודעה לא נשלחה.',
   cancelFailed: 'לא הצלחנו לבטל את השליחה.',
@@ -371,9 +371,9 @@ export const broadcasts = {
 export const composer = {
   title: 'כתיבת דיוור',
   recipients: 'נמענים',
-  recipientsCount: '{n} נרשמים פעילים',
+  recipientsCount: '{n:נרשם פעיל אחד|# נרשמים פעילים}',
   // AC-S4 rendered as UI. There is no recipient picker, by construction (AC-B1).
-  recipientsExcluded: '{n} ממתינים לאישור לא ייכללו.',
+  recipientsExcluded: '{n:ממתין אחד לאישור לא ייכלל|# ממתינים לאישור לא ייכללו}.',
   subject: 'נושא ההודעה',
   advertisingPrefix: 'פרסומת',
   advertisingHelp: 'החוק מחייב לסמן הודעות פרסומיות. הסימון יופיע בתחילת הנושא.',
@@ -492,7 +492,7 @@ export const files = {
   readyNone: 'הקובץ נשמר. שתי דרכי הקבלה עדיין בהכנה.',
 
   auditTitle: 'מי קיבל את הקובץ',
-  auditHeadline: 'הקובץ "{fileName}" נשלח ל-{recipients} כתובות. {denied} בקשות נדחו.',
+  auditHeadline: 'הקובץ "{fileName}" נשלח {recipients:לכתובת אחת|ל-# כתובות}. {denied:בקשה אחת נדחתה|# בקשות נדחו}.',
   auditColumns: {
     at: 'מתי', requester: 'מי ביקש', identity: 'אימות זהות', decision: 'מה עשינו', note: 'הערה',
   },
@@ -887,14 +887,14 @@ export const inbound = {
   bulkReleaseBack: 'חזרה',
   bulkReleaseReviewTitle: 'לאשר את השחרור המרוכז?',
   bulkReleaseReviewWindow: 'טווח',
-  bulkReleaseReviewWindowValue: 'ב-{n} השעות האחרונות',
+  bulkReleaseReviewWindowValue: '{n:בשעה האחרונה|ב-# השעות האחרונות}',
   bulkReleaseReviewDomain: 'דומיין שולח',
   bulkReleaseReviewDomainAll: 'הכול',
   bulkReleaseReviewCap: 'תקרה',
   bulkReleaseConfirm: 'אישור ושחרור',
   bulkReleaseRunning: 'משחררים…',
   bulkReleaseResultTitle: 'תוצאת השחרור המרוכז',
-  bulkReleaseSummary: 'שוחררו {released} מתוך {attempted} הודעות שנבדקו.',
+  bulkReleaseSummary: 'הודעות שנבדקו: {attempted}. מתוכן שוחררו: {released}.',
   bulkReleaseMoreEligible:
     'נמצאו יותר מ-200 הודעות מתאימות בחלון הזמן הזה. הופעל שחרור על 200 הישנות ביותר. '
     + 'אפשר להפעיל שוב כדי להמשיך בשאר.',
@@ -1070,7 +1070,7 @@ export const empty = {
     body: 'שתפו את כתובת ההרשמה שלכם, או שלחו לעצמכם מייל בדיקה כדי לראות איך זה עובד.',
   },
   homeQuiet: {
-    title: 'לא הגיע דבר ב-{days} הימים האחרונים.',
+    title: 'לא הגיע דבר {days:ביממה האחרונה|ב-# הימים האחרונים}.',
     body: 'זה לא אומר שמשהו לא בסדר — המערכת מאזינה כל הזמן. בדיקה אחרונה: {when}.',
   },
   homeQuietToday: {
@@ -1081,7 +1081,7 @@ export const empty = {
   subscribersPending: { title: 'אין כרגע נרשמים שממתינים לאישור.', body: '' },
   subscribersTab: { title: 'אין כרגע נרשמים במצב הזה.', body: '' },
   search: { title: 'לא נמצאה כתובת שמתאימה ל"{q}".', body: '' },
-  broadcasts: { title: 'עוד לא שלחתם דיוור.', body: 'הדיוור יגיע רק ל-{n} הנרשמים שאישרו.' },
+  broadcasts: { title: 'עוד לא שלחתם דיוור.', body: 'הדיוור יגיע רק {n:לנרשם אחד שאישר|ל-# הנרשמים שאישרו}.' },
   files: {
     title: 'עוד לא העליתם קבצים.',
     body: 'כל קובץ שתעלו יקבל שתי דרכי קבלה — אחת לנמענים עם אינטרנט מסונן ואחת לנמענים עם מייל בלבד.',
@@ -1161,7 +1161,7 @@ export const imports = {
 
   // mapping, doc 21 §7.2 / visual 23 §6.2
   mappingTitle: 'מיפוי עמודות',
-  mappingIntro: 'נמצאו {n} עמודות. לכל עמודה בחרו מה היא:',
+  mappingIntro: '{n:נמצאה עמודה אחת|נמצאו # עמודות}. לכל עמודה בחרו מה היא:',
   columnHeader: 'עמודה',
   roleHeader: 'מה זה?',
   roleLabel: 'מה העמודה {name}?', // [new copy] (a11y label for each select)
@@ -1195,7 +1195,7 @@ export const imports = {
   deleteConfirmBody: 'הרשימה שנקראה תימחק ולא יישלח אף מייל.', // [new copy]
   deleteFailed: 'לא הצלחנו למחוק. אפשר לנסות שוב.', // [new copy]
   uploadedAt: 'עלה ב-{when}',
-  fromRows: 'מתוך {n} שורות:',
+  fromRows: 'מתוך {n:שורה אחת|# שורות}:',
   importedTab: 'ייובאו',
   notImportedTab: 'לא ייובאו',
   willReceive: 'יקבלו בקשת אישור',
@@ -1240,16 +1240,16 @@ export const imports = {
   excludeFailed: 'לא הצלחנו לעדכן את השורה. לא השתנה כלום.', // [new copy]
   excludeStale: 'הרשימה כבר לא במצב בדיקה. נטען מחדש.', // [new copy]
   groupsTitle: 'קבוצות',
-  groupsIntro: 'נמצאו {n} קבוצות בקובץ. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:',
+  groupsIntro: '{n:נמצאה קבוצה אחת|נמצאו # קבוצות} בקובץ. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:',
   groupsClosed: { archived: 'הקבוצה בארכיון. האנשים יצטרפו לרשימה, אבל לא לקבוצה.', smart: 'זו קבוצה חכמה, והיא נקבעת לפי התנאים שלה. האנשים יצטרפו לרשימה, אבל לא לקבוצה.' } as Record<string, string>,
   groupArchived: 'הקבוצה הזאת בארכיון, ואי אפשר לצרף אליה. בחרו שם אחר.', groupSmart: 'זו קבוצה חכמה, ואי אפשר לצרף אליה מרשימה. בחרו שם אחר.',
   groupsExisting: 'קבוצה בשם הזה כבר קיימת — הנרשמים יתווספו אליה.',
   groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהקובץ)".', // [new copy]
   groupsFailed: 'לא הצלחנו לעדכן את הקבוצות. לא השתנה כלום.', // [new copy]
-  bannerWaiting: 'יש ייבוא שמחכה לאישור שלכם: {n} כתובות.',
-  bannerSaved: 'יש רשימה שמורה של {n} כתובות עד {when}. ההזמנות יישלחו אחרי אישור.',
-  bannerSavedLive: 'יש רשימה שמורה של {n} כתובות עד {when}. אפשר להמשיך ולייבא אותה.', // [new copy]
-  bannerSending: 'ייבוא של {n} כתובות בתהליך.', // [new copy]
+  bannerWaiting: 'יש ייבוא שמחכה לאישור שלכם: {n:כתובת אחת|# כתובות}.',
+  bannerSaved: 'יש רשימה שמורה של {n:כתובת אחת|# כתובות} עד {when}. ההזמנות יישלחו אחרי אישור.',
+  bannerSavedLive: 'יש רשימה שמורה של {n:כתובת אחת|# כתובות} עד {when}. אפשר להמשיך ולייבא אותה.', // [new copy]
+  bannerSending: 'ייבוא של {n:כתובת אחת|# כתובות} בתהליך.', // [new copy]
   bannerContinue: 'המשך',
   bannerView: 'צפייה', // [new copy]
   bannerDelete: 'מחיקה',
@@ -1288,7 +1288,7 @@ export const imports = {
   verbalNotEnough: 'הסכמה בעל פה, בלי תיעוד בכתב, לא מספיקה.',
   whatHappens: 'מה יקרה אחרי הלחיצה:',
   whatHappensList: [
-    'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
+    '{n:האדם שברשימה יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותו ומבקש|כל אחד מ-# האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש} להשיב "כן" כדי להצטרף.',
     'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
     'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
     'ההצהרה נשמרת עם הקובץ והתאריך, ואפשר להציג אותה אם יידרש.',
@@ -1327,14 +1327,14 @@ export const imports = {
   saveFailedNetwork: 'השמירה לא התבצעה. לא נשלח אף מייל.', // [new copy]
   attestRequired: 'כדי להמשיך צריך לסמן את ההצהרה ולבחור איך הם הסכימו.', // [new copy] (server-side 400s)
   wrongState: 'הייבוא הזה כבר בשלב אחר. נטען מחדש.', // [new copy]
-  imported: 'נוספו {k} מתוך {n} נרשמים. השאר לא נוספו ולא נשלח אליהם דבר.',
+  imported: 'מספר הנרשמים שנוספו: {k} מתוך {n}. השאר לא נוספו ולא נשלח אליהם דבר.',
   listSavedAwaitingCommit: 'הרשימה נשמרה אבל ההזמנות עדיין לא יצאו.', // [new copy]
-  commitNow: 'ייבוא {n} נרשמים', // [new copy] (the second click after a saved list)
+  commitNow: 'ייבוא {n:נרשם אחד|# נרשמים}', // [new copy] (the second click after a saved list)
 
   // progress, doc 21 §7.4
   progressTitle: 'הייבוא בוצע',
   heldTitle: 'הרשימה נשמרה',
-  heldBody: '{n} כתובות מוכנות · {m} לא נוספו. עד שההזמנות יֵצאו אף אחד מהם לא יקבל מייל.',
+  heldBody: '{n:כתובת אחת מוכנה|# כתובות מוכנות} · {m:אחת לא נוספה|# לא נוספו}. עד שההזמנות יֵצאו אף אחד מהם לא יקבל מייל.',
   committingLine: 'מוסיפים את הכתובות כממתינות לאישור…', // [new copy]
   addedLine: { one: 'הוספנו כתובת אחת כממתינה לאישור.', two: 'הוספנו שתי כתובות כממתינות לאישור.', many: 'הוספנו {n} כתובות כממתינות לאישור.' },
   notAddedLine: { one: 'כתובת אחת לא נוספה.', two: 'שתי כתובות לא נוספו.', many: '{n} כתובות לא נוספו.' },
@@ -1353,7 +1353,7 @@ export const imports = {
   toSubscribers: 'מעבר לנרשמים',
   toCompose: 'לכתיבת דיוור',
   composeDisabled: 'ייפתח כשמישהו יאשר',
-  updatedAgo: 'עודכן לפני {n} שניות', // [new copy]
+  updatedAgo: 'עודכן לפני {n:שנייה אחת|# שניות}', // [new copy]
   lastLoadFailed: 'לא הצלחנו לרענן. מוצג המצב האחרון שהתקבל.', // [new copy]
 
   // halted, doc 21 §7.8 (warm, never red, no individual named)
@@ -1423,14 +1423,14 @@ export const importsPaste = {
   allNotImportedOk: 'כל השורות ברשימה תקינות.', // [new copy]
   everythingExcluded: 'כל השורות ברשימה לא ייובאו. עברו ללשונית "לא ייובאו" כדי לראות למה.', // [new copy]
   noRowsToImport: 'אין כתובות לייבוא ברשימה הזו.', // [new copy]
-  groupsIntro: 'נמצאו {n} קבוצות ברשימה. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:', // [new copy]
+  groupsIntro: '{n:נמצאה קבוצה אחת|נמצאו # קבוצות} ברשימה. מי שבקבוצה שלא סומנה יצטרף בלי קבוצה:', // [new copy]
   groupsReserved: 'השם הזה שמור למערכת. הקבוצה תיווצר עם התוספת "(מהרשימה)".', // [new copy]
   notInvitableFootnote: 'כתובות שהוסרו בעבר או שחזרו אף פעם לא מוזמנות מחדש — גם אם הן ברשימה. זה מגן עליכם.', // [new copy]
   declare: 'האנשים ברשימה הזו הסכימו בכתב לקבל ממני מייל.', // [new copy]
   /** Only the other screen language needs to be told what the declaration says. */
   declareMeaning: '',
   whatHappensList: [
-    'כל אחד מ-{n} האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש להשיב "כן" כדי להצטרף.',
+    '{n:האדם שברשימה יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותו ומבקש|כל אחד מ-# האנשים יקבל מייל הזמנה אחד, שמסביר מי הוסיף אותם ומבקש} להשיב "כן" כדי להצטרף.',
     'רק מי שישיב "כן" יצטרף לרשימה ויקבל דיוורים. מי שלא ישיב לא יקבל כלום. מי שישיב "לא ביקשתי" לא ייפנו אליו שוב.',
     'ההזמנה נשלחת פעם אחת בלבד לכל כתובת.',
     'ההצהרה נשמרת עם הרשימה והתאריך, ואפשר להציג אותה אם יידרש.',
@@ -1516,7 +1516,7 @@ export const groups = {
   save: 'שמירת הקבוצה', // [new copy]
   saved: 'הקבוצה נשמרה.', // [new copy]
   contentChanged: 'הקבוצה השתנתה מאז שפתחתם אותה. לא נשמר כלום — זו הגרסה המעודכנת.', // [new copy]
-  counts: '{n} נרשמים · {a} פעילים · {p} ממתינים',
+  counts: '{n:נרשם אחד|# נרשמים} · {a:פעיל אחד|# פעילים} · {p:ממתין אחד|# ממתינים}',
   membersTitle: 'חברי הקבוצה', // [new copy]
   membersEmpty: 'אין עדיין אנשים בקבוצה הזו.',
   memberColumns: { email: 'כתובת', status: 'מצב', source: 'איך נוסף', added: 'נוסף ב-' }, // [new copy]
@@ -1532,21 +1532,21 @@ export const groups = {
   addSearch: 'חיפוש לפי שם או כתובת', // [new copy]
   addSearchGo: 'חיפוש', // [new copy]
   addPick: 'בחירת {email}', // [new copy]
-  addSelected: 'נבחרו {n} נרשמים', // [new copy]
+  addSelected: '{n:נבחר נרשם אחד|נבחרו # נרשמים}', // [new copy]
   addNoneFound: 'לא נמצאו נרשמים.', // [new copy]
   addNext: 'בדיקה לפני ההוספה', // [new copy]
   removeFromGroup: 'הוצאה מהקבוצה',
   removeTitle: 'הוצאה מהקבוצה', // [new copy]
   removeNote: 'יוצא מהקבוצה בלבד. הוא נשאר ברשימה.',
-  previewAdd: 'יתווספו {added} אנשים. {alreadyIn} כבר בקבוצה.',
-  previewAddSplit: '{active} פעילים ו-{pending} ממתינים לאישור. ממתינים לא יקבלו דיוורים עד שיאשרו.', // [new copy]
-  previewRemove: 'יוצאו {removed} אנשים מהקבוצה. {notIn} לא היו בה.', // [new copy]
+  previewAdd: '{added:יתווסף אדם אחד|יתווספו # אנשים}. {alreadyIn:אחד כבר|# כבר} בקבוצה.',
+  previewAddSplit: '{active:פעיל אחד|# פעילים} ו{pending:אחד שממתין|-# שממתינים} לאישור. ממתינים לא יקבלו דיוורים עד שיאשרו.', // [new copy]
+  previewRemove: '{removed:אדם אחד יוצא|# אנשים יוצאו} מהקבוצה. {notIn:אחד לא היה|# לא היו} בה.', // [new copy]
   confirmAdd: 'הוספה',
   confirmRemove: 'הוצאה', // [new copy]
   back2: 'חזרה', // [new copy]
   reviewChanged: 'המצב השתנה מאז שבדקתם. לא שונה כלום. כך זה נראה עכשיו — בדקו ואשרו שוב.', // [new copy]
-  addedToast: '{n} נרשמים נוספו לקבוצה "{name}".',
-  removedToast: '{n} יצאו מהקבוצה "{name}".', // [new copy]
+  addedToast: '{n:נרשם אחד נוסף|# נרשמים נוספו} לקבוצה "{name}".',
+  removedToast: '{n:נרשם אחד יצא|# יצאו} מהקבוצה "{name}".', // [new copy]
   nothingToChange: 'לא נבחר אף נרשם.', // [new copy]
   tooManyIds: 'אפשר לשנות עד {max} נרשמים בבת אחת.', // [new copy]
   unknownSubscribers: 'אחד הנרשמים שנבחרו לא נמצא. רעננו את המסך ונסו שוב.', // [new copy]
@@ -1560,7 +1560,7 @@ export const audience = {
   group: 'קבוצה:',
   selectLabel: 'בחירת קבוצה', // [new copy]
   selectPlaceholder: 'בחרו קבוצה',
-  option: '{name} — {active} פעילים',
+  option: '{name} — {active:פעיל אחד|# פעילים}',
   optionEmpty: '{name} — אין פעילים',
   help: 'בחרו למי לשלוח.',
   zeroActive: 'אין בקבוצה הזו נרשמים פעילים, ולכן אין למי לשלוח.',
@@ -1575,11 +1575,11 @@ export const audience = {
 } as const;
 
 export const sendModal = {
-  recipientsAll: 'כל הנרשמים הפעילים — {n} נמענים',
-  recipientsGroup: 'קבוצת "{name}" — {n} נמענים',
+  recipientsAll: 'כל הנרשמים הפעילים — {n:נמען אחד|# נמענים}',
+  recipientsGroup: 'קבוצת "{name}" — {n:נמען אחד|# נמענים}',
   recipientsNone: 'עוד לא נבחר', // [new copy]
   ownerOnly: 'רק בעל החשבון יכול לתזמן ולשלוח דיוור.', // [new copy]
-  excludedGroup: '{k} בקבוצה שעדיין ממתינים לאישור',
+  excludedGroup: '{k:אחד בקבוצה שעדיין ממתין|# בקבוצה שעדיין ממתינים} לאישור',
   subject: 'נושא', // [new copy]
   body: 'תוכן', // [new copy]
   lockLine: 'הטיוטה נעולה בזמן הבדיקה. העוזר לא יכול לשנות אותה עד שתסגרו את המסך הזה.',
@@ -1635,12 +1635,12 @@ export const tmpl = {
   footerPending: 'החתימה ושורת ההסרה יוצגו כאן אחרי השמירה הראשונה.', // [new copy]
   save: 'שמירה',
   cancel: 'ביטול',
-  lintFooter: 'חסימה מונעת שמירה, לא שליחה.',
+  lintFooter: 'אם יש בתבנית משהו שהסינון חוסם, אי אפשר לשמור אותה עד שמתקנים. אזהרות לא מונעות שמירה.',
   unsavedTitle: 'יש שינויים שלא נשמרו.',
   unsavedSave: 'שמירה',
   unsavedLeave: 'יציאה בלי לשמור',
   saved: 'התבנית "{name}" נשמרה.',
-  savedWarnings: 'התבנית "{name}" נשמרה, עם {n} אזהרות.', // [new copy]
+  savedWarnings: 'התבנית "{name}" נשמרה, עם {n:אזהרה אחת|# אזהרות}.', // [new copy]
   saveFailed: 'לא הצלחנו לשמור את התבנית. נסו שוב.', // [new copy]
   contentChanged: 'התבנית השתנתה מאז שפתחתם אותה. לא נשמר כלום — זו הגרסה המעודכנת.', // [new copy]
   assistantNote: 'התבנית הוצעה על ידי העוזר. עד שתשמרו אותה אי אפשר להשתמש בה.', // [new copy]
@@ -1662,8 +1662,8 @@ export const tmpl = {
     subject_invalid: 'הנושא מכיל תווים שאי אפשר לשמור.', // [new copy]
     bodyText_invalid: 'התוכן מכיל תווים שאי אפשר לשמור.', // [new copy]
   } as Record<string, string>,
-  lintBlocked: 'אי אפשר לשמור תבנית עם חסימה: {what}. תקנו ושמרו שוב.',
-  lintBlockedMany: 'אי אפשר לשמור תבנית עם {n} חסימות. תקנו ושמרו שוב.', // [new copy]
+  lintBlocked: 'התבנית לא נשמרה, כי יש בה משהו שהסינון חוסם: {what}. תקנו ושמרו שוב.',
+  lintBlockedMany: 'התבנית לא נשמרה, כי יש בה {n:דבר אחד|# דברים} שהסינון חוסם. תקנו ושמרו שוב.', // [new copy]
   nameTakenReplace: 'להחליף',
   nameTakenOther: 'לבחור שם אחר',
   replaced: 'התבנית "{name}" הוחלפה.', // [new copy]
@@ -1704,7 +1704,7 @@ export const testSend = {
   loadFailed: 'לא הצלחנו לטעון את הכתובות שלכם.', // [new copy]
   unverified: 'כדי לשלוח בדיקה, אמתו קודם את הכתובת שלכם.',
   unverifiedLink: 'שליחת קוד אימות',
-  remaining: 'נותרו {h} בדיקות בשעה הקרובה ו-{d} להיום.', // [new copy]
+  remaining: 'בדיקות שנותרו: {h} בשעה הקרובה, {d} להיום.', // [new copy]
   queued: 'מייל הבדיקה בדרך אל {email}…', // [new copy]
   sent: 'נשלח מייל בדיקה אל {email} ב-{time}. אם הוא לא מופיע בתוך כמה דקות — בדקו בספאם.',
   arrived: 'הגיע?',

@@ -146,7 +146,7 @@ export const rules = {
   removeCondition: 'הסרה: תנאי {n}',
   remove: 'הסרה',
   counting: 'סופרים…',
-  matching: 'מתאימים כרגע: {n} נרשמים פעילים',
+  matching: 'מתאימים כרגע: {n:נרשם פעיל אחד|# נרשמים פעילים}',
   matchingNone: 'כרגע אף אחד לא מתאים',
   incomplete: 'השלימו את התנאים כדי לראות כמה מתאימים.',
   countFailed: 'לא הצלחנו לספור.',

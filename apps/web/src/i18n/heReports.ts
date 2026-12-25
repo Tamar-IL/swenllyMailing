@@ -29,7 +29,7 @@ export const sent = {
     delivered: 'השרת של הנמען אישר שקיבל', bounced: 'הכתובת לא קיבלה את ההודעה', complained: 'הנמען סימן כספאם', unsubscribed: 'הוסרו מהרשימה תוך שבוע מההודעה, גם מי שסימן כספאם', requests: 'ביקשו קובץ תוך שבוע מההודעה',
   } as Record<string, string>,
   before: 'בתקופה הקודמת', same: (was: string): string => `כמו בתקופה הקודמת (${was})`, up: (was: string): string => `עלייה מ־${was}`, down: (was: string): string => `ירידה מ־${was}`, noBefore: 'לא נשלח דבר בתקופה הקודמת',
-  waiting: (n: string): string => `על ${n} הודעות עוד אין אישור שהגיעו.`,
+  waiting: (n: string): string => (Number(n) === 1 ? 'על הודעה אחת עוד אין אישור שהגיעה.' : `על ${n} הודעות עוד אין אישור שהגיעו.`),
   notCompared: 'בתקופה הזאת יש יותר דיוורים ממה שאפשר לסכם יחד, ולכן אין השוואה.',
   capped: (shown: number, total: number): string => `מוצגים ${shown} הדיוורים האחרונים מתוך ${total}. כדי לראות את השאר, בחרו תקופה קצרה יותר.`,
   tiny: 'פחות מ־0.1%',

@@ -27,7 +27,7 @@ export const sent = {
     delivered: 'The recipient’s server confirmed receipt', bounced: 'The address did not accept the email', complained: 'The recipient marked it as spam', unsubscribed: 'Removed from the list within a week of the email, including anyone who marked it as spam', requests: 'Asked for a file within a week of the email',
   } as Record<string, string>,
   before: 'In the previous period', same: (was: string): string => `Same as the previous period (${was})`, up: (was: string): string => `Up from ${was}`, down: (was: string): string => `Down from ${was}`, noBefore: 'Nothing was sent in the previous period',
-  waiting: (n: string): string => `No delivery confirmation yet for ${n} emails.`,
+  waiting: (n: string): string => `No delivery confirmation yet for ${n} ${Number(n) === 1 ? 'email' : 'emails'}.`,
   notCompared: 'This period has more campaigns than can be added up together, so there is no comparison.',
   capped: (shown: number, total: number): string => `Showing the latest ${shown} of ${total} campaigns. To see the rest, choose a shorter period.`,
   tiny: 'under 0.1%',

@@ -45,7 +45,7 @@ export const stepSub = {
     expiredOn: 'The list was deleted on {when} because it wasn’t sent in time. You can upload it again.',
     expiredHeld: 'The list was deleted because invitations aren’t available yet. You can skip this step, or upload the list again when they are.',
     expiredHeldOn: 'The list was deleted on {when} because invitations aren’t available yet. You can skip this step, or upload the list again when they are.',
-    waiting: 'An import is waiting for your approval: {n} addresses.',
+    waiting: 'An import is waiting for your approval: {n:1 address|# addresses}.',
     waitingNoCount: 'An import is waiting for your approval.',
     signedUp: 'Active subscribers already on your list: {n}.',
     savedNoDetail: 'The list was saved.',

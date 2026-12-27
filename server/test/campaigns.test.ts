@@ -118,7 +118,7 @@ describe('trouble on the way', () => {
     const real = globalThis.fetch, m: Mail = { from: { name: 'a', email: 'a@x.example' }, to: 'b@x.example', subject: 's', text: 't', html: 'h', key: 'K' }, seen: any[] = []
     const answer = (status: number, body: object) => { globalThis.fetch = (async (_: string, o: any) => { seen.push(JSON.parse(o.body)); return new Response(JSON.stringify(body), { status }) }) as any }
     try {
-      answer(201, { messageId: '<1@x>' }); assert.equal(await brevo('k')(m), '<1@x>'); assert.equal(seen[0].headers.idempotencyKey, 'K'); assert.deepEqual(seen[0].tags, ['K'])
+      answer(201, { messageId: '<1@x>' }); assert.equal(await brevo('k')(m), '<1@x>'); assert.equal(seen[0].headers.idempotencyKey, 'K'); assert.deepEqual(seen[0].tags, ['K']); assert.equal(seen[0].to[0].contactPixelTrackingConsent, false)
       answer(400, { code: 'duplicate_parameter' }); assert.equal(await brevo('k')(m), '')
       answer(429, {}); await assert.rejects(brevo('k')(m), Busy); answer(402, {}); await assert.rejects(brevo('k')(m), Busy); answer(400, { code: 'invalid_parameter' }); await assert.rejects(brevo('k')(m), Refused)
       answer(500, {}); await assert.rejects(brevo('k')(m), (e) => !(e instanceof Busy) && !(e instanceof Refused))

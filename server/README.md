@@ -14,17 +14,17 @@ Open http://localhost:8787 and sign in with the owner's address. Without provide
 
 ## Settings
 
-Environment variables, or a `.env` file here (never committed). With `NODE_ENV=production` the server refuses to start without the first five.
+Environment variables, or a `.env` file here (never committed). With `NODE_ENV=production` the server refuses to start when one of the first seven is missing or cannot work, and lists every problem. To put it on a server, see `deploy/README.md`.
 
 | Name | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
-| `MAIL_DOMAIN` | The domain of all join addresses |
-| `PUBLIC_URL` | The address of the site, `https://…`. Pictures in mail are loaded from it |
+| `MAIL_DOMAIN` | The domain of all join addresses: `laiby.app` |
+| `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
 | `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
 | `BREVO_KEY` | Brevo API key, for sending |
-| `BREVO_HOOK_TOKEN` | A long random word that Brevo sends back with delivery reports |
-| `PROXIES` | How many proxies stand in front of the server, usually `1`. Needed for a fair sign-in limit |
+| `BREVO_HOOK_TOKEN` | A long random word (24 characters or more) that Brevo sends back with delivery reports |
+| `PROXIES` | How many proxies stand in front of the server, usually `1`. A wrong number lets one visitor use up everyone's sign-in tries |
 | `PORT` | Default 8787 |
 
 ## Connecting the mail

@@ -1,0 +1,8 @@
+
+laiby.app {
+	reverse_proxy laiby-web:8787
+}
+
+www.laiby.app {
+	redir https://laiby.app{uri} permanent
+}

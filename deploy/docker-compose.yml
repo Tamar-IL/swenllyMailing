@@ -1,0 +1,45 @@
+# Laiby on the shared server. Ports 80 and 443 belong to the Caddy of another project, so nothing
+# here opens a port: Caddy reaches the site by name, over its own network. See README.md.
+name: laiby
+
+services:
+  laiby-db:
+    image: postgres:16
+    restart: unless-stopped
+    env_file: db.env
+    command: ["postgres", "-c", "shared_buffers=48MB", "-c", "max_connections=40"]
+    volumes: ["laiby-pgdata:/var/lib/postgresql/data"]
+    networks: [laiby-internal]
+    mem_limit: 256m
+    oom_score_adj: 500
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U laiby -d laiby"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    logging: &logging { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  # Exactly one copy: live updates and the sign-in limit are kept in its memory.
+  laiby-web:
+    build: { context: .., dockerfile: Dockerfile }
+    image: laiby:local
+    restart: unless-stopped
+    env_file: laiby.env
+    depends_on:
+      laiby-db: { condition: service_healthy }
+    networks: [laiby-internal, edge]
+    mem_limit: 640m
+    cpus: 1.0
+    oom_score_adj: 500
+    stop_grace_period: 40s
+    logging: *logging
+
+volumes:
+  laiby-pgdata:
+
+networks:
+  laiby-internal:
+    internal: true
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:-whatsapp-web-client_default}

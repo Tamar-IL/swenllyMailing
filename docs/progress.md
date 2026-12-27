@@ -11,3 +11,7 @@ Next: domain, provider accounts and hosting, then campaign sending.
 **2026-12-25: Campaign sending, on the server.** Planning, sending, live progress, delivery results, test mail to the owner and pictures in mail. The calendar is checked at every batch; nobody gets a mail twice.
 Not done: live test with Mailgun and Brevo, hosting, real AI answers. Drafts still live in the browser that wrote them.
 Next: domain, provider accounts and hosting; then a first real send to a small list.
+
+**2026-12-27: Ready to host on `laiby.app`.** Founder bought the domain and chose this version. Added the image, the stack and its guide in `deploy/`; the server now refuses to start with a missing or unusable setting; mail asks Brevo for no tracking. Join addresses are `<studio>@laiby.app`.
+Checked: all tests on real PostgreSQL, a production start from the image's own file layout, a forged mail held, backup and restore. Not checked: `docker build` (no Docker here), live Mailgun and Brevo, a real filter.
+Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6. Open: Brevo may pass links through its own address.

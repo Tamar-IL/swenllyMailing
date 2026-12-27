@@ -46,9 +46,10 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
 }
 
 const OFFLINE = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
+/** Who opened or clicked is never asked for. Brevo honours this once "per-contact tracking consent" is on in the account; see deploy/README.md. */
 export const brevo = (key: string): Provider => async (m) => {
   const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ sender: m.from, to: [{ email: m.to }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, headers: { ...m.headers, ...(m.key ? { idempotencyKey: m.key } : {}) }, ...(m.key ? { tags: [m.key] } : {}) }) })
+    body: JSON.stringify({ sender: m.from, to: [{ email: m.to, contactPixelTrackingConsent: false }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, headers: { ...m.headers, ...(m.key ? { idempotencyKey: m.key } : {}) }, ...(m.key ? { tags: [m.key] } : {}) }) })
     .catch((e) => { const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code; throw OFFLINE.includes(code) ? new Busy(`Brevo cannot be reached: ${code}`) : e })
   if (r.ok) return ((await r.json()) as { messageId: string }).messageId
   const said = (await r.text()).slice(0, 200), why = `Brevo ${r.status}: ${said}`

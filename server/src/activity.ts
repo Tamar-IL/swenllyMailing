@@ -23,20 +23,23 @@ export async function activity(q: Q, who: Role, ask: Ask): Promise<Log> {
   const only = kind ? actionsOf(kind) : who === 'admin' ? null : names.filter((_, i) => kindOf(known[i]) !== 'team'), rest = kind === 'other' && who === 'admin'
   const rows = await q('select id::text, at, actor, action, detail from audit where ($1::text[] is null or action = any($1) or ($2 and action <> all($3))) and ($4::text is null or actor = $4) and ($5::bigint is null or id < $5) order by audit.id desc limit $6',
     [only, rest, names, ask.by?.slice(0, 80) || null, /^\d{1,18}$/.test(ask.before ?? '') ? ask.before : null, PAGE + 1])
-  const page = rows.slice(0, PAGE), pick = (f: (d: Row, a: string) => unknown) => [...new Set(page.map((r) => str(f(r.detail, r.action))).filter(Boolean))]
+  return { items: await entries(q, rows.slice(0, PAGE)), more: rows.length > PAGE }
+}
+/** Rows of the log as a screen may see them, with today's names. */
+export async function entries(q: Q, page: Row[]): Promise<Entry[]> {
+  const pick = (f: (d: Row, a: string) => unknown) => [...new Set(page.map((r) => str(f(r.detail, r.action))).filter(Boolean))]
   const person = (d: Row, a: string) => (['add', 'rename', 'address'].includes(a) ? d.id : d.subscriber ?? (Array.isArray(d.ids) && d.count === 1 ? d.ids[0] : undefined))
   const group = (d: Row, a: string) => (/Group$/.test(a) ? d.id : d.group ?? d.audience), file = (d: Row, a: string) => (/File$/.test(a) ? d.id : a.startsWith('file.') ? d.file : undefined), mail = (d: Row, a: string) => (kindOf(nameOf(a)) === 'mail' ? d.id : undefined)
   const [people, groups, files, mails] = await Promise.all([ // one connection, so they run one after another all the same
     q('select id, name, email from subscribers where id = any($1)', [pick(person)]), q('select id, name, deleted_at is null as live from groups where id = any($1)', [pick(group)]),
     q('select id, title as name, deleted_at is null as live from files where id = any($1)', [pick(file)]), q("select id, title as name, status <> 'draft' as live from campaigns where id = any($1)", [pick(mail)])])
   const find = (list: Row[], id: unknown) => list.find((x) => x.id === id)
-  const items = page.map((r): Entry => {
+  return page.map((r): Entry => {
     const d = r.detail as Row, p = find(people, person(d, r.action)), g = find(groups, group(d, r.action)), f = find(files, file(d, r.action)), c = find(mails, mail(d, r.action)), about = facts(d)
     const [on, to] = p ? [p.name || p.email, 'subscribers/' + p.id] : f ? [f.name, f.live && 'files/' + f.id] : c ? [c.name, c.live && 'campaigns/' + c.id] : g && /Group$/.test(r.action) ? [g.name, g.live && 'groups/' + g.id] : []
     const where = d.group === 'all' || (r.action === 'join' && d.group === 'all') ? 'הרשימה הכללית' : g && !/Group$/.test(r.action) ? g.name : undefined
     return { id: r.id, at: r.at.toISOString(), by: r.actor, do: nameOf(r.action, d.on), facts: { ...about, ...(where ? { group: where } : {}) }, ...(on ? { on } : {}), ...(to ? { to } : {}) }
   })
-  return { items, more: rows.length > PAGE }
 }
 
 /** Whose id is this. Managers get the whole team, and an address where there is no name; everyone else only the names that stand on records they see. */

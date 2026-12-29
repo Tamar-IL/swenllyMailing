@@ -8,7 +8,7 @@ import { ANSWER_MAX, answerError, TABS, type Ticket, type TicketChange, type Tic
 import { navigate, useRoute } from '../shell/router'
 import { Button, Field, IconButton, SkeletonRows, StateMessage, Tabs, toast } from '../ui'
 import { pageName } from './Corrections'
-import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, PanelHead, rowKeys, When } from './frame'
 
 const EMPTY: Record<TicketStatus, [string, string]> = {
   open: ['אין פניות שממתינות', 'מה שכותבים לתמיכה, מתוך Laiby או במייל, מגיע לכאן.'], answered: ['אין פניות שנענו', 'פנייה עוברת לכאן כששולחים תשובה. אם משיבים לה, היא חוזרת לממתינות.'],
@@ -32,7 +32,7 @@ export function Tickets() {
               {rows.map((t) => (
                 <div key={t.id} role="row" className={'tr' + (t.id === id ? ' selected' : '')} onClick={(e) => { if (!(e.target as Element).closest('button')) navigate('tickets/' + t.id) }}>
                   <span role="cell" className="cName"><button type="button" className="rowMain" aria-current={t.id === id || undefined} onClick={() => navigate('tickets/' + t.id)}><bdi>{t.subject}</bdi></button></span>
-                  <span role="cell" className="cMail"><bdi>{t.business || t.name || t.email}</bdi></span><span role="cell" className="cDate">{ops.when(t.updated)}</span>
+                  <span role="cell" className="cMail"><bdi>{t.business || t.name || t.email}</bdi></span><span role="cell" className="cDate"><When at={t.updated} /></span>
                 </div>))}
             </div>}
       </div>

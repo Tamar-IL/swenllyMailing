@@ -247,9 +247,20 @@ describe('rules', () => {
     expect(ops.slotError(new Date('2026-12-25T13:00:00+02:00'), now)).toBeUndefined()
     expect(ops.slotError(new Date('2026-12-25T14:00:00+02:00'), now)).toContain('ערב שבת')
     expect(ops.slotError(new Date('2026-12-26T21:00:00+02:00'), now)).toContain('שבת')
-    for (const d of ['2026-09-13', '2026-09-21', '2027-04-22', '2027-04-28', '2027-06-11']) expect(ops.dayClosed(new Date(d + 'T12:00:00')), d).toContain('חג')
+    for (const [d, name] of [['2026-09-12', 'שבת'], ['2026-09-13', 'ראש השנה'], ['2026-09-21', 'יום כיפור'], ['2027-04-22', 'פסח'], ['2027-04-28', 'שביעי של פסח'], ['2027-06-11', 'שבועות'], ['2027-10-23', 'שבת'], ['2028-10-12', 'שמחת תורה']]) expect(ops.dayClosed(new Date(d + 'T12:00:00')), d).toBe('אין שליחה ב' + name)
     expect(ops.slotError(new Date('2027-04-21T15:00:00+03:00'), now)).toContain('ערב')
     expect(ops.slotError(new Date('2026-12-22T10:00:00+02:00'), now)).toContain('עברה')
+  })
+  it('names the days of the Hebrew calendar, as Hebcal does for Israel', () => {
+    const name = (d: string) => ops.holiday(new Date(d + 'T12:00:00'))?.name
+    // A fast on Shabbat moves: Gedaliah and Av to Sunday, Esther back to Thursday. In a leap year Purim is in the second Adar.
+    for (const [d, n] of [['2027-10-04', 'צום גדליה'], ['2026-09-14', 'צום גדליה'], ['2029-07-22', 'תשעה באב'], ['2029-07-21', undefined], ['2028-03-09', 'תענית אסתר'], ['2027-03-23', 'פורים'], ['2027-02-21', undefined], ['2026-12-05', 'חנוכה'], ['2026-12-12', 'חנוכה'], ['2026-12-13', undefined], ['2027-04-25', 'חול המועד פסח'], ['2027-10-22', 'הושענא רבה'], ['2026-09-20', 'ערב יום כיפור'], ['2026-12-29', undefined], ['2026-12-10', 'חנוכה']] as const) expect(name(d), d).toBe(n)
+    expect(ops.holiday(new Date('2027-04-25T12:00:00'))?.closed).toBeUndefined()
+  })
+  it('says a date by the Hebrew calendar', () => {
+    const now = new Date('2026-12-29T10:00:00+02:00')
+    expect([ops.whenHebrew('2026-12-29T08:00:00Z', false, now), ops.whenHebrew('2026-12-13T08:00:00Z', true, now), ops.whenHebrew('2026-09-01T08:00:00Z', false, now)]).toEqual(['היום, 10:00', 'ג׳ בטבת, 10:00', 'י״ט באלול תשפ״ו'])
+    expect([ops.hebrewMonths(2026, 11), ops.hebrewMonths(2026, 8), ops.hebrewYear(5787), ops.hebrewYear(5800), ops.hebrewYear(5776), ops.hebrewYear(5790)]).toEqual(['כסלו–טבת תשפ״ז', 'אלול תשפ״ו–תשרי תשפ״ז', 'תשפ״ז', 'ת״ת', 'תשע״ו', 'תש״צ'])
   })
   it('flags links, HTML and heavy images', () => {
     expect(ops.filterCheck([{ type: 'text', text: 'שלום' }])).toEqual([])

@@ -1,9 +1,11 @@
 /** The frame every list screen shares: header, body, and a detail panel in the workspace's split pane. */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Bell } from '../shell/Bell'
 import { AppShell, DemoBadge, Divider, MenuButton } from '../shell/AppShell'
 import { connected } from '../data/api'
 import { db, me, resetDemo } from '../data/db'
-import { when } from '../data/calendar'
+import { hebrewDate, when, whenHebrew } from '../data/calendar'
+import { useDates } from '../data/dates'
 import type { Made } from '../data/types'
 import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
 import { dialogOpen, popOpen } from '../ui/overlay'
@@ -29,7 +31,7 @@ export function ListFrame({ title, actions, children, detail, pane = 'detail', o
     <AppShell cls={detail ? 'split view' : 'solo'}>
       <div className="pair" ref={frame}>
         <section className="chat page" aria-label={title}>
-          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b>{!connected && <MockBadge />}{me()?.role === 'viewer' && !me()?.can && <span className="viewOnly">צפייה בלבד</span>}</div><div className="row">{actions}</div></header>
+          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b>{!connected && <MockBadge />}{me()?.role === 'viewer' && !me()?.can && <span className="viewOnly">צפייה בלבד</span>}</div><div className="row">{actions}<Bell /></div></header>
           {children}
         </section>
         {detail && <><Divider />{detail}</>}
@@ -48,6 +50,11 @@ export { closeDialog }
 /** Panel header: back on small screens, close on large ones. */
 export function PanelHead({ title, meta, children, onClose }: { title: ReactNode; meta?: ReactNode; children?: ReactNode; onClose: () => void }) {
   return <header><div className="row"><IconButton icon="back" label="חזרה לרשימה" cls="mini" onClick={onClose} /><div className="caption8"><b>{title}</b>{meta}</div></div><div className="row act">{children}<IconButton icon="x" label="סגירת הפרטים" cls="wide" onClick={onClose} /></div></header>
+}
+/** A date in a list or a panel, by the calendars this person chose. */
+export function When({ at, time }: { at: string; time?: boolean }) {
+  const style = useDates()
+  return <time className="when" dateTime={at}>{style === 'hebrew' ? whenHebrew(at, time) : when(at, time)}{style === 'both' && <small>{hebrewDate(new Date(at))}</small>}</time>
 }
 /** Who added this, and who changed it last. Says nothing when nobody is known, as for people who joined by mail. */
 export function MadeBy({ of }: { of: Made }) {

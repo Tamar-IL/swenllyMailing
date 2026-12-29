@@ -8,7 +8,7 @@ import { sizeText } from '../data/files'
 import { navigate } from '../shell/router'
 import { Button, confirmDialog, Icon, IconButton, openMenu, SkeletonRows, StateMessage, Tabs, toast, type IconName } from '../ui'
 import { binned, purgeDoc, restoreDoc, useWorkspace } from '../workspace/store'
-import { ListFrame, LoadError, rowKeys } from './frame'
+import { ListFrame, LoadError, rowKeys, When } from './frame'
 
 type Kind = Trashed['kind'] | 'people' | 'doc'
 type Row = { key: string; kind: Kind; title: string; note: string; at: string; by?: string; restore?: () => string | undefined | void; purge?: () => string | undefined | void; purgeText?: string }
@@ -43,7 +43,7 @@ export function Trash() {
               {list.map((r) => (
                 <div key={r.key} role="row" className="tr">
                   <span role="cell" className="cName"><span className="logMark" aria-hidden="true"><Icon name={ICON[r.kind]} /></span><span><b><bdi>{r.title}</bdi></b><small>{[r.kind === 'doc' || (r.kind === 'people' && r.note) ? '' : ONE[r.kind], r.note].filter(Boolean).join(' · ') || ONE[r.kind]}</small></span></span>
-                  <span role="cell" className="cDate">{ops.when(r.at)}</span><span role="cell" className="cMail">{(r.by && db.names?.[r.by]) || ''}</span><span role="cell" className="cLeft">{daysText(daysLeft(r.at))}</span>
+                  <span role="cell" className="cDate"><When at={r.at} /></span><span role="cell" className="cMail">{(r.by && db.names?.[r.by]) || ''}</span><span role="cell" className="cLeft">{daysText(daysLeft(r.at))}</span>
                   <span role="cell" className="cBack">{r.restore && <Button cls="line" aria-label={`שחזור ${r.title}`} onClick={() => put(r)}>שחזור</Button>}{r.purge && <IconButton icon="dots" cls="dots" label={`אפשרויות ל${r.title}`} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [{ icon: 'trash', label: 'מחיקה לצמיתות', danger: true, run: () => purge(r) }])} />}</span>
                 </div>))}
             </div>

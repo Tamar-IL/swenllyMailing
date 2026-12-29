@@ -170,6 +170,11 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; justify-items: center; }
 .days small { font-size: var(--text-12); color: var(--text-subtle); padding: 3px 0 5px; }
 .days button { width: 38px; height: 36px; padding: 0; font-size: var(--text-14); font-variant-numeric: tabular-nums; }
+.calendar .bar b small { display: block; font-size: var(--text-12); font-weight: 400; color: var(--text-muted); text-align: center; }
+.days button:has(small) { flex-direction: column; gap: 0; height: 42px; line-height: 1.15; }
+.days button small { padding: 0; font-size: var(--text-10); color: inherit; opacity: .72; }
+.days .special small { opacity: 1; font-weight: 700; }
+.days [aria-pressed=true] small { color: inherit; }
 .days button:disabled { opacity: .32; }
 .days .today { box-shadow: inset 0 0 0 1px var(--line-control); }
 .days [aria-pressed=true] { background: var(--pine); color: var(--text-inverse); font-weight: 700; }

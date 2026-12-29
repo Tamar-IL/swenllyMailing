@@ -4,11 +4,12 @@ import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
+import { pair, useDates } from '../data/dates'
 import { daysLeft } from '../data/trash'
 import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
 import { Button, Checkbox, Chip, closeDialog, closePop, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
-import { ListFrame, LoadError, MadeBy, More, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, More, PanelHead, rowKeys, When } from './frame'
 
 const TONE: Record<SubscriberStatus, Tone> = { active: 'live', removed: 'off', blocked: 'bad' }
 export const STATUS: Record<SubscriberStatus, string> = { active: 'פעיל', removed: 'הוסר', blocked: 'חסום' }
@@ -22,7 +23,7 @@ export const showGroup = (group: string) => { kept.filter = { view: 'active', q:
 
 /** People are grouped the way they are sorted: by month of joining, or by first letter. */
 const groupOf = (key: 'joined' | 'name') => (s: Subscriber) => {
-  if (key === 'joined') return { key: ops.month(s.joined), label: ops.month(s.joined) }
+  if (key === 'joined') return { key: ops.month(s.joined), label: pair(ops.month(s.joined), ops.monthHebrew(s.joined)) }
   const label = s.name ? s.name.trim()[0].toUpperCase() : 'ללא שם'
   return { key: label, label }
 }
@@ -81,7 +82,7 @@ function FilterPop({ value, onChange }: { value: ops.Filter; onChange: (f: ops.F
 }
 
 export function Subscribers() {
-  const { status, db } = useData(), { id } = useRoute(), [filter, setF] = useState(kept.filter), [sort, setS] = useState(kept.sort), [chosen, setChosen] = useState<ReadonlySet<string>>(new Set()), [limit, setLimit] = useState(PAGE), [noted, setNoted] = useState(kept.noted)
+  const { status, db } = useData(), dates = useDates(), { id } = useRoute(), [filter, setF] = useState(kept.filter), [sort, setS] = useState(kept.sort), [chosen, setChosen] = useState<ReadonlySet<string>>(new Set()), [limit, setLimit] = useState(PAGE), [noted, setNoted] = useState(kept.noted)
   const scroller = useRef<HTMLDivElement>(null), last = useRef(-1)
   useEffect(() => { setF(kept.filter) }, [id]) // a new subscriber may have moved the view
   const set = (p: Partial<ops.Filter>) => { kept.filter = { ...kept.filter, ...p }; setF(kept.filter); setChosen(new Set()); setLimit(PAGE); last.current = -1; if (scroller.current) scroller.current.scrollTop = 0 }
@@ -94,7 +95,7 @@ export function Subscribers() {
   }, [db, filter, sort, onlyTypos, typos])
   const counts = useMemo(() => Object.fromEntries(Object.keys(VIEWS).map((v) => [v, v === 'all' ? db.subscribers.length : db.subscribers.filter((s) => s.status === v).length])), [db])
   const narrowed = !!(filter.q || filter.group || filter.source || onlyTypos)
-  const groups = useMemo(() => groupBy(list, groupOf(sort.key)), [list, sort.key]), folds = useFolds(kept.folds, groups, narrowed)
+  const groups = useMemo(() => groupBy(list, groupOf(sort.key)), [list, sort.key, dates]), folds = useFolds(kept.folds, groups, narrowed)
   // Long lists render in steps. Groups below the last rendered row wait for the next step.
   const shown: { key: string; label: string; total: number; ids: string[]; rows: Subscriber[]; from: number }[] = []
   let drawn = 0, more = false
@@ -126,7 +127,7 @@ export function Subscribers() {
           <span role="cell" className="cName"><Face s={s} /><button type="button" className="rowMain" aria-current={s.id === id || undefined} onClick={() => navigate('subscribers/' + s.id)}>{s.name || <span className="quiet">ללא שם</span>}</button></span>
           <span role="cell" className="cMail"><bdi dir="ltr">{s.email}</bdi></span>
           <span role="cell" className="cGroups">{s.groups.map((g) => ops.groupName(db, g)).join(' · ')}</span>
-          <span role="cell" className="cDate">{ops.when(s.joined)}</span>
+          <span role="cell" className="cDate"><When at={s.joined} /></span>
           <span role="cell" className="cStatus"><Status tone={TONE[s.status]}>{STATUS[s.status]}</Status></span>
           <span role="cell" className="cDots"><IconButton icon="dots" cls="dots" label={`פעולות עבור ${s.name || s.email}`} aria-haspopup="menu" onClick={(e) => rowMenu(s, e.currentTarget)} /></span>
         </div>
@@ -202,9 +203,9 @@ function Detail({ s }: { s: Subscriber }) {
         {can && <Fold label="קבוצות" count={s.groups.length || undefined} {...fold('groups')}><div className="chips">{s.groups.map((g) => <Chip key={g} label={`הסרה מ${ops.groupName(db, g)}`} onRemove={() => act({ do: 'group', ids: [s.id], group: g, on: false }, 'הוסר מהקבוצה', true)}>{ops.groupName(db, g)}</Chip>)}<Button icon="plus" cls="chipAdd" aria-haspopup="true" onClick={(e) => pickGroups(e.currentTarget, [s.id])}>{s.groups.length ? 'עריכה' : 'הוספה לקבוצה'}</Button></div></Fold>}
         <Fold label="ההצטרפות" {...fold('consent')}>
           <ol className="trail">
-            {s.consent.past?.map((p, i) => <li key={i}><span>{p.email === s.email ? 'הצטרפות קודמת' : 'כתובת קודמת'}</span><small>{p.email !== s.email && <><bdi dir="ltr">{p.email}</bdi> · </>}{p.request.text}</small><time dateTime={p.request.at}>{ops.when(p.request.at, true)}</time></li>)}
-            <li className="done"><span>{SOURCES[s.source]}</span><small>{s.source === 'mail' ? `״${s.consent.request.text}״` : s.consent.request.text}</small><time dateTime={s.consent.request.at}>{ops.when(s.consent.request.at, true)}</time></li>
-            {s.ended && <li className="ended"><span>{STATUS[s.status]}</span><small>{s.ended.reason}</small><time dateTime={s.ended.at}>{ops.when(s.ended.at, true)}</time></li>}
+            {s.consent.past?.map((p, i) => <li key={i}><span>{p.email === s.email ? 'הצטרפות קודמת' : 'כתובת קודמת'}</span><small>{p.email !== s.email && <><bdi dir="ltr">{p.email}</bdi> · </>}{p.request.text}</small><When at={p.request.at} time /></li>)}
+            <li className="done"><span>{SOURCES[s.source]}</span><small>{s.source === 'mail' ? `״${s.consent.request.text}״` : s.consent.request.text}</small><When at={s.consent.request.at} time /></li>
+            {s.ended && <li className="ended"><span>{STATUS[s.status]}</span><small>{s.ended.reason}</small><When at={s.ended.at} time /></li>}
           </ol>
           {s.status === 'removed' && (s.ended?.mine && allowed('people') && daysLeft(s.ended.at) > 0 ? <Button cls="line" icon="undo" onClick={() => act({ do: 'restore', ids: [s.id] }, 'המנוי חזר לרשימה', true)}>החזרה לרשימה</Button> : <p className="quiet">רק מייל חדש מהנמען לכתובת ההצטרפות יחזיר אותו לרשימה.</p>)}
         </Fold>

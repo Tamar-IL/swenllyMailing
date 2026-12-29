@@ -4,6 +4,7 @@ import { ACTORS, kindOf, KINDS, mayRead, noteOf, titleOf, type Entry, type Kind,
 import { api, connected } from '../data/api'
 import { away, db as current, me, signOut, useData } from '../data/db'
 import { readJournal } from '../data/journal'
+import { pair, useDates } from '../data/dates'
 import * as ops from '../data/ops'
 import { navigate, useRoute } from '../shell/router'
 import { Button, Chip, Fold, FoldAll, groupBy, Icon, openMenu, SkeletonRows, StateMessage, Tabs, ToolButton, useFolds, type IconName } from '../ui'
@@ -12,7 +13,7 @@ import { ListFrame, LoadError, More } from './frame'
 type View = keyof typeof KINDS
 const kept: { view: View; by: string; folds: Record<string, boolean> } = { view: 'all', by: '', folds: {} }
 const ICONS: Record<Kind, IconName> = { people: 'contacts', mail: 'mail', groups: 'tag', files: 'attachment', team: 'team', other: 'key' }
-const dayOf = (e: Entry) => { const at = new Date(e.at), label = ops.fullDate(at), near = ops.when(e.at).split(',')[0]; return { key: label, label: near === 'היום' || near === 'אתמול' ? `${near}, ${label}` : label } }
+const dayOf = (e: Entry) => { const at = new Date(e.at), label = ops.fullDate(at), near = ops.when(e.at).split(',')[0]; return { key: label, label: pair(near === 'היום' || near === 'אתמול' ? `${near}, ${label}` : label, ops.hebrewDate(at)) } }
 
 /** A page at a time. A change anywhere reads the top again, and what was already loaded further down stays. */
 function useLog(view: View, by: string) {
@@ -36,7 +37,7 @@ function useLog(view: View, by: string) {
 }
 
 export function Activity() {
-  useRoute()
+  useRoute(); useDates()
   const role = me()?.role, [view, setView] = useState(kept.view), [by, setBy] = useState(kept.by), { log, state, again, more, arm } = useLog(view, by), days = groupBy(log?.items ?? [], dayOf), folds = useFolds(kept.folds, days, false, 25)
   if (role && !mayRead(role)) return <ListFrame title="יומן פעילות"><StateMessage icon="lock" title="היומן פתוח למנהלים">כאן רואים מי שינה מה ומתי. אפשר לפנות אליהם כדי לברר משהו.</StateMessage></ListFrame>
   const names = { ...current().names, ...log?.names }, name = (id: string) => names[id] ?? ACTORS[id] ?? 'מישהו מהצוות', tabs = (Object.keys(KINDS) as View[]).filter((k) => k !== 'team' || mayRead(role, 'team'))

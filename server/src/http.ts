@@ -9,6 +9,7 @@ import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns
 import { may, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
 import * as account from './account.ts'
 import { mayRead } from '../../app/src/data/activity.ts'
+import { markNotices, notices } from './notices.ts'
 import { activity, namesOf } from './activity.ts'
 import { changeCorrection, corrections } from './corrections.ts'
 import { askExport, writeExport } from './export.ts'
@@ -217,6 +218,7 @@ export function serve(deps: Deps, config: Config) {
         const w = await who(req); alone(w.tenant); await askExport(site, w, now()); config.kick?.(); changed(w.tenant)
         const ticket = randomBytes(24).toString('base64url'); permits.forEach((p, k) => { if (p.until < Date.now()) permits.delete(k) }); permits.set(ticket, { hash: w.hash, until: Date.now() + 12e4 }); return reply(req, res, 200, { ticket })
       }
+      if (route === '/notices') { const w = await who(req); await db.tenant(w.tenant, (q) => markNotices(q, w, input, now())); return reply(req, res, 200, { ok: true }) }
       if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
       if (route === '/tickets') { await changeTicket(db, await who(req), config.founder, domain, input, now()); config.kick?.(); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email } }, input, now())); asked(); return reply(req, res, 200, { ok: true }) }
@@ -234,6 +236,7 @@ export function serve(deps: Deps, config: Config) {
       if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.trash].flatMap((x: Made) => [x.by, x.edited?.by]))
         return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true, tickets: await waiting(db) } : {}) }, canConnect: !!config.carriers }) }
       if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
+      if (route === '/notices') { const w = await who(req), v = await db.tenant(w.tenant, (q) => notices(q, w, now())); return reply(req, res, 200, { ...v, names: await whose(w, v.items.map((x) => x.by)) }) }
       if (route === '/corrections') return reply(req, res, 200, await corrections(db, await who(req), config.founder))
       if (route === '/tickets') { const w = await who(req), id = new URL(req.url!, 'http://x').searchParams.get('id'); return reply(req, res, 200, id ? await ticketLines(db, w, config.founder, id) : await tickets(db, w, config.founder)) }
       if (route === '/export') return await download(req, res)

@@ -2,12 +2,13 @@
 import { useState } from 'react'
 import { api, connected, type AccountChange } from '../data/api'
 import { load } from '../data/db'
+import { DATES, setDateStyle, useDates, type DateStyle } from '../data/dates'
 import * as ops from '../data/ops'
 import { ROLES, type Account as Data } from '../data/roles'
 import { useAccount } from '../data/team'
 import { GoogleButton } from '../shell/Google'
 import { addWay, passkeys, RecoveryCodes } from '../shell/Second'
-import { Button, closeDialog, confirmDialog, IconButton, InlineEdit, openDialog, SkeletonRows, Status, toast } from '../ui'
+import { Button, closeDialog, confirmDialog, IconButton, InlineEdit, openDialog, SkeletonRows, Status, Tabs, toast } from '../ui'
 import { ListFrame, LoadError } from './frame'
 
 export function Account() {
@@ -21,7 +22,7 @@ export function Account() {
   )
 }
 function Body({ a, again }: { a: Data; again: () => void }) {
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(false), dates = useDates()
   const run = async (c: AccountChange, said: string) => {
     if (!connected) return toast('זו הדגמה, ולכן דבר לא השתנה')
     setBusy(true)
@@ -48,6 +49,8 @@ function Body({ a, again }: { a: Data; again: () => void }) {
         {a.app && <li><div className="grow"><b>אפליקציית אימות</b><small>קוד בן 6 ספרות</small></div><IconButton icon="trash" label="הסרת אפליקציית האימות" disabled={busy} onClick={() => drop({ do: 'dropApp' }, 'אפליקציית האימות')} /></li>}
         {(a.app || a.passkeys.length > 0) && <li><div className="grow"><b>קודי שחזור</b><small>{a.recovery > 1 ? `נשארו ${a.recovery} קודים` : a.recovery ? 'נשאר קוד אחד' : 'לא נשארו קודים'}</small></div>{a.recovery < 4 && <Status tone="wait">כדאי להחליף</Status>}<Button cls="link" disabled={busy} onClick={() => confirmDialog({ title: 'להחליף את קודי השחזור?', text: 'הקודים הקודמים יפסיקו לעבוד מיד.', action: 'קודים חדשים', tone: 'dark', run: () => void run({ do: 'recovery' }, '') })}>קודים חדשים</Button></li>}
       </ul><div className="row">{passkeys() && <Button cls="line" icon="key" onClick={() => addWay('passkey', again)}>מפתח גישה במכשיר הזה</Button>}{!a.app && <Button cls="line" icon="phone" onClick={() => addWay('app', again)}>אפליקציית אימות</Button>}</div></section>
+
+      <section><h2>תאריכים</h2><p className="quiet">במכשיר הזה. המועד לתזמון תמיד מוצג בשני הלוחות.</p><Tabs cls="sTabs" label="לוח השנה" value={dates} onChange={(v) => setDateStyle(v as DateStyle)} items={Object.entries(DATES).map(([value, label]) => ({ value, label }))} /></section>
 
       <section><h2>איפה החשבון פתוח</h2><ul className="setList">
         {a.sessions.map((s) => <li key={s.id}><div className="grow"><b>{s.agent}</b><small>נכנסו {ops.when(s.at, true)}</small></div>{s.here ? <Status tone="live">כאן ועכשיו</Status> : <><small>{ops.when(s.seen, true)}</small><Button cls="link" aria-label={`ניתוק ${s.agent}`} disabled={busy} onClick={() => void run({ do: 'end', id: s.id }, 'החיבור נותק')}>ניתוק</Button></>}</li>)}

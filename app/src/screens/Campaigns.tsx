@@ -3,6 +3,7 @@ import { contentOf, copyToDraft, docOf, hasEdits, liveContent, reopen, subjectOf
 import type { Action } from '../data/actions'
 import { connected } from '../data/api'
 import { act, can, commit, db as current, load, send as tell, useData } from '../data/db'
+import { pair, useDates } from '../data/dates'
 import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
 import type { Campaign, Db } from '../data/types'
@@ -12,7 +13,7 @@ import { BlockView } from '../workspace/Blocks'
 import { openBubble } from '../shell/Bubble'
 import { binned, edit as editMail, removeDoc, useWorkspace, writeDoc } from '../workspace/store'
 import { MailArt, MailNow, Turn } from './MailArt'
-import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys, When } from './frame'
 
 type View = 'all' | 'draft' | 'scheduled' | 'sent' | 'archive'
 const VIEWS: Record<View, string> = { all: 'הכול', draft: 'טיוטות', scheduled: 'מתוזמנים', sent: 'נשלחו', archive: 'ארכיון' }
@@ -66,6 +67,7 @@ function firstSlot() { const d = at(ops.wall(new Date()), '9:00'); d.setDate(d.g
 function useOpen() { const open = useRef(true); useEffect(() => { open.current = true; return () => { open.current = false } }, []); return open }
 /** The next open days, as one-click choices. */
 function openDays(n = 3) { const d = at(ops.wall(new Date()), '9:00'), out: Date[] = []; while (out.length < n) { d.setDate(d.getDate() + 1); if (!ops.slotError(ops.instant(d))) out.push(new Date(d)) } return out }
+const dayMark = (d: Date) => ({ text: ops.hebrewNumeral(d), name: ops.holiday(d)?.name })
 function dayName(d: Date) { const t = ops.wall(new Date()); t.setDate(t.getDate() + 1); return t.toDateString() === d.toDateString() ? 'מחר' : d.toLocaleDateString('he-IL', { weekday: 'long' }) }
 /** Choices on one side, and on the other the mail as it will look in the inbox. */
 function Outbox({ c, children }: { c: Campaign; children: React.ReactNode }) {
@@ -81,7 +83,7 @@ function Plan({ c: { id } }: { c: Campaign }) {
     <Outbox c={c}>
       <Audience db={db} value={audience} onChange={setAudience} />
       <div className="field"><span className="fieldName">מועד</span><div className="chips">{openDays().map((d) => <button type="button" key={d.getTime()} className="toggle" aria-pressed={d.toDateString() === day.toDateString()} onClick={() => setDay(d)}>{dayName(d)}</button>)}</div></div>
-      <Calendar key={day.getMonth()} value={day} onChange={setDay} min={ops.wall(new Date())} blocked={ops.dayClosed} />
+      <Calendar key={day.getMonth()} value={day} onChange={setDay} min={ops.wall(new Date())} blocked={ops.dayClosed} mark={dayMark} caption={(m) => ops.hebrewMonths(m.getFullYear(), m.getMonth())} />
       <Field label="שעה" error={bad}>{(id) => <Select id={id} labelledBy={id + 'l'} value={hour} onChange={setHour} invalid={!!bad} options={HOURS.map((h) => ({ ...h, disabled: !!ops.slotError(ops.instant(at(day, h.value))) }))} />}</Field>
       {!!warnings.length && <Warnings list={warnings} />}
       <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : missing ? <span className="quiet">{missing}.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!missing || busy} onClick={go}>{busy ? 'מעלה תמונות…' : c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
@@ -130,13 +132,13 @@ export const nextOf = (db: Db) => db.campaigns.filter((c) => !c.archived && (c.s
 /* List */
 export function Campaigns() {
   const { status, db } = useData(), w = useWorkspace(), { id } = useRoute(), [view, setView] = useState(kept.view), [q, setQ] = useState(kept.q), [audience, setA] = useState(kept.audience), [order, setO] = useState(kept.order)
-  useDrafts()
+  useDrafts(); useDates()
   const ready = status === 'ready', open = db.campaigns.find((c) => c.id === id)
   const found = useMemo(() => { const s = q.trim().toLowerCase(); return db.campaigns.filter((c) => (!audience || c.audience === audience) && (!s || (c.title + ' ' + subjectOf(c)).toLowerCase().includes(s))) }, [db, q, audience, w.n])
   const list = found.filter((c) => matches(c, view)), narrowed = !!(q || audience)
   const byStage = ([['scheduled', 'מתוזמנים'], ['draft', 'טיוטות'], ['sent', 'נשלחו']] as const).map(([k, label]) => ({ key: k, label, rows: list.filter((c) => c.status === k || (k === 'sent' && c.status === 'sending')).sort((a, b) => (order === 'name' ? a.title.localeCompare(b.title, 'he') : k === 'scheduled' ? a.at!.localeCompare(b.at!) : k === 'sent' ? b.at!.localeCompare(a.at!) : b.updated.localeCompare(a.updated))) })).filter((g) => g.rows.length)
   // Sent mail piles up, so its own views are grouped by month. The other views are one group, and one group needs no heading.
-  const groups = (view === 'sent' || view === 'archive') && order === 'date' ? groupBy(byStage.flatMap((g) => g.rows), (c) => ({ key: ops.month(c.at!), label: ops.month(c.at!) })) : byStage, headed = view === 'all' || groups.length > 1
+  const groups = (view === 'sent' || view === 'archive') && order === 'date' ? groupBy(byStage.flatMap((g) => g.rows), (c) => ({ key: ops.month(c.at!), label: pair(ops.month(c.at!), ops.monthHebrew(c.at!)) })) : byStage, headed = view === 'all' || groups.length > 1
   const folds = useFolds(kept.folds, groups, narrowed, 40)
   const filterPop = (el: HTMLElement) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <AudienceFilter db={db} value={audience} onChange={(v) => { kept.audience = v; setA(v) }} /> }))
   const sortMenu = (el: HTMLElement) => openMenu(el, ([['date', 'לפי מועד'], ['name', 'לפי שם']] as const).map(([k, label]) => ({ label, checked: order === k, run: () => { kept.order = k; setO(k) } })))
@@ -201,7 +203,7 @@ function Row({ c, db, selected }: { c: Campaign; db: Db; selected: boolean }) {
       <span className="cName"><button type="button" className="rowMain" aria-current={selected || undefined} onClick={go}>{c.title}</button><small>{subjectOf(c)}</small></span>
       <span className="cGroups">{ops.audienceOf(db, c)}</span>
       <span className="cResult">{c.status === 'sending' ? <><Status tone="busy">{ops.num(r!.out ?? r!.delivered)} מתוך {ops.num(r!.sent)}</Status><Progress value={r!.out ?? r!.delivered} max={r!.sent} label={`שליחת ${c.title}`} /></> : r ? <Nums list={[[ops.num(r.delivered), 'נמסרו'], [ops.num(r.replies), 'תשובות'], [percent(ops.replyRate(c)), 'השיבו']]} /> : c.missed ? 'לא נשלח במועד' : c.status === 'scheduled' ? <Nums list={[[ops.num(ops.recipients(db, c.audience).length), 'נמענים']]} /> : ''}</span>
-      <span className="cDate">{c.status === 'draft' ? ops.when(c.updated) : ops.when(c.at!, c.status === 'scheduled')}</span>
+      <span className="cDate"><When at={c.status === 'draft' ? c.updated : c.at!} time={c.status === 'scheduled'} /></span>
       <span className="cDots">{c.status !== 'sending' && <IconButton icon="dots" cls="dots" label={`פעולות עבור ${c.title}`} aria-haspopup="menu" onClick={(e) => rowMenu(c, e.currentTarget)} />}</span>
     </div>
   )
@@ -229,7 +231,7 @@ function Detail({ c }: { c: Campaign }) {
       <div className="detailBody" data-scroll="">
         <dl className="facts">
           <dt>קהל</dt><dd>{ops.audienceOf(db, c)}{!r && c.audience && <small> · {to(count)}</small>}</dd>
-          {c.status !== 'draft' && <><dt>{c.status === 'scheduled' ? 'מועד' : 'נשלח'}</dt><dd>{ops.fullDate(new Date(c.at!))}, {ops.hour(c.at!)}</dd></>}
+          {c.status !== 'draft' && <><dt>{c.status === 'scheduled' ? 'מועד' : 'נשלח'}</dt><dd>{ops.fullDate(new Date(c.at!))}, {ops.hour(c.at!)}<small> · {ops.hebrewDate(new Date(c.at!))}</small></dd></>}
           {!r && <><dt>סינון</dt><dd>{warnings.length ? 'נמצא תוכן שעלול להיחסם' : 'אין קישורים חיצוניים או תמונות כבדות'}</dd></>}
         </dl>
         {c.missed && <div className="warnings"><Icon name="alert" /><div><b>הדיוור לא נשלח במועד</b><p>הוא היה מתוזמן ל{ops.fullDate(new Date(c.missed))}, {ops.hour(c.missed)}. אפשר לבחור מועד חדש.</p></div></div>}

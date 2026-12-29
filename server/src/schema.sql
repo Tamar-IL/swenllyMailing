@@ -138,6 +138,8 @@ create table if not exists corrections (id text primary key, user_id text not nu
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
 create index if not exists audit_recent on audit (tenant_id, id);
 
+-- The bell: up to when each person looked, and what they do not want to hear about. What happened is read from audit.
+create table if not exists notice_marks (tenant_id text not null references tenants on delete cascade, user_id text not null references users on delete cascade, seen_at timestamptz not null, off text[] not null default '{}', primary key (tenant_id, user_id));
 -- Who added a record and who changed it last. A trigger writes it, so no route can forget: whoever acts is named in app.actor, and changes nobody made by hand leave it as it is.
 create or replace function stamp() returns trigger language plpgsql as $$
 declare who text := nullif(current_setting('app.actor', true), '');
@@ -158,7 +160,7 @@ do $$ declare t text; begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations', 'notice_marks'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -170,5 +172,5 @@ create policy own on tenants to laiby_app using (id = current_setting('app.tenan
 grant usage on schema public to laiby_app;
 grant select on tenants to laiby_app;
 grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains to laiby_app;
-grant select, insert, update on deliveries, files, file_requests to laiby_app;
+grant select, insert, update on deliveries, files, file_requests, notice_marks to laiby_app;
 grant select, insert on consents, audit, outbox, media, support to laiby_app;

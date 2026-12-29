@@ -33,6 +33,22 @@ const add = (id: string, more: object = {}) => act({ do: 'add', id, email: id + 
 const later = async (days: number) => { clock = new Date(clock.getTime() + days * DAY); admin = await signedIn(k, OWNER, k.tenant, clock) }
 const put = (id: string, name: string, bytes = '%PDF') => fetch(`${url}/files?id=${id}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: admin }, body: bytes })
 
+describe('the bell', () => {
+  const bell = async (cookie = admin) => json(await get('/notices', cookie)), mark = async (c: object, cookie = admin) => (await post('/notices', c, cookie)).status
+  it('tells what others did, not what I did, and remembers what was looked at', async () => {
+    await join(k, 'v@studio.example', 'viewer'); const v = await signedIn(k, 'v@studio.example'); await add('s1'); await receive(k.deps, 'egoz@' + DOMAIN, await letter({ name: 'מרים' }))
+    let b = await bell(); assert.deepEqual(b.items.map((e: Entry) => e.do), ['joined']); assert.ok(b.items[0].at > b.seen); assert.equal(b.items[0].facts.sender, 'miriam@post.example')
+    assert.equal(await mark({ do: 'seen', at: b.items[0].at }), 200); b = await bell(); assert.ok(b.items[0].at <= b.seen); assert.ok((await bell(v)).items[0].at > (await bell(v)).seen, 'each person has their own mark')
+    await mark({ do: 'seen', at: '2020-01-01T00:00:00Z' }); assert.equal((await bell()).seen, b.seen); clock = new Date(clock.getTime() + 6e4); await mark({ do: 'seen', at: '2999-01-01T00:00:00Z' }); assert.ok(Date.parse((await bell()).seen) <= clock.getTime() + 6e4)
+  })
+  it('each role hears only what it may know, and only what it wants', async () => {
+    for (const r of ['manager', 'viewer'] as const) await join(k, r + '@studio.example', r); const m = await signedIn(k, 'manager@studio.example'), v = await signedIn(k, 'viewer@studio.example')
+    await add('s1'); await act({ do: 'remove', ids: ['s1'] }); await k.db.system((q) => q("insert into audit (tenant_id, actor, action) values ($1, 'x', 'member.role')", [k.tenant])); await receive(k.deps, 'egoz@' + DOMAIN, await letter({}))
+    const kinds = async (c: string) => (await bell(c)).items.map((e: Entry) => e.do); assert.deepEqual([await kinds(admin), await kinds(m), await kinds(v)], [['joined', 'member.role'], ['joined', 'remove'], ['joined']])
+    assert.equal(await mark({ do: 'off', off: ['joined'] }, m), 200); assert.deepEqual([await kinds(m), await kinds(v)], [['remove'], ['joined']]); assert.equal(await mark({ do: 'off', off: ['constructor'] }), 400); assert.equal(await mark({ do: 'x' }), 400); assert.equal((await fetch(url + '/notices')).status, 401)
+    const other = await k.db.system((q) => createStudio(q, { name: 'אחר', handle: 'other', owner: 'o@other.example' })); assert.deepEqual((await bell(await signedIn(k, 'o@other.example', other))).items, [])
+  })
+})
 describe('the activity log', () => {
   it('tells who did what, with today’s names and what it was before', async () => {
     await add('s1'); await act({ do: 'rename', id: 's1', name: 'דבורה' }); await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await act({ do: 'group', ids: ['s1'], group: 'g1', on: false }); await act({ do: 'renameGroup', id: 'g1', name: 'קורסים' })

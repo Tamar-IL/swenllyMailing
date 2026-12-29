@@ -8,7 +8,7 @@ import { navigate, useRoute } from '../shell/router'
 import { Button, closeDialog, copyString, IconButton, InlineEdit, openDialog, SkeletonRows, StateMessage, Status, toast, type Tone } from '../ui'
 import { showAsk, Upload } from '../workspace/files'
 import { byHand } from '../workspace/store'
-import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys, When } from './frame'
 
 const SAID: Record<FileRequest['outcome'], [Tone, string]> = { sent: ['live', 'נשלח'], asked: ['wait', 'ממתין לתשובה'], refused: ['off', 'לא נשלח'], failed: ['bad', 'השליחה נכשלה'] }
 const got = (db: Db, id: string) => db.files.find((f) => f.id === id)?.got ?? new Set(db.requests.filter((r) => r.file === id && r.outcome === 'sent').map((r) => r.email)).size
@@ -31,7 +31,7 @@ export function Files() {
             {db.files.map((f) => (
               <div key={f.id} role="row" className={'tr' + (f.id === id ? ' selected' : '')} onClick={(e) => { if (!(e.target as Element).closest('button')) navigate('files/' + f.id) }}>
                 <span role="cell" className="cName"><button type="button" className="rowMain" aria-current={f.id === id || undefined} onClick={() => navigate('files/' + f.id)}>{f.title}</button></span>
-                <span role="cell" className="cMail">{sizeText(f.size)}</span><span role="cell" className="cDate">{ops.when(f.updated)}</span><span role="cell" className="cCount">{ops.num(got(db, f.id))}</span>
+                <span role="cell" className="cMail">{sizeText(f.size)}</span><span role="cell" className="cDate"><When at={f.updated} /></span><span role="cell" className="cCount">{ops.num(got(db, f.id))}</span>
                 <span role="cell" className="cDots"><IconButton icon="copy" cls="dots plainIcon" label={`העתקת הכתובת של ${f.title}`} onClick={() => void copyString(fileAddress(current().studio, f.code))} /></span>
               </div>))}
           </div></>}

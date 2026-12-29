@@ -138,19 +138,19 @@ export function Dropzone({ accept, onFile, title, hint, error }: { accept: strin
 }
 
 const DAYS = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'], sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
-/** Month grid. `blocked` returns the reason a day is unavailable. */
-export function Calendar({ value, onChange, min, blocked }: { value: Date; onChange: (d: Date) => void; min: Date; blocked?: (d: Date) => string | undefined }) {
+/** Month grid. `blocked` returns the reason a day is unavailable; `mark` adds a small line, and the name of a special day. */
+export function Calendar({ value, onChange, min, blocked, mark, caption }: { mark?: (d: Date) => { text: string; name?: string }; caption?: (month: Date) => string; value: Date; onChange: (d: Date) => void; min: Date; blocked?: (d: Date) => string | undefined }) {
   const [month, setMonth] = useState(() => new Date(value.getFullYear(), value.getMonth(), 1)), grid = useRef<HTMLDivElement>(null)
   const start = new Date(min.getFullYear(), min.getMonth(), min.getDate()), count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
   const move = (d: Date, n: number) => { const t = new Date(d); do t.setDate(t.getDate() + n); while (blocked?.(t)); if (t < start) return; onChange(t); setMonth(new Date(t.getFullYear(), t.getMonth(), 1)); requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus()) }
   return (
     <div className="calendar">
-      <div className="bar"><IconButton icon="chevBack" label="החודש הקודם" disabled={month <= start} onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))} /><b>{month.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })}</b><IconButton icon="chev" label="החודש הבא" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))} /></div>
+      <div className="bar"><IconButton icon="chevBack" label="החודש הקודם" disabled={month <= start} onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))} /><b>{month.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })}{caption && <small>{caption(month)}</small>}</b><IconButton icon="chev" label="החודש הבא" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))} /></div>
       <div className="days" ref={grid} onKeyDown={(e) => { const n = { ArrowLeft: 1, ArrowRight: -1, ArrowDown: 7, ArrowUp: -7 }[e.key]; if (n) { e.preventDefault(); move(value, n) } }}>
         {DAYS.map((d) => <small key={d} aria-hidden="true">{d}</small>)}
         {Array.from({ length: count }, (_, i) => {
-          const d = new Date(month.getFullYear(), month.getMonth(), i + 1), why = d < start ? 'התאריך עבר' : blocked?.(d), on = sameDay(d, value)
-          return <button type="button" key={i} style={i ? undefined : { gridColumnStart: d.getDay() + 1 }} disabled={!!why} aria-pressed={on} tabIndex={on ? 0 : -1} className={sameDay(d, min) ? 'today' : undefined} aria-label={d.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' }) + (why ? `, ${why}` : '')} onClick={() => onChange(d)}>{i + 1}</button>
+          const d = new Date(month.getFullYear(), month.getMonth(), i + 1), why = d < start ? 'התאריך עבר' : blocked?.(d), on = sameDay(d, value), m = mark?.(d)
+          return <button type="button" key={i} style={i ? undefined : { gridColumnStart: d.getDay() + 1 }} disabled={!!why} aria-pressed={on} tabIndex={on ? 0 : -1} className={[sameDay(d, min) && 'today', m?.name && 'special'].filter(Boolean).join(' ') || undefined} data-tip={m?.name} aria-label={d.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' }) + (m ? `, ${m.text}${m.name ? `, ${m.name}` : ''}` : '') + (why ? `, ${why}` : '')} onClick={() => onChange(d)}>{i + 1}{m && <small aria-hidden="true">{m.text}</small>}</button>
         })}
       </div>
     </div>

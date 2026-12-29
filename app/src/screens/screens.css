@@ -43,6 +43,7 @@
 .tr:is(:hover, :focus-within, .selected) .dots, .tr .dots[aria-expanded=true] { opacity: 1; }
 .cDate, .cGroups, .cMail { color: var(--text-muted); }
 .cDate { font-variant-numeric: tabular-nums; }
+.when small { display: block; font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; }
 .head > span { color: inherit; }
 .people .tr { grid-template-columns: 18px minmax(0, 1.05fr) minmax(0, 1.5fr) minmax(0, 1.1fr) 104px 116px 28px; }
 .people .cCheck { height: 36px; }

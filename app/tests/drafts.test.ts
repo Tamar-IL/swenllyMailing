@@ -3,7 +3,7 @@ import type { Doc } from '../src/workspace/model'
 
 vi.hoisted(() => { const g = globalThis as Record<string, unknown>; g.location ??= { hash: '' }; g.matchMedia ??= () => ({ matches: true }); g.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} }; g.document ??= { querySelector: () => null, addEventListener: () => {} } })
 const { merge, trimmed } = await import('../src/data/drafts')
-const { versionBlocks, ws } = await import('../src/workspace/store')
+const { adopt, versionBlocks, ws } = await import('../src/workspace/store')
 const text = (t: string) => [{ type: 'subject' as const, text: 'נושא', slot: 0 }, { type: 'text' as const, text: t, slot: 2 }]
 const v = (t: string) => ['נושא', '', t, '']
 
@@ -24,6 +24,23 @@ describe('two people in one draft', () => {
     const k = kept(); merge(d, { ...k, history: { versions: [v('א')], designHistory: {} as never, notes: {}, pending: text('לפני העריכה') } as never }, true, { mine: 'שלך', other: 'ש' })
     expect(d.pending).toBeUndefined(); expect([at(1), at(2), at(3)]).toEqual(['לפני העריכה', 'של אסתר', 'שלי'])
   })
+})
+describe('versions made here since the two parted', () => {
+  it('stay in the history, in their order', () => {
+    const d: Doc = { id: 1, key: 'd1', rev: 5, day: '', title: 'ש', msgs: [], versions: [v('א'), v('ב'), v('ג')], designHistory: { 2: text('א'), 3: text('ב') }, notes: { 2: { title: 'קיצור', at: 1 } }, blocks: text('ג') }; ws.data = [d]; ws.current = d
+    merge(d, { id: 'd1', title: 'ש', rev: 7, blocks: text('ת'), updated: '', history: { versions: [v('א'), v('ת')], designHistory: { 2: text('א') }, notes: {} } }, true, { mine: 'שלך', other: 'ש' })
+    expect([1, 2, 3, 4].map((n) => versionBlocks(n).find((b) => b.type === 'text')!.text)).toEqual(['א', 'ת', 'ב', 'ג']); expect([d.versions.length, d.notes![3].title]).toEqual([4, 'קיצור'])
+  })
+})
+describe('what this browser kept', () => {
+  const doc = (id: number, key: string, more: Partial<Doc> = {}): Doc => ({ id, key, day: '', title: key, msgs: [], versions: [], ...more }), full = (id: number, key: string, t: string, more: Partial<Doc> = {}) => doc(id, key, { blocks: text(t), rev: 3, tab: 'x', ...more }), name = () => 'new'
+  it('words that another page did not save win over a mere mark, in either order', () => {
+    for (const list of [[doc(1, 'a', { partial: true }), full(1, 'a', 'שלי')], [full(1, 'a', 'שלי'), doc(1, 'a', { partial: true })]]) { const out = adopt(list, name); expect(out.length).toBe(1); expect([out[0].partial, out[0].blocks![1].text, out[0].tab]).toEqual([undefined, 'שלי', undefined]) }
+  })
+  it('two pages with different words of one draft leave two drafts, and the same words leave one', () => {
+    const out = adopt([full(1, 'a', 'אחד'), full(1, 'a', 'שני'), full(1, 'a', 'אחד')], name); expect(out.map((d) => [d.id, d.key, d.rev, d.blocks![1].text])).toEqual([[1, 'a', 3, 'אחד'], [2, 'new', undefined, 'שני']])
+  })
+  it('two new drafts that got the same number in two pages are both kept', () => { expect(adopt([full(4, 'a', 'א'), full(4, 'b', 'ב')], name).map((d) => [d.id, d.key])).toEqual([[4, 'a'], [5, 'b']]) })
 })
 describe('many versions', () => {
   it('the oldest make room, and each one that stays still shows its own words', () => {

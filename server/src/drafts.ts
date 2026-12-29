@@ -9,7 +9,7 @@ import { needFiles } from './files.ts'
 import { isYoung, YOUNG, YOUNG_FULL } from './opening.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 
-const MAX = 300, HISTORY = 1_500_000
+const MAX = 300, HISTORY = 1_500_000, OPEN_ROOM = 8 * 2 ** 20, ROOM = 150 * 2 ** 20, FULL = 'הטיוטות תופסות יותר מדי מקום. כדאי למחוק ישנות'
 /** The versions before the present one. Only known parts are stored. */
 type History = { versions: string[][]; designHistory: Record<string, Block[]>; notes: Record<string, { title: string; at: number }>; pending?: Block[] }
 const bad = (): never => { throw new Problem('היסטוריית הטיוטה לא תקינה', 400) }
@@ -32,20 +32,24 @@ export async function saveDraft(q: Q, d: Day, a: Input): Promise<{ rev: number; 
   const id = key(a.id), rev = Number.isInteger(a.rev) ? (a.rev as number) : 0, title = line(a.title, 300) || 'ללא שם', kind = a.kind === 'flow' || a.kind === 'form' ? a.kind : null
   const doc = cleanBlocks(a.blocks, true), history = a.history === undefined ? null : JSON.stringify(historyOf(a.history)), by = d.by?.id ?? null
   const log = (action: string) => q('insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $3, $4, $5)', [d.tenant, d.now, by ?? 'owner', action, JSON.stringify({ id, title })])
-  if ((await isYoung(q, d.tenant)) && (await q('select coalesce(sum(pg_column_size(doc) + coalesce(pg_column_size(history), 0)), 0)::float8 as n from campaigns where id <> $1', [id]))[0].n > YOUNG.room) throw new Problem(`אין מקום לטיוטות נוספות. ${YOUNG_FULL}`, 413)
+  // Every open screen reads all the drafts, so together they have a size. A draft that got smaller is always taken.
+  const size = Buffer.byteLength(JSON.stringify(doc)), [n] = await q("select coalesce(sum(size) filter (where id <> $1 and deleted_at is null and status in ('draft', 'scheduled')), 0)::float8 as open, coalesce(max(size) filter (where id = $1), 0)::float8 as mine, coalesce(sum(coalesce(pg_column_size(doc), 0) + coalesce(pg_column_size(history), 0)) filter (where id <> $1), 0)::float8 as stored from campaigns", [id])
+  if (size > n.mine && n.open + size > OPEN_ROOM) throw new Problem(FULL, 413)
+  if ((size > n.mine || history) && n.stored > ROOM) throw new Problem('אין מקום לטיוטות נוספות. כדאי למחוק ישנות, גם מסל המחזור', 413)
+  if ((await isYoung(q, d.tenant)) && n.stored > YOUNG.room) throw new Problem(`אין מקום לטיוטות נוספות. ${YOUNG_FULL}`, 413)
   const [c] = await q('select status, kind, rev, deleted_at, created_by, edited_by, edited_at, updated_at from campaigns where id = $1 for update', [id])
   if (!c) {
     if (rev > 0) throw new Problem('הטיוטה נמחקה בינתיים', 409, 'gone')
     // One at a time, so the limit holds.
     await q("select pg_advisory_xact_lock(hashtext($1))", ['drafts ' + d.tenant])
-    const [n] = await q("select count(*)::int as n from campaigns where status = 'draft'")
-    if (n.n >= MAX) throw new Problem(`אפשר לשמור עד ${MAX} טיוטות. כדאי למחוק ישנות, גם מסל המחזור`)
+    const [many] = await q("select count(*)::int as n from campaigns where status = 'draft'")
+    if (many.n >= MAX) throw new Problem(`אפשר לשמור עד ${MAX} טיוטות. כדאי למחוק ישנות, גם מסל המחזור`)
     const when = typeof a.gone === 'string' ? Date.parse(a.gone) : NaN, gone = Number.isNaN(when) ? null : new Date(Math.min(when, d.now.getTime()))
     if (gone && gone <= keepsFrom(d.now)) return { rev: 1 } // its thirty days are over
     const audience = typeof a.audience === 'string' ? line(a.audience, 80) : 'all'
     await act(q, by ?? undefined)
-    const ok = await q(`insert into campaigns (tenant_id, id, title, status, kind, audience, subject, content, doc, history, rev, updated_at, created_at, deleted_at, deleted_by) values ($1, $2, $3, 'draft', $4, $5, $6, '[]', $7, $8, 1, $9, $9, $10, $11) on conflict do nothing returning 1`,
-      [d.tenant, id, title, kind, audience, subjectIn(doc).slice(0, 250), JSON.stringify(doc), history, d.now, gone, gone ? by : null])
+    const ok = await q(`insert into campaigns (tenant_id, id, title, status, kind, audience, subject, content, doc, history, rev, updated_at, created_at, deleted_at, deleted_by, size) values ($1, $2, $3, 'draft', $4, $5, $6, '[]', $7, $8, 1, $9, $9, $10, $11, $12) on conflict do nothing returning 1`,
+      [d.tenant, id, title, kind, audience, subjectIn(doc).slice(0, 250), JSON.stringify(doc), history, d.now, gone, gone ? by : null, size])
     if (!ok.length) throw new Problem('הטיוטה נשמרה בינתיים במקום אחר', 409, 'changed')
     if (!gone) await log('newDraft')
     return { rev: 1, created: true }
@@ -56,7 +60,7 @@ export async function saveDraft(q: Q, d: Day, a: Input): Promise<{ rev: number; 
   // After a send only the conversation goes on: what was sent, and its name, stay as they were.
   const past = c.status === 'sending' || c.status === 'sent'
   await act(q, past ? undefined : by ?? undefined)
-  await q(`update campaigns set doc = $2, history = coalesce($3, history), rev = rev + 1${past ? '' : ', title = $4, updated_at = $5'}${c.status === 'draft' ? ', subject = $6' : ''} where id = $1`, [id, JSON.stringify(doc), history, ...(past ? [] : [title, d.now]), ...(c.status === 'draft' ? [subjectIn(doc).slice(0, 250)] : [])])
+  await q(`update campaigns set doc = $2, history = coalesce($3, history), size = ${size}, rev = rev + 1${past ? '' : ', title = $4, updated_at = $5'}${c.status === 'draft' ? ', subject = $6' : ''} where id = $1`, [id, JSON.stringify(doc), history, ...(past ? [] : [title, d.now]), ...(c.status === 'draft' ? [subjectIn(doc).slice(0, 250)] : [])])
   // One line in the log for a stretch of writing, not one for every save.
   const last = c.updated_at as Date, who = c.edited_at ? c.edited_by : c.created_by
   if (!past && (who !== by || d.now.getTime() - last.getTime() > 36e5)) await log('editDraft')
@@ -78,6 +82,7 @@ export async function discard(q: Q, d: Day, raw: string) {
 export async function restoreDraft(q: Q, d: Day, raw: string) {
   const c = await titled(q, raw)
   if (!c?.deleted_at || c.deleted_at <= keepsFrom(d.now)) throw new Problem(TOO_LATE, 404)
+  if ((await q("select coalesce(sum(size), 0)::float8 as n from campaigns where id = $1 or (deleted_at is null and status in ('draft', 'scheduled'))", [c.id]))[0].n > OPEN_ROOM) throw new Problem(FULL, 413)
   await q('update campaigns set deleted_at = null, deleted_by = null where id = $1', [c.id])
   return { id: c.id, title: c.title }
 }

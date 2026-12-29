@@ -18,11 +18,15 @@ export class ApiError extends Error { status: number; code?: string; constructor
 /** Asks for the second step once more, before something sensitive. The screen sets it; true means it was done. */
 export const proof: { ask?: () => Promise<boolean> } = {}
 
+/** Whose page this is: the person and the business it opened with. Another tab may have signed in to another business since, and what was written here must never land there. */
+export const owner = { space: '' }
+let moving = false
 async function call<T>(path: string, body?: unknown | Blob, again = false): Promise<T> {
   let r: Response
-  try { r = await fetch(API + path, body === undefined ? { headers: { accept: 'application/json' } } : { method: 'POST', headers: { 'content-type': body instanceof Blob ? body.type : 'application/json' }, body: body instanceof Blob ? body : JSON.stringify(body) }) } catch { throw new ApiError(0, 'אין חיבור לשרת. השינוי לא נשמר') }
+  try { r = await fetch(API + path, body === undefined ? { headers: { accept: 'application/json' } } : { method: 'POST', headers: { 'content-type': body instanceof Blob ? body.type : 'application/json', ...(owner.space && !path.startsWith('/auth/') ? { 'x-laiby-space': owner.space } : {}) }, body: body instanceof Blob ? body : JSON.stringify(body) }) } catch { throw new ApiError(0, 'אין חיבור לשרת. השינוי לא נשמר') }
   const data = await r.json().catch(() => ({})) as T & { error?: string; code?: string }
   if (data.code === 'again' && !r.ok && !again && proof.ask && (await proof.ask())) return call<T>(path, body, true)
+  if (data.code === 'space' && !r.ok && !moving) { moving = true; location.reload() }
   if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה', data.code)
   return data
 }

@@ -60,7 +60,7 @@ async function audienceOf(q: Q, raw: unknown) {
   return a
 }
 
-const STEPS = ['plan', 'send', 'content', 'unplan', 'discard', 'restoreDraft', 'purgeDraft', 'handDraft', 'returnDraft', 'archive', 'try']
+const STEPS = ['plan', 'move', 'send', 'content', 'unplan', 'discard', 'restoreDraft', 'purgeDraft', 'handDraft', 'returnDraft', 'archive', 'try']
 export const isStep = (a: Action): a is CampaignAction => STEPS.includes(a.do)
 
 const OPEN = 100
@@ -96,12 +96,13 @@ const need = (rows: Row[]) => { if (!rows.length) throw new Problem(GONE, 409) }
 
 /** The owner's own steps. Returns what the log should remember. */
 export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
-  if ((a.do === 'plan' || a.do === 'send') && (await isPaused(q, d.tenant))) throw new Problem(STOPPED, 403)
+  if ((a.do === 'plan' || a.do === 'move' || a.do === 'send') && (await isPaused(q, d.tenant))) throw new Problem(STOPPED, 403)
   switch (a.do) {
-    case 'plan': {
+    case 'plan': case 'move': {
       const at = new Date(line(a.at, 40)), closed = Number.isNaN(at.getTime()) || at.getTime() > d.now.getTime() + 400 * 864e5 ? 'המועד לא תקין' : slotError(at, d.now)
       if (closed) throw new Problem(closed)
       const audience = await audienceOf(q, a.audience)
+      if (a.do === 'move') { const r = await q("update campaigns set at = $2, audience = $3, updated_at = $4 where id = $1 and status = 'scheduled' returning title", [key(a.id), at, audience, d.now]); need(r); return { id: a.id, title: r[0].title, audience, at: iso(at) } }
       await store(q, d, a, audience, 'scheduled', at)
       return { id: a.id, title: a.title, audience, at: iso(at) }
     }

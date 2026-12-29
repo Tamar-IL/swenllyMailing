@@ -53,6 +53,13 @@ describe('a picture of a person', () => {
     await join(k, 'v@studio.example', 'viewer'); const v = await signedIn(k, 'v@studio.example'); assert.equal((await see(f, v)).status, 200); assert.equal((await put('s1', jpeg(), v)).status, 403); assert.match((await act({ do: 'face', id: 's1', face: '' }, v))!, /הרשאה/)
     await join(k, 's@studio.example', 'staff'); assert.equal((await put('s1', jpeg(), await signedIn(k, 's@studio.example'))).status, 200)
   })
+  it('the browser asks every time whether it still may show it', async () => {
+    const f = await give(), tag = (await see(f)).headers.get('etag')!, ask = (cookie = admin) => fetch(`${url}/api/faces/${f}`, { headers: { cookie, 'if-none-match': tag } }); assert.equal((await ask()).status, 304); assert.equal((await ask('')).status, 401); await act({ do: 'erase', id: 's1' }); assert.equal((await ask()).status, 404)
+  })
+  it('a page that was opened for one business cannot change another', async () => {
+    const id = (await k.db.system((q) => q("select id from users where email = 'owner@studio.example'")))[0].id, send = (space: string) => fetch(url + '/api/act', { method: 'POST', headers: { 'content-type': 'application/json', cookie: admin, 'x-laiby-space': space }, body: JSON.stringify({ do: 'rename', id: 's1', name: 'חדש' }) })
+    assert.equal((await send(`${id}.${k.tenant}`)).status, 200); const r = await send(`${id}.t-other`); assert.equal(r.status, 409); assert.equal((await json(r)).code, 'space')
+  })
   it('erasing the person deletes every picture of them, also the replaced one, and leaves other people alone', async () => {
     const a = await give(), b = await give(), c = await give('s2'); await act({ do: 'erase', id: 's1' })
     assert.deepEqual([(await see(a)).status, (await see(b)).status, (await see(c)).status, await count()], [404, 404, 200, 1])

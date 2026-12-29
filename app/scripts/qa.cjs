@@ -55,7 +55,7 @@ test('bulk group and undoable removal', { ...DESK, hash: 'subscribers' }, async 
 })
 test('detail: inline edit, address change keeps the person active', { ...DESK, hash: 'subscribers' }, async (p) => {
   await p.locator('.rowMain').nth(2).click(); await p.locator('.who .inline').first().click(); await p.keyboard.type('שם חדש'); await p.keyboard.press('Enter'); ok((await p.locator('.who .inline').first().textContent()).includes('שם חדש'), 'name')
-  await p.locator('.who .inline').nth(1).click(); await p.keyboard.type('bad'); await p.keyboard.press('Enter'); ok(await p.locator('.who .error').isVisible(), 'inline error'); await p.locator('.who input').fill('moved@example.com'); await p.keyboard.press('Enter'); await p.locator('.toast').waitFor()
+  await p.locator('.who .inline').nth(1).click(); await p.keyboard.type('bad'); await p.keyboard.press('Enter'); ok(await p.locator('.who .error').isVisible(), 'inline error'); await p.locator('.who input:not([type=file])').fill('moved@example.com'); await p.keyboard.press('Enter'); await p.locator('.toast').waitFor()
   ok((await p.locator('.who .status').textContent()) === 'פעיל', 'active'); /* A tooltip that is open takes the first Escape. */ await p.waitForTimeout(700); if (await p.locator('.tip:visible, [role=tooltip]:visible').count()) await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await soon(async () => !(await p.locator('.detail').count()), 'escape closes the panel')
 })
 test('typo note fixes an address', { ...DESK, hash: 'subscribers' }, async (p) => { await p.getByText('לבדיקה').click(); ok(await p.locator('.rowMain').count() === 2, 'two'); await p.locator('.rowMain').first().click(); await p.locator('.detail .note button').click(); ok((await p.locator('.who .inline').nth(1).textContent()).endsWith('@example.com'), 'fixed') })
@@ -269,7 +269,7 @@ test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, asyn
 /* What is kept: the log, the trash, the export and the corrections */
 const menuTo = async (p, name) => { await p.locator('.meButton').click(); await p.getByRole('menuitem', { name, exact: true }).click() }
 test('activity: what I just did is on top, by tab, by person, and opens', { ...DESK, hash: 'groups/g2' }, async (p) => {
-  await p.locator('.who .inline').click(); await p.locator('.who input').fill('קורסים'); await p.keyboard.press('Enter'); ok(await p.locator('.madeBy').textContent().then((t) => t.includes('עדכון אחרון: היום')), 'marked'); await menuTo(p, 'יומן פעילות')
+  await p.locator('.who .inline').click(); await p.locator('.who input:not([type=file])').fill('קורסים'); await p.keyboard.press('Enter'); ok(await p.locator('.madeBy').textContent().then((t) => t.includes('עדכון אחרון: היום')), 'marked'); await menuTo(p, 'יומן פעילות')
   const first = p.locator('.logList li').first(); await first.getByText('סדנת צילום ← קורסים').waitFor(); ok((await first.locator('.logWho').textContent()) === 'תמר אביטן', 'who')
   await p.getByRole('button', { name: 'צוות וכניסות' }).click(); await p.locator('.logList').getByText('הזמנה לצוות').waitFor(); ok(!(await p.locator('.logList').getByText('קורסים').count()), 'only the team'); await p.getByRole('button', { name: 'הכול', exact: true }).click()
   await p.getByLabel('סינון לפי אדם').click(); await p.getByRole('menuitem', { name: 'נעמי ברקוביץ' }).click(); await p.locator('.listTools .chip').waitFor(); ok((await p.locator('.logWho').allTextContents()).every((t) => t === 'נעמי ברקוביץ'), 'one person'); await p.getByLabel('ביטול הסינון').click()

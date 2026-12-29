@@ -28,7 +28,24 @@ export const ws = {
   target: null as Block | null, updated: -1, job: null as Job | null, bubble: false, bubbleDraft: '', doneMsg: -1, fresh: false, slash: -1, n: 0,
 }
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) || 'null') as T } catch { return null } }
-ws.data = read<Doc[]>(KEY) ?? (connected ? [] : SAMPLES).map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
+/** One page of the browser. Words that a page did not save yet carry its mark, so another page that saves its own list leaves them alone. */
+const TAB = Math.random().toString(36).slice(2)
+/** The list as this page opens it. Two pages may have left words of the same draft: the unsaved ones win over a mere mark of it, and two that differ both stay. */
+export function adopt(list: Doc[], fresh: () => string): Doc[] {
+  const by = new Map<string, number>(), out: Doc[] = []; let top = Math.max(0, ...list.map((d) => d.id)); const ids = new Set<number>()
+  const add = (d: Doc) => { const id = ids.has(d.id) ? ++top : d.id; ids.add(id); out.push(id === d.id ? d : { ...d, id }) }
+  for (const { tab: _, ...d } of list) {
+    const at = d.key ? by.get(d.key) : undefined, was = at == null ? undefined : out[at]
+    if (!was) { if (d.key) by.set(d.key, out.length); add(d) } else if (was.partial && !d.partial) out[at!] = { ...d, id: was.id }
+    else if (!d.partial && JSON.stringify([was.title, was.blocks]) !== JSON.stringify([d.title, d.blocks])) { const { rev: _r, by: _b, edited: _e, ...own } = d; add({ ...own, key: fresh() }) }
+  }
+  return out
+}
+const taken = new Set<string>(), stored = read<Doc[]>(KEY); if (connected) for (const d of stored ?? []) if (d.tab) taken.add(JSON.stringify(d))
+/** What other pages still have to save. What this page took over when it opened is its own by now. */
+const others = (): Doc[] => { try { const raw = localStorage.getItem(KEY) ?? ''; return raw.includes('"tab":"') ? (JSON.parse(raw) as Doc[]).filter((d) => d.tab && d.tab !== TAB && !taken.has(JSON.stringify(d))) : [] } catch { return [] } }
+export const newKey = () => 'd' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+ws.data = (stored && connected ? adopt(stored, newKey) : stored) ?? (connected ? [] : SAMPLES).map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
 // A number is never used again, even after its conversation was deleted: a sent mail may still point to it.
 const used = [...(read<{ docId?: number }[]>('laiby.mails.v1') ?? []), ...(read<{ campaigns?: { docId?: number }[] }>('laiby.demo.v2')?.campaigns ?? [])].map((c) => c.docId ?? 0)
 let bin = (read<Binned[]>(BIN) ?? []).filter((x) => Date.parse(x.at) > keepsFrom().getTime())
@@ -57,11 +74,12 @@ export const keeper: { local?: () => Doc[]; changed?: () => void; opened?: (d: D
 export const refOf = (d: Doc) => d.key ?? String(d.id)
 /** The names that were given to mails before drafts had a server. */
 const names = new Map((connected ? read<{ docId?: number; id: string }[]>(spaced('laiby.mails.v1')) ?? [] : []).map((c) => [c.docId, c.id]))
-export const newKey = () => 'd' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+/** Gives every draft its lasting name, also the ones in the bin. Done before anything arrives from the server, so no draft is taken for a new one. */
+export const nameAll = () => { for (const d of [...ws.data, ...bin.map((x) => x.doc)]) if (d.kind !== 'talk') d.key ??= names.get(d.id) ?? newKey() }
 export function save() {
-  if (connected) { for (const d of ws.data) if (d.kind !== 'talk') d.key ??= names.get(d.id) ?? newKey(); keeper.changed?.() }
+  if (connected) { nameAll(); keeper.changed?.() }
   for (;;) {
-    try { localStorage.setItem(KEY, JSON.stringify(keeper.local?.() ?? ws.data)); ws.storageOK = true; ws.savedOnce = true; return } catch { ws.storageOK = false }
+    try { localStorage.setItem(KEY, JSON.stringify(keeper.local ? [...keeper.local().map((d) => (d.partial || d.kind === 'talk' ? d : { ...d, tab: TAB })), ...others()] : ws.data)); ws.storageOK = true; ws.savedOnce = true; return } catch { ws.storageOK = false }
     if (!bin.length) return // work in progress comes before what was deleted: the oldest of it makes room
     setBin(bin.slice(0, -1))
   }

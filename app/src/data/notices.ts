@@ -11,7 +11,7 @@ export const SORTS = {
   left: { label: 'הסרות, דיווחי ספאם וכתובות שגויות', do: ['removed', 'left', 'spam', 'bounce'], to: 'subscribers' },
   files: { label: 'בקשות לקבצים', do: ['file.asked', 'file.refused'], to: 'files' },
   domain: { label: 'מצב הדומיין', do: ['domain.active', 'domain.lost'], to: 'domain' },
-  changes: { label: 'שליחות, ייבוא ומחיקות של הצוות', do: ['plan', 'send', 'unplan', 'import', 'remove', 'deleteGroup', 'deleteFile'], who: 'manage', to: 'activity' },
+  changes: { label: 'שליחות, ייבוא ומחיקות של הצוות', do: ['plan', 'move', 'send', 'unplan', 'import', 'remove', 'deleteGroup', 'deleteFile'], who: 'manage', to: 'activity' },
   team: { label: 'שינויים בצוות ובאבטחה', do: ['member.joined', 'member.role', 'member.removed', 'second.locked', 'second.reset', 'export'], who: 'team', to: 'team' },
 } as const satisfies Record<string, Sort>
 export type SortName = keyof typeof SORTS

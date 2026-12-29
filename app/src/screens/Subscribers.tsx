@@ -5,6 +5,7 @@ import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
+import { contentOf } from '../data/content'
 import { spaced } from '../data/space'
 import { arrange, COLS, columnsOf, opsFor, pick, PLAIN, readSpec, sameSpec, working, type Spec } from '../data/table'
 import { pair, useDates } from '../data/dates'
@@ -78,9 +79,11 @@ const removeOne = (chosen: string[], done?: () => void) => {
   // Reversible at once and for thirty days, so there is nothing to ask first.
   act({ do: 'remove', ids }, n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.()
 }
+/** An address that the studio itself wrote into a mail stays there, so whoever erases hears where. */
+const namedIn = (s: Subscriber) => { const mails = [s, ...(s.consent.past ?? [])].map((x) => x.email.toLowerCase()), l = current().campaigns.filter((c) => { const t = JSON.stringify([c.title, ops.canPlan(c) ? contentOf(c) : []]).toLowerCase(); return mails.some((m) => t.includes(m)) }).map((c) => `״${c.title}״`); return l.length ? <><br /><br />הכתובת כתובה גם בתוך {l.slice(0, 5).join(', ')}{l.length > 5 && ` ועוד ${l.length - 5}`}. שם צריך למחוק אותה ידנית.</> : null }
 const eraseOne = (s: Subscriber) => confirmDialog({
   title: 'מחיקת כל הפרטים', action: 'מחיקה לצמיתות', run: () => { if (!act({ do: 'erase', id: s.id }, 'כל הפרטים נמחקו')) navigate('subscribers') },
-  text: <>השם, {s.face && 'התמונה, '}הכתובת <bdi dir="ltr">{s.email}</bdi>, מה שנכתב ומה שנשלח יימחקו מיד, גם מיומן הפעילות. אי אפשר לשחזר. מספרי התוצאות של דיוורים שנשלחו יישארו, בלי פרטים. הכתובת לא תחזור לרשימה בייבוא או בהוספה ידנית, אלא רק אם הנמען יכתוב שוב.</>,
+  text: <>השם, {s.face && 'התמונה, '}הכתובת <bdi dir="ltr">{s.email}</bdi>, מה שנכתב ומה שנשלח יימחקו מיד, גם מיומן הפעילות. אי אפשר לשחזר. מספרי התוצאות של דיוורים שנשלחו יישארו, בלי פרטים. הכתובת לא תחזור לרשימה בייבוא או בהוספה ידנית, אלא רק אם הנמען יכתוב שוב.{namedIn(s)}</>,
 })
 function rowMenu(s: Subscriber, el: HTMLElement) {
   const can = s.status === 'active' && allowed('people')

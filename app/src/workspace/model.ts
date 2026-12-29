@@ -11,6 +11,7 @@ export type Doc = {
   key?: string; rev?: number; by?: string; edited?: { at: string; by?: string }
   /** Only what a list shows has arrived; its versions come when it is opened. */ partial?: true
   /** Written by someone else and never opened here, so it is not in this person's conversations. */ quiet?: true
+  /** Only in the browser's own store: the page that still has to save these words. */ tab?: string
   quotes?: Record<number, string>; replay?: boolean; undoStack?: { n: number; at: number; limit: number }
 }
 export type Favorite = { origin: number; title: string; kind?: DocKind; blocks: Block[]; v: string[]; num: number }

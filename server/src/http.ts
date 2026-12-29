@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomInt } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join as path, resolve, sep } from 'node:path'
-import { gzipSync } from 'node:zlib'
+import { gzip } from 'node:zlib'
 import { clean } from '../../app/src/data/email.ts'
 import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns.ts'
 import { may, mayDo, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
@@ -85,9 +85,9 @@ export function serve(deps: Deps, config: Config) {
   const beat = setInterval(() => { void sweep().catch((e) => alarm('streams', e)); streams.forEach((s) => s.forEach((_, r) => r.write(': \n\n'))); knocks.clear(); turns.clear(); used.forEach((t, k) => { if (Date.now() - t > 32 * 6e4) used.delete(k) }) }, 25_000); beat.unref()
 
   const reply = (req: IncomingMessage, res: ServerResponse, status: number, data: object) => {
-    let out: Buffer = Buffer.from(JSON.stringify(data)); const zip = out.length > 2000 && /gzip/.test(String(req.headers['accept-encoding']))
-    if (zip) out = gzipSync(out)
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(zip ? { 'content-encoding': 'gzip' } : {}) }).end(out)
+    const all = Buffer.from(JSON.stringify(data)), send = (out: Buffer, zip = false) => { if (!res.destroyed && !res.headersSent) res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(zip ? { 'content-encoding': 'gzip' } : {}) }).end(out) }
+    // Off the main thread: a long list must not hold up everyone else.
+    if (all.length > 2000 && /gzip/.test(String(req.headers['accept-encoding']))) gzip(all, (e, out) => (e ? send(all) : send(out, true))); else send(all)
   }
   /** Only words are words. Anything else someone sends reads as nothing. */
   const word = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -105,6 +105,8 @@ export function serve(deps: Deps, config: Config) {
   /** Someone who is fully signed in and may do this. Every route that touches a business begins here. */
   async function who(req: IncomingMessage, ability?: Ability) {
     const w = await someone(req); if (w.stage !== 'ready') throw new Problem('צריך להשלים את הכניסה', 403, w.stage)
+    // The page says for whom it was opened. When the session has moved to another business since, nothing from that page may land here.
+    const page = req.headers['x-laiby-space']; if (page !== undefined && page !== `${w.id}.${w.tenant}`) throw new Problem('נכנסתם לעסק אחר בלשונית אחרת. הדף נטען מחדש', 409, 'space')
     if (ability && !may(w, ability)) throw new Problem(REFUSED, 403)
     return w
   }
@@ -292,7 +294,9 @@ export function serve(deps: Deps, config: Config) {
       const [, face] = /^\/faces\/([\w-]{22})$/.exec(route) ?? []
       if (face) {
         const { tenant } = await who(req), f = await db.tenant(tenant, (q) => readFace(q, face)); if (!f) throw new Problem('not found', 404)
-        return void res.writeHead(200, { 'content-type': f.type, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin' }).end(f.bytes)
+        // The browser may keep it, and asks every time whether it still may show it.
+        const tag = `"${face}"`; if (req.headers['if-none-match'] === tag) return void res.writeHead(304, { etag: tag, 'cache-control': 'private, no-cache' }).end()
+        return void res.writeHead(200, { 'content-type': f.type, etag: tag, 'cache-control': 'private, no-cache', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin' }).end(f.bytes)
       }
       const [, kind, id] = /^\/(campaigns|people|drafts)\/([\w-]{1,80})$/.exec(route) ?? []
       if (kind) { const w = await who(req), { tenant } = w, found = await db.tenant<(Made & object) | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; if (kind === 'drafts') return readDraft(q, id); const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, kind === 'drafts' ? { ...found, names: await whose(w, [found.by, found.edited?.by]) } : found) }

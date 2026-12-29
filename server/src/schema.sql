@@ -181,6 +181,8 @@ end $$;
 -- rev counts the saves: whoever saves names the one they started from, so nobody writes over words they never saw. hand: passed on to whoever may send, or back.
 alter table campaigns add column if not exists kind text check (kind in ('flow', 'form')), add column if not exists doc jsonb, add column if not exists history jsonb, add column if not exists rev int not null default 0, add column if not exists hand jsonb,
   add column if not exists created_at timestamptz not null default now(), add column if not exists deleted_at timestamptz, add column if not exists deleted_by text;
+-- How many bytes the open draft takes in the list that every screen reads.
+alter table campaigns add column if not exists size int not null default 0;
 alter table campaigns drop constraint if exists campaigns_kind_draft; alter table campaigns add constraint campaigns_kind_draft check (kind is null or status = 'draft');
 
 -- The business's own fields, and the views it saved. What a person has in them stands on the person, by field id.
@@ -217,6 +219,10 @@ begin
   update audit set detail = jsonb_set(detail, '{ids}', (detail->'ids') - person) where tenant_id = t and detail->'ids' ? person;
   update views set spec = jsonb_set(spec, '{rules}', (select coalesce(jsonb_agg(r), '[]') from jsonb_array_elements(spec->'rules') r where lower(trim(r->>'value')) <> all(mails)))
     where tenant_id = t and exists (select from jsonb_array_elements(spec->'rules') r where lower(trim(r->>'value')) = any(mails));
+  -- The words of a mail stay the studio's own; the screen names the mails that still hold the address.
+  update audit set detail = detail - '{title,note}'::text[] where tenant_id = t and action in ('newDraft', 'editDraft', 'handDraft', 'returnDraft', 'discard', 'restoreDraft', 'purgeDraft', 'plan', 'move', 'send', 'content')
+    and exists (select from unnest(mails) m where strpos(lower(concat_ws(' ', detail->>'title', detail->>'note')), m) > 0);
+  update campaigns set hand = hand - 'note' where tenant_id = t and exists (select from unnest(mails) m where strpos(lower(hand->>'note'), m) > 0);
   delete from faces where tenant_id = t and subscriber_id = person;
   delete from subscribers where tenant_id = t and id = person;
 end $$;

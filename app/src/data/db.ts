@@ -2,7 +2,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from '../ui/overlay'
 import { apply, inverse, type Action } from './actions'
-import { api, ApiError, connected } from './api'
+import { api, ApiError, connected, owner as page } from './api'
 import { joinByMail } from './ops'
 import { DEMO_ME, may, mayDo, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
 import { seed, STUDIO } from './seed'
@@ -40,6 +40,7 @@ export const apiRepository: Repository = {
   async load() {
     const { owner, business, ...people } = await api.state(); spot = business
     if (enterSpace(people.me.id + '.' + business)) { location.reload(); await new Promise(() => {}) }
+    page.space ||= people.me.id + '.' + business
     brand.name = people.studio.name; brand.mark = '　' + people.studio.name
     return { ...people, studio: { ...people.studio, owner } }
   },
@@ -72,6 +73,7 @@ let run = 0, warned = false
 /** Signed out, or the second step is still missing. The sign-in screen takes it from there. */
 export const away = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.code === 'second' || e.code === 'setup')
 export const signOut = () => set({ ...store, status: 'signedOut' })
+export const isOut = () => store.status === 'signedOut'
 /** In the demo `?as=viewer|staff|manager` shows the screens as that role, for review. */
 const playing = connected ? undefined : (Object.keys(TABLE) as Role[]).find((r) => globalThis.location?.hash.includes('as=' + r))
 export const me = () => (connected ? store.db.me : playing ? { ...DEMO_ME, role: playing } : DEMO_ME)

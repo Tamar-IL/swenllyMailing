@@ -46,10 +46,15 @@ export const reopen = (c: Campaign, claim: (docId: number) => void): Doc => toDo
 
 /** Before a mail is approved: with a server its pictures are stored there and the draft is saved, so what goes out is what everyone sees. `then` gets the content and the save it belongs to.
     Without a server, or with nothing to wait for, `then` runs at once. */
-export function withPictures(content: Block[], c: Campaign | undefined, then: (content: Block[], rev?: number) => void, failed: (why: string) => void) {
+/** Someone may save the same draft while the dialog that sends it is open. What is approved is what was looked at, so the button waits until the new words were seen. */
+export function useLooked(c?: Campaign) {
+  const turn = turnOf(c && docOf(c)), [seen, set] = useState(turn)
+  return { turn: seen, changed: turn !== seen, look: () => set(turn) }
+}
+export function withPictures(content: Block[], c: Campaign | undefined, then: (content: Block[], rev?: number) => void, failed: (why: string) => void, turn = turnOf(c && docOf(c))) {
   if (!connected) return then(content)
-  const doc = c && docOf(c), turn = turnOf(doc), oops = (e: Error) => failed(e.message || 'התמונה לא הועלתה. אפשר לנסות שוב')
-  if (!doc) { const copy = structuredClone(content); return void hosted(copy).then(() => then(copy), oops) }
+  const doc = c && docOf(c), oops = (e: Error) => failed(e.message || 'התמונה לא הועלתה. אפשר לנסות שוב')
+  if (!doc) { const copy = structuredClone(content); return void hosted(copy).then(() => then(copy, c?.stored ? c.rev : undefined), oops) }
   void settled(doc).then(async (bad) => {
     if (bad) return failed(bad)
     if (turnOf(doc) !== turn) return failed('הטיוטה השתנתה בינתיים. כדאי לעבור עליה שוב')

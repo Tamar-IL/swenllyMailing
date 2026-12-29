@@ -68,6 +68,21 @@ describe('drafts of the whole business', () => {
     await act({ do: 'handDraft', id: 'd1', audience: 'g1', note: '' }); await act({ do: 'plan', id: 'd1', title: 'סדנה', audience: 'g1', at: later(DAY).toISOString(), content: MAIL, rev: 2 }); [c] = (await view()).campaigns; assert.deepEqual([c.status, c.hand], ['scheduled', undefined])
     await assert.rejects(act({ do: 'handDraft', id: 'd1', audience: 'g1', note: '' }), /מצב הדיוור/)
   })
+  it('another time for a planned mail never brings in words that nobody approved', async () => {
+    await act({ do: 'add', id: 's1', email: 'p@post.example', name: '', groups: [] }); await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await act({ do: 'group', ids: ['s1'], group: 'g1', on: true }); await put(); await assert.rejects(act({ do: 'move', id: 'd1', audience: 'all', at: later(DAY).toISOString() }), /מצב הדיוור/)
+    await act({ do: 'plan', id: 'd1', title: 'סדנה', audience: 'all', at: later(DAY).toISOString(), content: MAIL, rev: 1 }); await put({ rev: 1, blocks: text('לא אושר') }); await act({ do: 'move', id: 'd1', audience: 'g1', at: later(DAY + 60).toISOString() })
+    const [c] = (await view()).campaigns; assert.deepEqual([c.status, c.audience, c.at, c.content![1].text, c.doc![1].text], ['scheduled', 'g1', later(DAY + 60).toISOString(), 'יש סדנה.', 'לא אושר'])
+    await assert.rejects(act({ do: 'move', id: 'd1', audience: 'nope', at: later(DAY).toISOString() })); await assert.rejects(act({ do: 'move', id: 'd1', audience: 'all', at: '2026-12-26T10:00:00+02:00' }), /שבת/); assert.equal((await log()).at(-1)!.action, 'move')
+  })
+  it('all the open drafts together have a size, and one that gets smaller is always taken', async () => {
+    const big = (n: number): Block[] => [MAIL[0], ...Array.from({ length: n }, () => ({ type: 'text' as const, text: 'א'.repeat(19_000) }))]; let n = 0
+    await assert.rejects(async () => { for (; n < 60; n++) await put({ id: 'big' + n, blocks: big(9) }) }, /יותר מדי מקום/); assert.ok(n > 20 && n < 30, String(n))
+    await put({ id: 'big0', rev: 1, blocks: big(2) }); await put({ id: 'small' }); await act({ do: 'discard', id: 'big1' }); await assert.rejects(async () => { for (n = 0; n < 9; n++) await put({ id: 'more' + n, blocks: big(5) }) }, /יותר מדי מקום/); await assert.rejects(act({ do: 'restoreDraft', id: 'big1' }), /יותר מדי מקום/)
+  })
+  it('erasing a person takes their address out of what the log and the notes say about drafts', async () => {
+    await act({ do: 'add', id: 's1', email: 'p@post.example', name: '', groups: [] }); await put({ title: 'מכתב אל P@post.example' }); await put({ id: 'd2', title: 'רגיל' }); await act({ do: 'handDraft', id: 'd2', audience: 'all', note: 'לשאול את p@post.example' }); await act({ do: 'erase', id: 's1' })
+    assert.doesNotMatch(JSON.stringify(await log()), /p@post/i); assert.ok((await log()).some((r) => r.action === 'newDraft' && r.detail.title === 'רגיל')); assert.equal((await view()).campaigns.find((c) => c.id === 'd2')!.hand!.note, undefined)
+  })
   it('what goes out is what was approved: a later save stops the send, and never changes a planned mail', async () => {
     await act({ do: 'add', id: 's1', email: 'p@post.example', name: '', groups: [] }); await put(); await put({ rev: 1, blocks: text('אחרי שהסתכלו') })
     const plan = (rev?: number) => act({ do: 'plan', id: 'd1', title: 'סדנה', audience: 'all', at: later(DAY).toISOString(), content: MAIL, rev } as Action)

@@ -12,6 +12,7 @@ import type { Campaign, Db } from './types'
 /** `content` is what the owner approved, frozen at that moment. `try` sends it to the owner only. */
 export type CampaignAction =
   | { do: 'plan'; id: string; title: string; audience: string; at: string; content: Block[]; /** The save that was on the screen. The server refuses when the draft has moved on since. */ rev?: number }
+  | { /** Another time or audience for a planned mail. What was approved stays as it is. */ do: 'move'; id: string; audience: string; at: string }
   | { do: 'send'; id: string; title: string; audience: string; content: Block[]; rev?: number }
   | { do: 'content'; id: string; title: string; content: Block[]; rev?: number }
   | { do: 'unplan' | 'discard' | 'restoreDraft' | 'purgeDraft'; id: string }
@@ -80,6 +81,7 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'purgeHeld': return purge(db, 'held', a.id)
     case 'dismiss': return ops.dismissHeld(db, a.id)
     case 'plan': { const bad = ops.sendError(db, a.audience, a.content, new Date(a.at)); return bad ? { error: bad } : moved(db, ops.schedule(db, a.id, new Date(a.at), a.audience, a.content)) }
+    case 'move': { const c = db.campaigns.find((x) => x.id === a.id && x.status === 'scheduled'), bad = c?.content && ops.sendError(db, a.audience, c.content, new Date(a.at)); return bad ? { error: bad } : moved(db, c?.content ? ops.schedule(db, a.id, new Date(a.at), a.audience, c.content) : db) }
     case 'send': { const bad = ops.sendError(db, a.audience, a.content); return bad ? { error: bad } : moved(db, ops.beginSend(db, a.id, a.audience, a.content)) }
     case 'content': { const bad = ops.contentError(a.content); return bad ? { error: bad } : moved(db, ops.updateContent(db, a.id, a.content)) }
     case 'unplan': return moved(db, ops.unschedule(db, a.id))
@@ -111,6 +113,7 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }, ...db.campaigns.filter((x) => x.audience === a.id).flatMap(again)]
     case 'join': { const was = ops.joinOf(db, a.group); return was ? [{ ...a, set: Object.fromEntries(Object.keys(a.set).map((k) => [k, was[k as keyof Join]])) }] : [] }
     case 'plan': return c?.status === 'scheduled' ? again(c) : [{ do: 'unplan', id: a.id }]
+    case 'move': return c?.status === 'scheduled' ? [{ ...a, audience: c.audience, at: c.at! }] : []
     case 'unplan': return again(c)
     case 'content': return c?.content ? [{ ...a, title: c.title, content: c.content }] : []
     case 'archive': return [{ ...a, on: !a.on }]

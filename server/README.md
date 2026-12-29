@@ -100,7 +100,9 @@ node scripts/e2e-files.cjs
 node scripts/e2e-team.cjs
 node scripts/e2e-keep.cjs
 node scripts/e2e-drafts.cjs
+node scripts/e2e-safe.cjs
 node scripts/e2e-faces.cjs
+node scripts/e2e-opening.cjs
 ```
 
 `TEST_DATABASE_URL=postgres://…` runs the tests on a real PostgreSQL. **It empties that database.**
@@ -113,12 +115,15 @@ node scripts/e2e-faces.cjs
 - **Handing over:** whoever may write asks for a send (`handDraft`), with a note. Whoever may send plans, sends or returns it (`returnDraft`).
 - **Old drafts:** those that were in a browser, and its trash, move here at the first visit after the change.
 - **Private:** the conversation with Laiby stays in the browser of whoever had it.
-- **Limits:** 300 open drafts in a business, 1.5 MB of versions in one. Old versions make room first.
+- **What goes out:** a draft that is saved while someone has the send dialog open must be looked at again. Another time for a planned mail (`move`) never touches its words; new words enter it only from a dialog that shows them.
+- **Whose page:** every change names the person and the business the page was opened for (`x-laiby-space`). The server refuses it when the session has moved to another business.
+- **Without a connection:** the words wait in the browser, also when another page of it is open, and are tried again after longer and longer waits. A draft is not deleted while some of it was not saved.
+- **Limits:** 300 open drafts in a business and 8 MB of present text together, because every screen reads them; 1.5 MB of versions in one, 150 MB in all. Old versions make room first.
 
 ## Pictures of people
 
 `src/faces.ts`. PNG or JPEG up to 300 KB and 1024 pixels, checked by the bytes; the screen sends a small square without what the camera wrote into the file.
-Unlike pictures in a mail they have no public address: only whoever is signed in to the business sees them. A replaced or removed one waits a day for undo and is then deleted. Erasing a person deletes all of theirs at once.
+Unlike pictures in a mail they have no public address: only whoever is signed in to the business sees them. A replaced or removed one waits a day for undo and is then deleted. Erasing a person deletes all of theirs at once. An address that the studio wrote into a mail of its own stays there; the dialog names those mails.
 
 ## Files by mail
 

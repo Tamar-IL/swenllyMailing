@@ -20,3 +20,6 @@ Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6
 Checked: server tests on PGlite and PostgreSQL, browser QA, and an end-to-end run of both; two independent reviews, all findings fixed. Not checked: live Mailgun and Brevo, `docker build`, a real filter.
 Differs from the PRD for now: files are attachments under 4 MB (Brevo's limit). Larger files through Google Drive or Zoho WorkDrive (AC-F1, F4 to F6) are not built.
 Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6.
+
+**2026-12-29: Files travel inside the mail.** Founder's decision: a file is attached to every copy, not only sent on request. The button "לפי בקשה" stays as a choice for a file. Laiby now opens a domain when asked ("חברי את …") and gives its DNS records in the chat.
+Asked for or raised by the founder, not built: large files by a private Google Drive share; Amazon SES in place of Brevo (recommended, not decided); people's messages as tickets inside Laiby instead of mail to the owner.

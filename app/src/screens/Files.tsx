@@ -14,7 +14,7 @@ const SAID: Record<FileRequest['outcome'], [Tone, string]> = { sent: ['live', '�
 const got = (db: Db, id: string) => db.files.find((f) => f.id === id)?.got ?? new Set(db.requests.filter((r) => r.file === id && r.outcome === 'sent').map((r) => r.email)).size
 const people = (n: number) => (n === 1 ? 'נמען אחד קיבל' : `${ops.num(n)} נמענים קיבלו`)
 const add = () => openDialog({ title: 'קובץ חדש', body: <Upload done={(f) => { closeDialog(); navigate('files/' + f.id) }} /> })
-const replace = (f: SharedFile) => openDialog({ title: `החלפת ״${f.title}״`, body: <><p>הכתובת לא משתנה. גם מי שילחצו על הכפתור בדיוור ישן יקבלו את הגרסה החדשה.</p><Upload id={f.id} done={() => { closeDialog(); toast('הקובץ הוחלף') }} /></> })
+const replace = (f: SharedFile) => openDialog({ title: `החלפת ״${f.title}״`, body: <><p>הכתובת לא משתנה. גם מי שיבקשו אותו מדיוור ישן יקבלו את הגרסה החדשה.</p><Upload id={f.id} done={() => { closeDialog(); toast('הקובץ הוחלף') }} /></> })
 const remove = (f: SharedFile) => confirmDialog({ title: `למחוק את ״${f.title}״?`, text: 'מי שיבקשו אותו מדיוור שכבר נשלח יקבלו הודעה שהקובץ אינו זמין. אי אפשר לשחזר קובץ שנמחק.', action: 'מחיקת הקובץ', run: () => { const bad = act({ do: 'deleteFile', id: f.id }, 'הקובץ נמחק'); if (bad) toast(bad); else navigate('files') } })
 /** A new mail that already has the button in it. */
 const write = (f: SharedFile) => { const list = blank(); list.splice(Math.max(1, list.findIndex((b) => b.type === 'footer')), 0, { type: 'file', text: askSubject(f.title), file: f.id, caption: f.title }); byHand(f.title, list) }
@@ -25,8 +25,8 @@ export function Files() {
     <ListFrame title="קבצים" onClose={() => navigate('files')} actions={<Button cls="dark" icon="plus" disabled={!ready} onClick={add}><span className="wideLabel">קובץ חדש</span></Button>} detail={file && <Detail key={file.id} f={file} db={db} />}>
       <div className="scroll" data-scroll="" key={status}>
         {status === 'error' ? <LoadError retry={load} /> : !ready ? <SkeletonRows rows={6} /> : !db.files.length
-          ? <StateMessage icon="attachment" title="קובץ שמגיע במייל" action={<Button cls="line" icon="plus" onClick={add}>העלאת קובץ</Button>}>מעלים קובץ, מוסיפים כפתור לדיוור, ומי שלוחצים מקבלים אותו בתשובה. בלי אתר ובלי הורדה.</StateMessage>
-          : <><p className="quiet filesLead">כפתור בדיוור פותח מייל מוכן. שולחים אותו, והקובץ חוזר בתשובה.</p><div className="table shared" role="table" aria-label="קבצים" onKeyDown={rowKeys}>
+          ? <StateMessage icon="attachment" title="קובץ שמגיע במייל" action={<Button cls="line" icon="plus" onClick={add}>העלאת קובץ</Button>}>מעלים קובץ פעם אחת, ומוסיפים אותו לכל דיוור. הוא מגיע מצורף, בלי אתר ובלי הורדה.</StateMessage>
+          : <><p className="quiet filesLead">הקובץ מצורף לכל מייל שמוסיפים אותו אליו. אפשר גם לשלוח אותו רק למי שמבקשים.</p><div className="table shared" role="table" aria-label="קבצים" onKeyDown={rowKeys}>
             <div className="tr head" role="row"><span role="columnheader" className="cName">קובץ</span><span role="columnheader" className="cMail">גודל</span><span role="columnheader" className="cDate">עודכן</span><span role="columnheader" className="cCount">קיבלו</span><span role="columnheader" className="cDots"><span className="visuallyHidden">העתקה</span></span></div>
             {db.files.map((f) => (
               <div key={f.id} role="row" className={'tr' + (f.id === id ? ' selected' : '')} onClick={(e) => { if (!(e.target as Element).closest('button')) navigate('files/' + f.id) }}>
@@ -53,7 +53,8 @@ function Detail({ f, db }: { f: SharedFile; db: Db }) {
           <p className="quiet">מייל לכתובת הזאת מביא את הקובץ, ולא מצרף לרשימה. <Button cls="link" onClick={() => showAsk(f.id)}>איך נראית הבקשה?</Button></p>
         </section>
         <section>
-          <h3>{got(db, f.id) ? people(got(db, f.id)) : 'מי קיבלו'}</h3>
+          {got(db, f.id) > 0 && <p><b>{people(got(db, f.id))}</b></p>}
+          <h3>בקשות במייל</h3>
           {asked.length ? <ul className="plain requests">{asked.slice(0, 100).map((r) => { const p = db.subscribers.find((s) => s.email === r.email); return <li key={r.id}><div className="grow"><b>{p?.name || r.name || <bdi dir="ltr">{r.email}</bdi>}</b><small>{(p?.name || r.name) && <><bdi dir="ltr">{r.email}</bdi> · </>}{ops.when(r.at)}{r.reason && ` · ${r.reason}`}</small></div><Status tone={SAID[r.outcome][0]}>{SAID[r.outcome][1]}</Status></li> })}</ul> : <p className="quiet">עוד לא ביקשו את הקובץ.</p>}
         </section>
       </div>

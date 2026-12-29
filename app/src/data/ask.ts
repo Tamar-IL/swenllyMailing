@@ -1,15 +1,16 @@
 /** What Laiby can answer from the owner's own data. Every figure is counted here and now; nothing is guessed. */
 import * as ops from './ops'
-import { IL, WHY_CLOUDFLARE } from './domain'
+import { IL, shortName, WHY_CLOUDFLARE, type Line } from './domain'
 import type { Db } from './types'
 
-export type Answer = { text: string; to?: string; action?: string }
-export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?', buy: 'איפה קונים דומיין?', domain: 'איך מחברים דומיין?', file: 'איך שולחים קובץ?' } as const
+export type Answer = { text: string; to?: string; action?: string; /** DNS records to show under the words, each ready to copy. */ lines?: Line[]; domain?: string }
+export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?', buy: 'איפה קונים דומיין?', domain: 'איך מחברים דומיין?', records: 'אילו רשומות DNS להוסיף?', file: 'איך שולחים קובץ?' } as const
 export type Topic = keyof typeof QUESTIONS
 /** What is worth asking on each screen. */
-export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : path === 'domain' ? ['buy', 'domain'] : path === 'files' ? ['file', 'domain'] : ['next', 'last'])
+export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : path === 'domain' ? ['records', 'domain', 'buy'] : path === 'files' ? ['file', 'domain'] : ['next', 'last'])
 export function topicOf(t: string): Topic | undefined {
   const makes = /(?:^|\s)(?:כתבי|תכתבי|תכתוב|נסחי|תנסחי|צרי|תצרי|הכיני|תכיני|הוסיפי|תוסיפי|קצרי)(?=\s|$)/.test(t) // a request to write, not a question
+  if (!makes && /רשומ(?:ה|ות).*(?:DNS|דומיי?ן|להוסיף|חסר)|\b(?:DNS|MX|SPF|DKIM|DMARC)\b/i.test(t)) return 'records'
   if (!makes && /דומיי?ן|domain|cloudflare|קלאודפלר/i.test(t)) return /קונים|לקנות|קני(?:ה|יה|ית)(?=\s|$|\?)|לרכוש|רכיש|איפה|היכן|עולה|מחיר|\bbuy\b/i.test(t) ? 'buy' : 'domain'
   if (!makes && /(?:איך|אפשר|רוצה|להוסיף|לשלוח|לצרף).*(?:קובץ|קבצים|PDF)/i.test(t)) return 'file'
   if (/(?:מתי|מה).*(?:הבא|מתוזמ)/.test(t)) return 'next'
@@ -27,7 +28,14 @@ export function answer(db: Db, topic: Topic, now = new Date()): Answer {
     if (own) return { text: own.status === 'lost' ? `ל־${own.domain} חסרות רשומות, ולכן המיילים יוצאים בינתיים מהכתובת הרגילה. במסך הדומיין רואים מה להחזיר.` : `התחלנו לחבר את ${own.domain}. ${missing === 1 ? 'חסרה עוד רשומה אחת' : `חסרות עוד ${missing} רשומות`}. מוסיפים אותן במקום שבו מנהלים את הדומיין, ואז לוחצים על ״בדיקת הרשומות״.`, to: 'domain', action: 'להמשך החיבור' }
     return { text: '1. כותבים את הדומיין במסך ״דומיין״.\n2. אני מכינה את הרשומות שצריך. ב־Cloudflare מוסיפים את כולן בקובץ אחד, ובמקום אחר מעתיקים אותן אחת אחת.\n3. לוחצים על ״בדיקת הרשומות״.\n\nתיבות מייל ואתר שכבר עובדים בדומיין לא ייפגעו. עוד אין דומיין? אפשר לשאול אותי איפה קונים.', to: 'domain', action: 'לחיבור הדומיין' }
   }
-  if (topic === 'file') return { text: 'מעלים את הקובץ ומוסיפים לדיוור כפתור ״קובץ במייל״. לחיצה עליו פותחת מייל מוכן, עם שם הקובץ בנושא. שולחים אותו, והקובץ חוזר בתשובה, בלי אתר ובלי הורדה.', to: 'files', action: 'לקבצים' }
+  if (topic === 'records') {
+    const own = db.studio.own
+    if (!own) return { text: 'כתבו לי את הדומיין, למשל ״חברי את studio.com״, ואכין את הרשומות שלו. הן שונות בכל דומיין.', to: 'domain', action: 'למסך הדומיין' }
+    const left = own.lines.filter((l) => !l.ok)
+    if (!left.length) return { text: own.status === 'active' ? `אין מה להוסיף. ${own.domain} מחובר וכל הרשומות במקומן.` : 'כל הרשומות נמצאו. האישור הסופי לוקח עוד כמה דקות.', to: 'domain', action: 'לדומיין' }
+    return { text: `${left.length === 1 ? 'זו הרשומה שצריך' : `אלה ${left.length} הרשומות שצריך`} להוסיף ל־${own.domain}. ב־Cloudflare נכנסים ל־DNS ואז ל־Records, ומשאירים את הענן אפור (DNS only).${left.some((l) => l.edit) ? ' רשומה שמסומנת ״יש לעדכן״ כבר קיימת: מחליפים את הערך שלה, ולא מוסיפים עוד אחת.' : ''}`, lines: left, domain: own.domain, to: 'domain', action: 'לבדיקה ולקובץ להורדה' }
+  }
+  if (topic === 'file') return { text: 'מעלים את הקובץ ומוסיפים לדיוור בלוק ״קובץ מצורף״. הוא מגיע בתוך המייל לכל הנמענים, בלי אתר ובלי הורדה.\n\nאפשר לבחור בהגדרות הבלוק שהקובץ יישלח רק למי שמבקשים.', to: 'files', action: 'לקבצים' }
   if (topic === 'next') {
     const c = db.campaigns.filter((x) => x.status === 'scheduled').sort((a, b) => a.at!.localeCompare(b.at!))[0]
     return c ? { text: `״${c.title}״ יישלח ${ops.until(c.at!, now)}, ב${ops.fullDate(new Date(c.at!))} בשעה ${ops.hour(c.at!)}, ל־${ops.num(ops.recipients(db, c.audience).length)} נמענים.`, to: 'campaigns/' + c.id, action: 'פתיחת הדיוור' } : { text: 'אין כרגע דיוור מתוזמן.', to: 'campaigns', action: 'לדיוורים' }
@@ -42,3 +50,7 @@ export function answer(db: Db, topic: Topic, now = new Date()): Answer {
   const g = [...db.groups].sort((a, b) => ops.recipients(db, b.id).length - ops.recipients(db, a.id).length)[0]
   return g ? { text: `״${g.name}״, עם ${ops.num(ops.recipients(db, g.id).length)} מנויים.`, to: 'groups/' + g.id, action: 'לקבוצה' } : { text: 'עוד אין קבוצות.' }
 }
+/** The same records in words, for a conversation that shows only text. */
+export const recordsText = (a: Answer) => (a.lines ?? []).map((l) => `${l.type}\nשם: ${shortName(l.name, a.domain!)}\nערך: ${l.value}${l.priority != null ? `\nעדיפות: ${l.priority}` : ''}`).join('\n\n')
+/** A domain someone wrote inside a request to connect it. */
+export const domainIn = (t: string) => (/חבר|לחבר|connect|רשומ|DNS/i.test(t) ? /(?:^|[\s"״/@])((?:[a-z0-9-]+\.)+[a-z]{2,})(?=$|[\s"״/?,.!])/i.exec(t)?.[1].toLowerCase().replace(/^www\./, '') : undefined)

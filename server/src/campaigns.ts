@@ -8,9 +8,9 @@ import type { Action, CampaignAction } from '../../app/src/data/actions.ts'
 import type { Campaign, Results } from '../../app/src/data/types.ts'
 import type { Block, BlockType } from '../../app/src/workspace/block.ts'
 import type { Database, Q, Row } from './db.ts'
-import { Busy, enqueue, Refused, toOwner, type Provider } from './mail.ts'
+import { attach, Busy, enqueue, Refused, toOwner, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
-import { buttonsIn, needFiles } from './files.ts'
+import { attachedIn, bytesOf, filesIn, needFiles } from './files.ts'
 import { Problem, studio, type Day } from './studio.ts'
 
 const iso = (d: Date) => d.toISOString()
@@ -28,6 +28,7 @@ export function blocksOf(raw: unknown, name: string): Block[] {
     if (src) { if (!/^\/media\/[\w-]{10,60}$/.test(src)) return bad('התמונה לא הועלתה. אפשר לנסות שוב'); b.src = src }
     for (const k of ['photo', 'bold'] as const) if (typeof r[k] === 'boolean') b[k] = r[k]
     for (const k of ['fg', 'bg'] as const) if (r[k] != null) { if (!/^#[0-9a-f]{6}$/i.test(r[k])) return bad(); b[k] = r[k] }
+    if (r.type === 'file' && r.ask === true) b.ask = true
     if (r.align != null) { if (!['left', 'center', 'right'].includes(r.align)) return bad(); b.align = r.align }
     for (const [k, [min, max]] of Object.entries(NUMBERS)) if (r[k] != null) { if (typeof r[k] !== 'number' || !Number.isFinite(r[k])) return bad(); b[k] = Math.max(min, Math.min(max, r[k])) }
     return Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) as Block
@@ -113,7 +114,7 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
       if (n.n >= 20) throw new Problem('נשלחו הרבה ניסיונות. אפשר לנסות שוב בעוד שעה', 429)
       const s = await studio(q, d.tenant, d.domain), content = blocksOf(a.content, s.name)
       await needFiles(q, d.tenant, content)
-      const mail = letterOf({ studio: s.name, address: `${s.handle}@${s.domain}`, exit: `${s.handle}@${s.home}`, content, files: await buttonsIn(q, d.tenant, content, s), base: d.base ?? '' })({ to: s.owner, name: '' })
+      const mail = letterOf({ studio: s.name, address: `${s.handle}@${s.domain}`, exit: `${s.handle}@${s.home}`, content, files: await filesIn(q, d.tenant, content, s), base: d.base ?? '' })({ to: s.owner, name: '' })
       await enqueue(q, d.tenant, 'try', { ...mail, subject: 'בדיקה: ' + mail.subject }, d.now)
       return {}
     }
@@ -170,12 +171,14 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
     if (rest || resumesAt(now)) break // a day can close in the middle of a send
     const mine = [c.tenant_id, c.id]
     if (now.getTime() - c.at.getTime() > LIFE) await db.system((q) => q("update deliveries set status = 'failed', error = 'too late' where tenant_id = $1 and campaign_id = $2 and status = 'queued'", mine))
-    const rows = await db.system((q) => q(`with due as materialized (select subscriber_id as who, status as was from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending') and next_at <= $3 order by next_at, subscriber_id limit ${BATCH} for update skip locked)
+    // Every copy of a heavy mail is held in memory while it is sent, so fewer go out together.
+    const files = await db.system((q) => filesIn(q, c.tenant_id, c.content, c as { handle: string; domain: string })), heavy = attachedIn(c.content, files).reduce((n, f) => n + f.size, 0), batch = heavy ? Math.max(2, Math.min(BATCH, Math.floor(16e6 / heavy))) : BATCH
+    const rows = await db.system((q) => q(`with due as materialized (select subscriber_id as who, status as was from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending') and next_at <= $3 order by next_at, subscriber_id limit ${batch} for update skip locked)
       update deliveries set status = 'sending', tries = tries + 1, next_at = $4, first_at = coalesce(first_at, $3), unsure = unsure or was = 'sending' from due where tenant_id = $1 and campaign_id = $2 and subscriber_id = who returning subscriber_id, key, tries, first_at, unsure`, [...mine, now, new Date(now.getTime() + LEASE)]))
     if (rows.length) {
       // Read at the last moment: someone who left a second ago gets nothing (AC-S4).
       const people = new Map((await db.system((q) => q("select id, email, name from subscribers where tenant_id = $1 and id = any($2) and status = 'active'", [c.tenant_id, rows.map((r) => r.subscriber_id)]))).map((p) => [p.id, p]))
-      const files = await db.system((q) => buttonsIn(q, c.tenant_id, c.content, c as { handle: string; domain: string })), local = localPart(c.handle, c.slug)
+      const read = new Map<string, Promise<string | undefined>>(), local = localPart(c.handle, c.slug)
       const write = letterOf({ studio: c.name, address: `${local}@${c.domain}`, exit: `${local}@${site.domain}`, content: c.content, files, base: site.base })
       await Promise.all(rows.map(async (r) => {
         const p = people.get(r.subscriber_id), at = clock()
@@ -184,7 +187,11 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
           [...mine, r.subscriber_id, status, o.id || null, o.error ?? null, o.next ?? null, p?.email ?? null, at, !!o.sure, randomUUID(), !!o.unsure]))
         if (now.getTime() - r.first_at.getTime() > SAFE) return done('failed', { error: 'outcome unknown' }) // a report of delivery still corrects it
         if (!p) return done('cancelled')
-        try { await done('sent', { id: await send({ ...write({ to: p.email, name: p.name }), key: r.key }) }) } catch (e) {
+        try {
+          const { files: along, ...mail } = write({ to: p.email, name: p.name }), attachments = along && await attach(along, (id) => read.get(id) ?? read.set(id, bytesOf(db, c.tenant_id, id)).get(id)!)
+          if (along && !attachments) return done('failed', { error: 'file is gone' })
+          await done('sent', { id: await send({ ...mail, ...(attachments ? { attachments } : {}), key: r.key }) })
+        } catch (e) {
           const error = (e as Error).message.slice(0, 300)
           if (e instanceof Refused) return done('failed', { error })
           if (e instanceof Busy) { rest = true; return done('queued', { error, next: new Date(at.getTime() + 6e4), sure: !r.unsure }) }

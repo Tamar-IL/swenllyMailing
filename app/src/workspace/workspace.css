@@ -160,6 +160,10 @@
 .u-gap { padding: var(--pad, 0); }
 .u-button, .u-file, .u-submit { background: none; text-align: var(--al, center); }
 .actionFace { background: var(--bg, var(--pine)); color: var(--fg, var(--white)); padding: 11px 24px; display: inline-block; border-radius: var(--rad, 9px); font-weight: 700; }
+.attached { display: flex; gap: 12px; padding: 13px 16px; border: 1px solid var(--line-soft); border-radius: var(--r-control); text-align: start; font-size: var(--text-15); }
+.attached svg { width: 19px; height: 19px; flex: none; margin-top: 2px; }
+.attached > div { min-width: 0; overflow-wrap: anywhere; }
+.attached small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
 .fileHint { display: block; margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
 .u-submit .actionFace { width: 100%; }
 .u-field { padding-block: var(--pad, 10px); }
@@ -285,10 +289,12 @@ dialog.inspector::backdrop { background: var(--scrim-inspector); backdrop-filter
 .inspector .sTabs { margin: 0 18px; }
 .sBody { overflow: auto; padding: 14px 18px 16px; min-height: 80px; }
 .sBody section { display: grid; gap: 11px; }
-.sBody label:where(:not(.sw)) { display: grid; gap: 5px; font-size: var(--text-12); color: var(--text-label); min-width: 0; }
+.sBody label:where(:not(.sw, .radio)) { display: grid; gap: 5px; font-size: var(--text-12); color: var(--text-label); min-width: 0; }
 .sBody :is(input:where(:not([role=switch])), textarea), .measure, .alignSet, .colorWell { margin: 0; border: 1px solid var(--line-solid); color: var(--text); background: var(--surface); border-radius: var(--r-field); font-size: var(--text-14); height: var(--control-s); padding: 6px 10px; min-width: 0; outline: 0; }
 .sBody textarea { resize: vertical; height: auto; line-height: 1.45; padding-block: 8px; max-height: 125px; }
 .sBody :is(input:where(:not([role=switch])), textarea):focus, .measure:focus-within { border-color: var(--line-focus); box-shadow: 0 0 0 2px var(--focus-halo); }
+.sBody .stack { gap: 0; }
+.sBody .radio { font-size: var(--text-13); }
 .sBody .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pictureLine, .measure, .alignSet, .colorWell, .sEnd { display: flex; align-items: center; gap: 9px; justify-content: space-between; }
 .sBody .uploadPic { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text); background: var(--fill-soft); padding: 8px 11px; border-radius: var(--r-field); font-size: var(--text-13); }

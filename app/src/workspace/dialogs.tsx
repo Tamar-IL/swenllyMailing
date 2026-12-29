@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { Button, Icon, IconButton } from '../ui/core'
-import { Select, Switch, Tabs } from '../ui/controls'
+import { Radio, Select, Switch, Tabs } from '../ui/controls'
 import { closeDialog, copyString, openDialog, toast } from '../ui/overlay'
 import { byLaiby, navigate } from '../shell/router'
 import type { Answer } from '../data/ask'
+import { Records } from '../ui/records'
 import { askSubject } from '../data/files'
 import { connected } from '../data/api'
 import { contentError } from '../data/campaign'
@@ -141,8 +142,9 @@ function Inspector({ initial, n, base }: { initial: Block; n: number; base: { fg
   }
   const content = <>
     {t === 'file' && <div className="fieldLabel"><span id="ffile">הקובץ</span><Select labelledBy="ffile" value={c.file ?? ''} placeholder="בחירת קובץ" onChange={(v) => { const f = files.find((x) => x.id === v)!; put({ file: v, caption: f.title, ...(c.text === askSubject(c.caption ?? '') ? { text: askSubject(f.title) } : {}) }) }} options={files.map((f) => ({ value: f.id, label: f.title }))} /></div>}
+    {t === 'file' && <div className="stack"><Radio name="fway" checked={!c.ask} onChange={() => put({ ask: undefined })}>מצורף לכל מייל</Radio><Radio name="fway" checked={!!c.ask} onChange={() => put({ ask: true })}>לפי בקשה, בלחיצה על כפתור</Radio></div>}
     {c.caption != null && t !== 'file' && box('caption', 'כותרת משנה')}
-    {!['gap', 'rule'].includes(t) && <label>{t === 'picture' ? 'תיאור תמונה' : t === 'cover' ? 'כותרת ראשית' : 'תוכן'}<textarea rows={t === 'text' ? 4 : 2} value={c.text} onChange={(e) => put({ text: e.target.value })} /></label>}
+    {!['gap', 'rule'].includes(t) && !(t === 'file' && !c.ask) && <label>{t === 'picture' ? 'תיאור תמונה' : t === 'cover' ? 'כותרת ראשית' : 'תוכן'}<textarea rows={t === 'text' ? 4 : 2} value={c.text} onChange={(e) => put({ text: e.target.value })} /></label>}
     {t === 'button' && box('url', 'קישור', { type: 'url', dir: 'ltr', placeholder: 'https://' })}
     {t === 'field' && <><div className="two"><div className="fieldLabel"><span id="ftype">סוג שדה</span><Select labelledBy="ftype" value={c.fieldType || 'text'} onChange={(v) => put({ fieldType: v })} options={Object.entries({ text: 'טקסט', email: 'אימייל', tel: 'טלפון', number: 'מספר', date: 'תאריך' }).map(([value, label]) => ({ value, label }))} /></div>{box('placeholder', 'טקסט לדוגמה')}</div><Switch label="שדה חובה" checked={!!c.required} onChange={(v) => put({ required: v })} /></>}
     {(t === 'picture' || t === 'cover') && <div className="pictureLine"><label className="uploadPic"><Icon name="image" />{t === 'cover' ? 'החלפת רקע' : 'בחירת תמונה'}<input type="file" id="photoPick" accept="image/png,image/jpeg,image/webp" onChange={(e) => pick(e.target.files?.[0])} /></label>{t === 'cover' && <Switch label="רקע המותג" checked={!!c.photo && !c.src} onChange={(v) => put({ photo: v, src: undefined })} />}</div>}
@@ -184,5 +186,5 @@ export function linkDialog(apply: (url: string) => void) {
   openDialog({ title: 'הוספת קישור', body: <Body /> })
 }
 /** An answer that has its own screen, given while a mail is open. */
-export const guide = (a: Answer) => openDialog({ title: 'לייבי', body: <><p className="lines">{a.text}</p><Button cls="dark" onClick={() => { closeDialog(); navigate(a.to!) }}>{a.action}</Button></> })
+export const guide = (a: Answer) => openDialog({ title: 'לייבי', body: <><p className="lines">{a.text}</p>{a.lines && <Records lines={a.lines} domain={a.domain!} />}<Button cls="dark" onClick={() => { closeDialog(); navigate(a.to!) }}>{a.action}</Button></> })
 export const linkPreview = (url: string) => openDialog({ title: 'קישור לדוגמה', body: <><p dir="ltr">{url}</p><Button cls="dark" onClick={() => copyString(url)}>העתקת הקישור</Button></> })

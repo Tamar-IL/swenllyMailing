@@ -1,10 +1,10 @@
 /** Choosing a file for a mail, and showing what its button opens. */
 import { useState } from 'react'
-import { askLink, askSubject, askText, fileAddress, FILE_KINDS, sizeText } from '../data/files'
+import { askLink, askSubject, askText, attachedText, fileAddress, FILE_KINDS, sizeText } from '../data/files'
 import { db, useData } from '../data/db'
 import { uploadFile } from '../data/owner'
 import type { SharedFile } from '../data/files'
-import { Button } from '../ui/core'
+import { Button, Icon } from '../ui/core'
 import { Dropzone } from '../ui/controls'
 import { closeDialog, copyString, openDialog } from '../ui/overlay'
 
@@ -22,7 +22,7 @@ function Pick({ pick }: { pick: (f: SharedFile) => void }) {
 export const pickFile = (pick: (f: SharedFile) => void) => openDialog({ title: 'איזה קובץ לשלוח?', body: <Pick pick={pick} /> })
 
 /** The address in the mail, as it stands now. A file that was deleted has none. */
-export const addressFor = (id?: string) => { const f = db().files.find((x) => x.id === id); return f && { title: f.title, address: fileAddress(db().studio, f.code) } }
+export const addressFor = (id?: string) => { const f = db().files.find((x) => x.id === id); return f && { title: f.title, size: f.size, address: fileAddress(db().studio, f.code) } }
 export function showAsk(id?: string) {
   const f = addressFor(id)
   openDialog({ title: f ? 'המייל שייפתח בלחיצה' : 'הקובץ לא נמצא', body: f
@@ -30,3 +30,8 @@ export function showAsk(id?: string) {
     : <p>הקובץ נמחק. אפשר לבחור קובץ אחר בהגדרות הכפתור.</p> })
 }
 export const FileHint = ({ id }: { id?: string }) => { const f = addressFor(id); useData(); return <small className="fileHint">{f ? <>הכפתור לא נפתח? שלחו מייל אל <bdi dir="ltr">{f.address}</bdi></> : 'הקובץ נמחק. יש לבחור קובץ אחר'}</small> }
+/** A file that travels inside the mail. */
+export function Attached({ id }: { id?: string }) {
+  const f = addressFor(id); useData()
+  return <div className="attached"><Icon name="attachment" /><div><b>{f ? attachedText(f.title) : 'הקובץ נמחק'}</b><small>{f ? <>{sizeText(f.size)} · לא הגיע? שלחו מייל אל <bdi dir="ltr">{f.address}</bdi></> : 'יש לבחור קובץ אחר'}</small></div></div>
+}

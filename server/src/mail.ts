@@ -3,7 +3,7 @@ import { EXIT, fill } from '../../app/src/data/join.ts'
 import { bytesOf } from './files.ts'
 import type { Database, Q } from './db.ts'
 
-export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string>; /** The same key means the same mail: the provider refuses a second copy and names it in its reports. */ key?: string; /** Which of the studio's files goes along. Its bytes are read just before the send. */ file?: { id: string; name: string }; attachment?: { name: string; content: string } }
+export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string>; /** The same key means the same mail: the provider refuses a second copy and names it in its reports. */ key?: string; /** Which of the studio's files go along. Their bytes are read just before the send. */ files?: { id: string; name: string }[]; attachments?: { name: string; content: string }[] }
 /** Sends one mail and returns the provider's id for it. `Refused` means that trying again cannot help. */
 export type Provider = (m: Mail) => Promise<string>
 export class Refused extends Error {}
@@ -35,6 +35,13 @@ export const toOwner = (from: Mail['from'], to: string, subject: string, text: s
 
 export const enqueue = async (q: Q, tenant: string | null, kind: string, mail: Mail, now: Date, subscriber?: string): Promise<string> => (await q('insert into outbox (tenant_id, subscriber_id, kind, mail, next_at) values ($1, $2, $3, $4, $5) returning id', [tenant, subscriber ?? null, kind, JSON.stringify(mail), now]))[0].id
 
+/** The files of a mail with their bytes, or nothing when one of them is gone. */
+export async function attach(files: { id: string; name: string }[], read: (id: string) => Promise<string | undefined>): Promise<{ name: string; content: string }[] | undefined> {
+  const out: { name: string; content: string }[] = []
+  for (const f of files) { const content = await read(f.id); if (!content) return; out.push({ name: f.name, content }) }
+  return out
+}
+
 const TRIES = 6, LEASE = 2 * 6e4
 /** Sends what is due. A row is claimed before the provider is called, so two workers never take the same one.
     If the process dies during a send, the row is tried again after the lease: a rare second copy is better than a lost reply. */
@@ -45,12 +52,12 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
     const done = (status: string, extra: { id?: string; error?: string; at?: Date } = {}) => db.system((q) => q('update outbox set status = $2, provider_id = $3, error = $4, next_at = coalesce($5, next_at) where id = $1', [m.id, status, extra.id ?? null, extra.error ?? null, extra.at ?? null]))
     // Someone who left between the queue and the send gets nothing.
     if (m.subscriber_id && !(await db.system((q) => q("select 1 from subscribers where tenant_id = $1 and id = $2 and status = 'active'", [m.tenant_id, m.subscriber_id]))).length) return done('cancelled')
-    const { file, ...mail } = m.mail as Mail
+    const { files, ...mail } = m.mail as Mail
     try {
-      if (file) {
-        const k = m.tenant_id + '/' + file.id, content = await (read.get(k) ?? read.set(k, bytesOf(db, m.tenant_id, file.id)).get(k)!)
-        if (!content) return done('cancelled') // deleted a moment ago
-        mail.attachment = { name: file.name, content }
+      if (files?.length) {
+        const found = await attach(files, (id) => { const k = m.tenant_id + '/' + id; return read.get(k) ?? read.set(k, bytesOf(db, m.tenant_id, id)).get(k)! })
+        if (!found) return done('cancelled') // deleted a moment ago
+        mail.attachments = found
       }
       await done('sent', { id: await send(mail) })
     } catch (e) {
@@ -68,8 +75,8 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
 const OFFLINE = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
 /** Who opened or clicked is never asked for. Brevo honours this once "per-contact tracking consent" is on in the account; see deploy/README.md. */
 export const brevo = (key: string): Provider => async (m) => {
-  const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(m.attachment ? 6e4 : 15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ sender: m.from, to: [{ email: m.to, contactPixelTrackingConsent: false }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, ...(m.attachment ? { attachment: [m.attachment] } : {}), headers: { ...m.headers, ...(m.key ? { idempotencyKey: m.key } : {}) }, ...(m.key ? { tags: [m.key] } : {}) }) })
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(m.attachments ? 6e4 : 15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ sender: m.from, to: [{ email: m.to, contactPixelTrackingConsent: false }], replyTo: m.replyTo, subject: m.subject, htmlContent: m.html, textContent: m.text, ...(m.attachments ? { attachment: m.attachments } : {}), headers: { ...m.headers, ...(m.key ? { idempotencyKey: m.key } : {}) }, ...(m.key ? { tags: [m.key] } : {}) }) })
     .catch((e) => { const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code; throw OFFLINE.includes(code) ? new Busy(`Brevo cannot be reached: ${code}`) : e })
   if (r.ok) return ((await r.json()) as { messageId: string }).messageId
   const said = (await r.text()).slice(0, 200), why = `Brevo ${r.status}: ${said}`
@@ -77,4 +84,4 @@ export const brevo = (key: string): Provider => async (m) => {
   throw [401, 402, 403, 429].includes(r.status) ? new Busy(why) : r.status >= 400 && r.status < 500 && r.status !== 408 ? new Refused(why) : new Error(why)
 }
 /** For development: prints the mail instead of sending it. */
-export const printer: Provider = async (m) => { console.log(`\n--- mail to ${m.to} (not sent) ---\n${m.subject}\n\n${m.text}${m.attachment ? `\n[${m.attachment.name}]` : ''}\n---`); return 'printed-' + Date.now() }
+export const printer: Provider = async (m) => { console.log(`\n--- mail to ${m.to} (not sent) ---\n${m.subject}\n\n${m.text}${(m.attachments ?? []).map((a) => `\n[${a.name}]`).join('')}\n---`); return 'printed-' + Date.now() }

@@ -102,6 +102,7 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 - [ ] A mail to `<studio>@laiby.app` adds the sender, and the reply arrives
 - [ ] The reply's details show SPF, DKIM and DMARC as `pass`
 - [ ] A mail to many (2 or 3 people) arrives; a picture is seen; **a button opens behind the filter**
+- [ ] A mail with an **attached file** arrives in Gmail and on a filtered device, with the file
 - [ ] A mail with a **file button**: the button opens a ready mail; the file comes back to a person on the list, and to a stranger after one answer. Try a file close to 4 MB
 - [ ] A test domain connects through "דומיין", and a mail sent from it shows `pass`
 - [ ] "הסרה" removes the person, and the next mail does not reach them

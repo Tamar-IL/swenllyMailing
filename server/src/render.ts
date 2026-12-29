@@ -51,8 +51,7 @@ function draw(b: Block, base: string, files?: Files): { html: string; text: stri
     case 'file': {
       const f = files?.get(b.file ?? '')
       if (!f) return { html: '', text: '' }
-      // Some mail programs and filters drop attachments, so there is always a way to ask for the file again.
-      if (!b.ask) return { html: row(`padding:${b.pad ?? 14}px 6%;text-align:${b.align ?? 'right'}`, `<div style="padding:13px 16px;border:1px solid #dce6df;border-radius:${b.radius ?? 9}px;font-size:${b.size ?? 16}px;line-height:1.5;color:${b.fg ?? PINE}"><b>${esc(attachedText(f.title))}</b><div style="margin-top:4px;font-size:13px;line-height:1.6;color:#536b64">הקובץ לא הגיע? שלחו מייל אל<br><a href="${esc(askLink(f.address, f.title))}" style="color:#536b64"><span dir="ltr">${f.address}</span></a></div></div>`), text: `${attachedText(f.title)}\nהקובץ לא הגיע? שלחו מייל אל ${f.address}` }
+      if (!b.ask) return { html: row(`padding:${b.pad ?? 14}px 6%;text-align:${b.align ?? 'right'}`, `<div style="padding:13px 16px;border:1px solid #dce6df;border-radius:${b.radius ?? 9}px;font-size:${b.size ?? 16}px;line-height:1.5;color:${b.fg ?? PINE}"><b>${esc(attachedText(f.title))}</b></div>`), text: attachedText(f.title) }
       const face = `display:inline-block;padding:11px 24px;background-color:${b.bg ?? PINE};color:${b.fg ?? '#ffffff'};border-radius:${b.radius ?? 9}px;font-size:${b.size ?? 16}px;font-weight:${b.bold === false ? 400 : 700};text-decoration:none`
       // Not every device opens a mail from a button, so the address is also there to read and copy.
       return { html: row(`padding:${b.pad ?? 14}px 6%;text-align:${b.align ?? 'center'}`, `<a href="${esc(askLink(f.address, f.title))}" style="${face}">${esc(t)}</a><div style="margin-top:8px;font-size:13px;line-height:1.6;color:#536b64">הכפתור לא נפתח? שלחו מייל אל<br><span dir="ltr">${f.address}</span></div>`), text: `${t}: שלחו מייל אל ${f.address}` }

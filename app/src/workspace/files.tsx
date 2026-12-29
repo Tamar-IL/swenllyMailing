@@ -33,5 +33,5 @@ export const FileHint = ({ id }: { id?: string }) => { const f = addressFor(id);
 /** A file that travels inside the mail. */
 export function Attached({ id }: { id?: string }) {
   const f = addressFor(id); useData()
-  return <div className="attached"><Icon name="attachment" /><div><b>{f ? attachedText(f.title) : 'הקובץ נמחק'}</b><small>{f ? <>{sizeText(f.size)} · לא הגיע? שלחו מייל אל <bdi dir="ltr">{f.address}</bdi></> : 'יש לבחור קובץ אחר'}</small></div></div>
+  return <div className="attached"><Icon name="attachment" /><div><b>{f ? attachedText(f.title) : 'הקובץ נמחק'}</b><small>{f ? sizeText(f.size) : 'יש לבחור קובץ אחר'}</small></div></div>
 }

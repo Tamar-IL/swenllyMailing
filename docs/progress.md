@@ -23,3 +23,6 @@ Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6
 
 **2026-12-29: Files travel inside the mail.** Founder's decision: a file is attached to every copy, not only sent on request. The button "לפי בקשה" stays as a choice for a file. Laiby now opens a domain when asked ("חברי את …") and gives its DNS records in the chat.
 Asked for or raised by the founder, not built: large files by a private Google Drive share; Amazon SES in place of Brevo (recommended, not decided); people's messages as tickets inside Laiby instead of mail to the owner.
+Later the same day: filters do not touch attachments, only outside links (founder), so an attached file no longer shows an address to ask again.
+Amazon SES is already approved: the older system's account left the sandbox on 2026-12-23, 50,000 mails a day, region eu-north-1 (Stockholm). Laiby needs `laiby.app` verified there, and a sending adapter; the older branch `claude/security-package-updates` has one to port (`apps/api/src/adapters/ses`).
+Google Drive (founder's direction): each owner may connect their own Google account, and Laiby must not be able to see their Drive, so only the `drive.file` permission (files Laiby itself put there). A shared account may serve owners who did not connect one. The older branch has this too (`adapters/gdrive`, `docs/design/17`).

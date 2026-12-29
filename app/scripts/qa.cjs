@@ -213,7 +213,7 @@ test('files: upload, rename, a mail with its button, refused types', { ...DESK, 
 test('files: the button can be added in the editor', { ...DESK, hash: 'write/0' }, async (p) => {
   if (!(await p.locator('.localTools').count())) { await p.getByLabel('עריכת תוכן').click(); await p.locator('.art .u-text').first().click() }
   await p.locator('.localTools').getByLabel('הוספת בלוק').click(); await p.locator('#blockShelf').getByText('קובץ מצורף').click(); await p.locator('.filePick button').first().click(); ok(await p.locator('.art .u-file').count() === 1, 'added')
-  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await soon(async () => (await p.locator('.art .u-file .attached').textContent()).includes('+'), 'address')
+  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await p.locator('.sEnd .dark').click(); await soon(async () => (await p.locator('.art .u-file .attached').textContent()).includes('רשימת ציוד לסדנה'), 'the other file')
 })
 test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async (p) => {
   const input = p.locator('.domainPage input'); await input.fill('gmail.com'); await p.keyboard.press('Enter'); ok(await p.locator('.domainPage .error').isVisible(), 'refused'); await input.fill('https://egoz.co.il/x'); await p.keyboard.press('Enter')

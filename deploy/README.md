@@ -37,7 +37,7 @@ The key can neither send as `mg.swenlly.com`, the older system's domain, nor cha
 git clone -b claude/quirky-heisenberg-s8ggaz https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
 cd /opt/laiby/deploy
 ./make-secrets.sh
-nano laiby.env              # AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and FOUNDER_EMAIL (the address you sign in with). Never in a chat
+./settings.sh               # asks for AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and FOUNDER_EMAIL (the address you sign in with). Never in a chat
 docker compose build
 docker compose run --rm laiby-web node src/amazon-setup.ts   # prepares Amazon and prints the DNS records of step 3
 RELEASE=$(git rev-parse --short HEAD) docker compose up -d
@@ -111,7 +111,7 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 - [ ] "הסרה" removes the person, and the next mail does not reach them
 - [ ] The campaign shows the mail as delivered, so Amazon's reports arrive
 - [ ] A mail to `bounce@simulator.amazonses.com`, added as a subscriber, blocks that address
-- [ ] A mail to `info@laiby.app` reaches your own mailbox
+- [ ] A mail to `info@laiby.app` appears under "פניות לתמיכה", and an answer from there arrives
 - [ ] A backup was made and restored (below)
 
 Then start small and raise the number week by week: the domain has no history. Amazon reviews an account from about 5% returned mails or 0.1% complaints, so old lists go out in parts.

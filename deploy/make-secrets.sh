@@ -25,4 +25,4 @@ GOOGLE_CLIENT_ID=
 # Optional: where errors are reported. See README.md, step 6.
 SENTRY_DSN=
 EOF
-echo "Ready. Now fill AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT and FOUNDER_EMAIL in $(pwd)/laiby.env"
+echo "Ready. Now run ./settings.sh"

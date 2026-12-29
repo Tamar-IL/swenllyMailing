@@ -128,7 +128,7 @@ Mail addresses, names and mail text are removed before anything is sent. In the 
 Error places in the screens show the packed file, because source maps are not uploaded.
 
 **Is it alive?** Point a monitor (Sentry Uptime, or any other) at `https://laiby.app/health` every minute or so, with an alert after two failures. It answers 200 with what works, or 503 with what does not.
-Every job also reports to Sentry by itself: letters, campaigns, domains, tidy. A job that falls silent raises an alarm even while the site answers. The monitors appear in Sentry → Crons after the first minutes; choose there who gets the alert.
+The jobs (letters, campaigns, domains, tidy) also give Sentry one shared sign of life every five minutes, `laiby-jobs`. A job that fails or falls silent raises an alarm even while the site answers; `/health` names which. It appears in Sentry → Crons after the first minutes. Sentry's free plan has one such alarm and one uptime monitor, which is what Laiby needs.
 
 - [ ] Google signs in an invited address
 - [ ] A test error reaches Sentry, and holds no address

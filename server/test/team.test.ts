@@ -211,8 +211,9 @@ describe('sign in with Google', () => {
 describe('watching over it', () => {
   it('health says what is wrong and answers 503', async () => { const h = await fetch(url + '/health'); assert.equal(h.status, 200); assert.deepEqual((await json(h)).checks, { database: true, letters: true }); alive = false; const b = await fetch(url + '/health'); alive = true; assert.equal(b.status, 503); assert.equal((await json(b)).status, 'down') })
   it('a job that falls silent is an alarm, and a healthy one is reported about as often as it runs', () => {
-    const said: string[] = [], p = pulse({ letters: 1, tidy: 60 }, (j, s) => said.push(j + ' ' + s)), t = Date.now(); assert.deepEqual(p.checks(t), { letters: true, tidy: true }); p.ok('letters'); p.beat(t); p.beat(t + 6e4); assert.deepEqual(said, ['letters ok'])
-    p.beat(t + 5 * 6e4); assert.deepEqual(said.at(-1), 'letters error'); assert.deepEqual(p.checks(t + 5 * 6e4), { letters: false, tidy: true }); p.fail('tidy'); p.beat(t + 6e4); assert.equal(said.at(-1), 'tidy error')
+    const said: string[] = [], p = pulse({ letters: 1, tidy: 60 }, (s) => said.push(s)), t = Date.now(); assert.deepEqual(p.checks(t), { letters: true, tidy: true }); p.ok('letters'); p.beat(t); p.beat(t + 6e4); assert.deepEqual(said, ['ok'])
+    p.beat(t + 5 * 6e4); assert.deepEqual(said, ['ok', 'error']); assert.deepEqual(p.checks(t + 5 * 6e4), { letters: false, tidy: true })
+    const q = pulse({ letters: 1, tidy: 60 }, (s) => said.push(s)); q.fail('tidy'); q.beat(t); assert.equal(said.at(-1), 'error'); q.ok('tidy'); q.beat(t + 5 * 6e4 - 1e3); assert.equal(said.length, 4)
   })
   it('no address, no words and no token leave with a report', () => {
     const e = clean({ message: 'to a@post.example', server_name: 'host', extra: { body: 'סוד' }, request: { data: 'סוד' }, breadcrumbs: [{ message: 'סוד' }], user: { id: 'u1', email: 'a@post.example' }, exception: { values: [{ value: `duplicate (email)=(a@post.example) ${'x'.repeat(43)}`, stacktrace: { frames: [{ vars: { m: 'סוד' } }] } }] } } as never)

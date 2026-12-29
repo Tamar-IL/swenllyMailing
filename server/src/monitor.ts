@@ -26,17 +26,17 @@ export function report(where: string, e: unknown) { console.error(where + ':', e
 
 /** Remembers when each job last went well. `every` is in minutes: the longest silence that is still normal. */
 export type Pulse = { ok(job: string): void; fail(job: string): void; checks(now?: number): Record<string, boolean>; beat(now?: number): void }
-export function pulse(jobs: Record<string, number>, send: (job: string, status: 'ok' | 'error', every: number) => void = tellSentry): Pulse {
-  const start = Date.now(), well = new Map<string, number>(), bad = new Set<string>(), told = new Map<string, number>()
+export function pulse(jobs: Record<string, number>, send: (status: 'ok' | 'error') => void = tellSentry): Pulse {
+  const start = Date.now(), well = new Map<string, number>(), bad = new Set<string>(); let told = 0
   const alive = (job: string, now: number) => now - (well.get(job) ?? start) < (jobs[job] * 2 + 1) * 6e4
   return {
     ok: (job) => { well.set(job, Date.now()); bad.delete(job) }, fail: (job) => { bad.add(job) },
     checks: (now = Date.now()) => Object.fromEntries(Object.keys(jobs).map((j) => [j, alive(j, now)])),
-    /** Called every minute. Reports a job about as often as it runs, but never more than once in five minutes. */
-    beat(now = Date.now()) { for (const [job, every] of Object.entries(jobs)) { const gap = Math.max(5, every); if (now - (told.get(job) ?? 0) < gap * 6e4 - 5e3 || (!well.has(job) && !bad.has(job))) continue; told.set(job, now); send(job, bad.has(job) || !alive(job, now) ? 'error' : 'ok', gap) } },
+    /** Called every minute, reports every five: one sign for all the jobs, because Sentry's free plan has one such alarm. A job that fails also reports its own error, and /health names one that is silent. */
+    beat(now = Date.now()) { if (now - told < 5 * 6e4 - 5e3) return; told = now; send(Object.keys(jobs).some((j) => bad.has(j) || !alive(j, now)) ? 'error' : 'ok') },
   }
 }
-function tellSentry(job: string, status: 'ok' | 'error', every: number) { if (on) Sentry.captureCheckIn({ monitorSlug: 'laiby-' + job, status }, { schedule: { type: 'interval', value: every, unit: 'minute' }, checkinMargin: Math.max(5, every), failureIssueThreshold: 2, recoveryThreshold: 1, timezone: 'Asia/Jerusalem' }) }
+function tellSentry(status: 'ok' | 'error') { if (on) Sentry.captureCheckIn({ monitorSlug: 'laiby-jobs', status }, { schedule: { type: 'interval', value: 5, unit: 'minute' }, checkinMargin: 5, failureIssueThreshold: 2, recoveryThreshold: 1, timezone: 'Asia/Jerusalem' }) }
 
 /** Where the browser's own reports go on to. They pass through us, because a filter may block sentry.io. Only our own project is served. */
 export function tunnel(dsn: string) {

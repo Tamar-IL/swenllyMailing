@@ -29,7 +29,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | `PROXIES` | How many proxies stand in front of the server, usually `1`. A wrong number lets one visitor use up everyone's sign-in tries |
 | `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database |
 | `GOOGLE_CLIENT_ID` | Optional. Opens "Sign in with Google" and One Tap |
-| `SENTRY_DSN` | Optional. Errors of the server and the screens, and a sign of life from every job |
+| `SENTRY_DSN` | Optional. Errors of the server and the screens, and one sign of life for all the jobs |
 | `FOUNDER_EMAIL` | Optional. The one person who sees the corrections tool. Without it, nobody does |
 | `RELEASE` | Optional. The version shown by `/health` and written on error reports |
 | `PORT` | Default 8787 |

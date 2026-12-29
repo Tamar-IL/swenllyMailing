@@ -36,5 +36,6 @@ Next: the founder's Google client ID and Sentry DSN; then group 2 of `docs/syste
 **2026-12-29: What is kept.** Built the second group of the standard: activity log, created and edited by, a 30-day trash, a full export, and corrections for Claude (founder only). Deleting no longer asks first where it can be undone; it still asks when a scheduled mail is affected or nothing can bring the item back.
 The studio may now take back its own removal of a person for 30 days, instead of one hour. Whoever left, complained or bounced, also after that removal, cannot be restored.
 Checked: 195 server tests on PostgreSQL, browser QA (318), five end-to-end runs, the prototype comparison, two independent reviews with the findings fixed. Not checked: an export of a very large business; live accounts.
-Open: drafts and their trash live in one browser. The address of a request deleted for good stays in the activity log. The Sentry sign-in was not completed.
-Next: Google client ID, Sentry DSN and `FOUNDER_EMAIL` in the server's settings; then group 3.
+Open: drafts and their trash live in one browser. The address of a request deleted for good stays in the activity log.
+Sentry: the project `laiby` is open, and test errors from the server and a screen arrived without the address written in them. The jobs now share one alarm, to fit the free plan. Source maps are not uploaded, so errors of the screens show packed code.
+Next: the DSN on the live server, Google client ID and `FOUNDER_EMAIL` in the server's settings; then group 3.

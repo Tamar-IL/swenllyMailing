@@ -1,5 +1,6 @@
 /** Column mapping and row review for an import. Pure functions. */
 import { addressError, clean, extract, suggestion } from './email'
+import { isForgotten } from './ops'
 import type { Db, Subscriber } from './types'
 
 export type Role = 'email' | 'name' | 'first' | 'last' | 'skip'
@@ -57,7 +58,7 @@ export const tally = (rows: Row[]) => rows.reduce((n, r) => { n[r.verdict]++; re
 
 /** Everyone enters as active, on the owner's recorded statement of consent. Known subscribers only gain the chosen group; their status never changes. */
 export function importBatch(db: Db, rows: Row[], group: string, source: string, at = new Date().toISOString()): Db {
-  const fresh = rows.filter((r) => r.verdict === 'new' && !db.subscribers.some((s) => s.email === r.email)), known = new Set(rows.filter((r) => r.verdict === 'known').map((r) => r.existing))
+  const fresh = rows.filter((r) => r.verdict === 'new' && !isForgotten(db, r.email) && !db.subscribers.some((s) => s.email === r.email)), known = new Set(rows.filter((r) => r.verdict === 'known').map((r) => r.existing))
   const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'active', groups: group ? [group] : [], source: 'import', joined: at, consent: { request: { at, text: source } } }))
   const existing = group && known.size ? db.subscribers.map((s) => (known.has(s.id) && !s.groups.includes(group) ? { ...s, groups: [...s.groups, group] } : s)) : db.subscribers
   return { ...db, subscribers: [...added, ...existing] }

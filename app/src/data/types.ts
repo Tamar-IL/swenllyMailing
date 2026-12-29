@@ -37,7 +37,7 @@ export type Campaign = {
   /** The time that passed without a send, so the owner must choose a new one. */
   missed?: string
 } & Made
-export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Deleted in the last 30 days. */ trash?: Trashed[]; names?: Record<string, string>; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
+export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** DEMO only: marks of addresses that were erased on request. */ forgotten?: string[]; /** Deleted in the last 30 days. */ trash?: Trashed[]; names?: Record<string, string>; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
 
 /** The seam to the server. The demo ships MockRepository; production supplies one backed by the API. */
 export interface Repository { readonly mock: boolean; load(): Promise<Db>; save(db: Db): Promise<void>; reset(): void }

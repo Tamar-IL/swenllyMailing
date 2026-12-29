@@ -126,6 +126,29 @@ describe('the trash', () => {
   })
 })
 
+describe('erasing a person', () => {
+  const rows = (sql: string, args: unknown[] = []) => k.db.system((q) => q(sql, args))
+  it('leaves nothing of them anywhere in the business, and keeps the count of the mail', async () => {
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ name: 'מרים לוי', text: 'סודי מאוד' })); await add('s1')
+    const s = (await state()).subscribers.find((x: any) => x.email === 'miriam@post.example'); await act({ do: 'rename', id: s.id, name: 'מרים כהן' }); await act({ do: 'address', id: s.id, email: 'new@post.example' }); await act({ do: 'group', ids: [s.id, 's1'], group: 'g1', on: true })
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 'new@post.example', text: 'שאלה פרטית', sign: false })); await k.db.system((q) => q("insert into campaigns (tenant_id, id, title, status, audience, subject, content, at, updated_at) values ($1, 'c1', 'x', 'sent', 'all', 'x', '[]', now(), now())", [k.tenant])); await k.db.system((q) => q("insert into deliveries (tenant_id, campaign_id, subscriber_id, email, status, next_at) values ($1, 'c1', $2, 'new@post.example', 'delivered', now()), ($1, 'c1', 's1', 's1@post.example', 'delivered', now())", [k.tenant, s.id]))
+    const other = await k.db.system((q) => createStudio(q, { name: 'אחר', handle: 'other', owner: 'o@other.example' })); await k.db.system((q) => q("insert into subscribers (tenant_id, id, email, status, source, joined_at) values ($1, 'z', 'miriam@post.example', 'active', 'manual', now())", [other]))
+    assert.equal(await act({ do: 'erase', id: s.id }), undefined)
+    for (const { t } of await rows("select table_name as t from information_schema.columns where table_schema = 'public' and column_name = 'tenant_id' and table_name <> 'tickets'")) for (const r of await rows(`select * from ${t} where tenant_id = $1`, [k.tenant])) for (const word of ['miriam@', 'new@post', 'מרים', 'סודי', 'שאלה פרטית', ...(t === 'inbound' ? [] : [s.id])]) assert.ok(!JSON.stringify(r).includes(word), `${t} still has ${word}: ${JSON.stringify(r).slice(0, 300)}`)
+    assert.equal((await rows("select 1 from deliveries where campaign_id = 'c1' and status = 'delivered'")).length, 2); assert.equal((await rows('select 1 from subscribers where tenant_id = $1', [other])).length, 1, 'another business is not touched'); assert.ok((await state()).subscribers.some((x: any) => x.id === 's1'))
+    assert.ok((await log()).some((e) => e.do === 'erase')); assert.ok((await log()).some((e) => e.do === 'joined' && e.facts.erased))
+  })
+  it('an old file or a slip does not bring them back; their own mail does', async () => {
+    await add('s1'); await act({ do: 'erase', id: 's1' }); assert.match((await add('s2', { email: 'S1@post.example' }))!, /נמחקו לבקשת/); await add('s3'); assert.match((await act({ do: 'address', id: 's3', email: 's1@post.example' }))!, /נמחקו לבקשת/)
+    await act({ do: 'import', people: [{ id: 'i1', email: 's1@post.example', name: '' }, { id: 'i2', email: 'i2@post.example', name: '' }], group: '', source: 'קובץ ישן', at: '' }); assert.deepEqual((await state()).subscribers.map((x: any) => x.email).sort(), ['i2@post.example', 's3@post.example'])
+    const e = (await log()).find((x) => x.do === 'import')!; assert.deepEqual([e.facts.count, e.facts.barred], [1, 1])
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 's1@post.example' })); assert.ok((await state()).subscribers.some((x: any) => x.email === 's1@post.example' && x.status === 'active'))
+  })
+  it('is for full managers only, and the mark says nothing by itself', async () => {
+    await join(k, 'm@studio.example', 'manager'); await add('s1'); assert.match((await act({ do: 'erase', id: 's1' }, await signedIn(k, 'm@studio.example')))!, /הרשאה/); await act({ do: 'erase', id: 's1' }); assert.match((await act({ do: 'erase', id: 's1' }))!, /לא נמצא/)
+    const [f] = await rows('select print from forgotten'); assert.match(f.print, /^[\w-]{43}$/)
+  })
+})
 describe('the export', () => {
   const ask = async (cookie = admin) => { const r = await post('/export', {}, cookie); return { status: r.status, ...(await json(r)) } as { status: number; ticket: string; code?: string; error?: string } }
   const unpack = (b: Buffer) => { const dir = mkdtempSync(path(tmpdir(), 'laiby-')); try { writeFileSync(path(dir, 'x.zip'), b); return JSON.parse(execFileSync('python3', ['-I', '-c', 'import zipfile,sys,json\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nprint(json.dumps({n:z.read(n).decode("utf-8","replace") for n in z.namelist()}))', path(dir, 'x.zip')], { maxBuffer: 1e8 }).toString()) as Record<string, string> } finally { rmSync(dir, { recursive: true }) } }

@@ -10,7 +10,7 @@ const role = (v: any) => { const r = str(v?.role); return r ? { role: r } : unde
 /** Only these leave the server. A detail that a future action stores is not shown until it is listed here. */
 function facts(d: Row): Facts {
   const set = d.set && typeof d.set === 'object' ? Object.keys(d.set) : undefined, reason = str(d.reason)
-  const all: Facts = { name: str(d.name), title: str(d.title), email: str(d.email), sender: str(d.sender), was: typeof d.was === 'string' ? d.was : undefined, now: typeof d.now === 'string' ? d.now : undefined, count: typeof d.count === 'number' ? d.count : undefined, source: str(d.source), role: str(d.role), agent: str(d.agent), how: str(d.how), domain: str(d.domain), fields: set, from: role(d.from), to: role(d.to), reason: reason && /[א-ת]/.test(reason) ? reason : undefined }
+  const all: Facts = { name: str(d.name), title: str(d.title), email: str(d.email), sender: str(d.sender), was: typeof d.was === 'string' ? d.was : undefined, now: typeof d.now === 'string' ? d.now : undefined, count: typeof d.count === 'number' ? d.count : undefined, source: str(d.source), role: str(d.role), agent: str(d.agent), how: str(d.how), domain: str(d.domain), fields: set, from: role(d.from), to: role(d.to), reason: reason && /[א-ת]/.test(reason) ? reason : undefined, erased: d.erased === true ? true : undefined, barred: typeof d.barred === 'number' && d.barred ? d.barred : undefined }
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined))
 }
 

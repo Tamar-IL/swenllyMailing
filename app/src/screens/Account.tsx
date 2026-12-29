@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { api, connected, type AccountChange } from '../data/api'
 import { load } from '../data/db'
 import { DATES, setDateStyle, useDates, type DateStyle } from '../data/dates'
+import { LegalLinks } from './Legal'
 import * as ops from '../data/ops'
 import { ROLES, type Account as Data } from '../data/roles'
 import { useAccount } from '../data/team'
@@ -55,6 +56,8 @@ function Body({ a, again }: { a: Data; again: () => void }) {
       <section><h2>איפה החשבון פתוח</h2><ul className="setList">
         {a.sessions.map((s) => <li key={s.id}><div className="grow"><b>{s.agent}</b><small>נכנסו {ops.when(s.at, true)}</small></div>{s.here ? <Status tone="live">כאן ועכשיו</Status> : <><small>{ops.when(s.seen, true)}</small><Button cls="link" aria-label={`ניתוק ${s.agent}`} disabled={busy} onClick={() => void run({ do: 'end', id: s.id }, 'החיבור נותק')}>ניתוק</Button></>}</li>)}
       </ul>{others > 0 && <Button cls="line" disabled={busy} onClick={() => void run({ do: 'others' }, 'כל החיבורים האחרים נותקו')}>ניתוק כל האחרים</Button>}</section>
+
+      <LegalLinks />
     </div>
   )
 }

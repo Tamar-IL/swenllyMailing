@@ -5,6 +5,7 @@ import { addressError } from '../data/email'
 import { load, useData } from '../data/db'
 import { GoogleButton } from '../shell/Google'
 import { Prove, Setup, useAttempt } from '../shell/Second'
+import { LegalLinks } from './Legal'
 import { Button, Field, Logo } from '../ui'
 import { OverlayHost } from '../ui/overlay'
 
@@ -23,6 +24,7 @@ export function SignIn() {
           {at.stage === 'second' ? <Prove ways={at.ways ?? { app: true, passkey: false }} done={look} /> : <Setup done={look} />}
           <Button cls="link start" onClick={() => void api.leave().finally(look)}>כניסה עם חשבון אחר</Button>
         </>}
+        <LegalLinks />
       </div>
       <div className="signArt" aria-hidden="true" />
       <OverlayHost />

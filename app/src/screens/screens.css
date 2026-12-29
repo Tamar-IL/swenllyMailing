@@ -634,3 +634,20 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .tickets .cMail { grid-area: 2 / 1; align-self: start; font-size: var(--text-13); }
   .tickets .cDate { grid-area: 2 / 2; align-self: start; font-size: var(--text-12); }
 }
+
+/* Public statements */
+.legal { display: block; overflow: auto; background: var(--surface); }
+.legal article { max-width: 720px; margin: 0 auto; padding: 34px 28px 80px; }
+.legal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 52px; }
+.legal header .logo { width: 104px; }
+.legal h1 { font-size: var(--text-28); letter-spacing: var(--track-title); }
+.legal .lead { margin: 8px 0 0; font-size: var(--text-16); color: var(--text-muted); }
+.legal .draftNote { margin: 24px 0 0; padding: 11px 14px; border-radius: var(--r-field); background: var(--fill-row); font-size: var(--text-14); font-weight: 700; }
+.legal section { margin-top: 34px; }
+.legal h2 { margin: 0 0 8px; font-size: var(--text-16); }
+.legal section p, .legal li { margin: 0 0 7px; font-size: var(--text-14); line-height: 1.75; overflow-wrap: anywhere; }
+.legal ul { margin: 0; padding-inline-start: 18px; }
+.legal footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line-soft); font-size: var(--text-13); color: var(--text-muted); }
+.legalLinks { display: flex; gap: 18px; }
+.legalLinks .link { padding: 0; font-size: var(--text-13); font-weight: 400; color: var(--text-muted); }
+.quietLink { margin-top: 14px; padding: 0; font-size: var(--text-13); font-weight: 400; color: var(--text-muted); }

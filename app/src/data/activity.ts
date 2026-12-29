@@ -4,12 +4,12 @@ import { ROLES, type Role } from './roles.ts'
 export const KINDS = { all: 'הכול', people: 'מנויים', mail: 'דיוורים', groups: 'קבוצות', files: 'קבצים', team: 'צוות וכניסות', other: 'העסק' } as const
 export type Kind = Exclude<keyof typeof KINDS, 'all'>
 /** What an entry may tell the screen. Nothing else of the stored detail leaves the server. */
-export type Facts = { name?: string; title?: string; email?: string; sender?: string; was?: string; now?: string; count?: number; source?: string; role?: string; reason?: string; agent?: string; how?: string; domain?: string; group?: string; fields?: string[]; from?: { role?: string }; to?: { role?: string } }
+export type Facts = { name?: string; title?: string; email?: string; sender?: string; was?: string; now?: string; count?: number; source?: string; role?: string; reason?: string; agent?: string; how?: string; domain?: string; group?: string; fields?: string[]; /** The person asked to be erased, and their details left the log too. */ erased?: true; /** Rows of an import that were left out, because those people were erased. */ barred?: number; from?: { role?: string }; to?: { role?: string } }
 export type Entry = { id: string; at: string; /** A person's id, or mail, system, operator. */ by: string; do: string; facts: Facts; /** What it was done to, by its present name. */ on?: string; /** Where it can be opened, when it still exists. */ to?: string }
 export type Log = { items: Entry[]; more: boolean; /** Who the ids are. */ names?: Record<string, string> }
 
 const TABLE: Record<string, [Kind, string]> = {
-  add: ['people', 'הוספת מנוי'], rename: ['people', 'שינוי שם'], address: ['people', 'שינוי כתובת'], remove: ['people', 'הסרה מהרשימה'], restore: ['people', 'החזרה לרשימה'], admit: ['people', 'אישור פנייה'], dismiss: ['people', 'דחיית פנייה'], recall: ['people', 'שחזור פנייה'], purgeHeld: ['people', 'מחיקת פנייה לצמיתות'], import: ['people', 'ייבוא רשימה'],
+  add: ['people', 'הוספת מנוי'], rename: ['people', 'שינוי שם'], address: ['people', 'שינוי כתובת'], remove: ['people', 'הסרה מהרשימה'], restore: ['people', 'החזרה לרשימה'], erase: ['people', 'מחיקת כל הפרטים של נמען'], admit: ['people', 'אישור פנייה'], dismiss: ['people', 'דחיית פנייה'], recall: ['people', 'שחזור פנייה'], purgeHeld: ['people', 'מחיקת פנייה לצמיתות'], import: ['people', 'ייבוא רשימה'],
   joined: ['people', 'הצטרפות במייל'], returned: ['people', 'חזרה לרשימה במייל'], grouped: ['people', 'הצטרפות לקבוצה במייל'], removed: ['people', 'בקשת הסרה במייל'], held: ['people', 'פנייה שממתינה לאישור'], forwarded: ['people', 'מייל שהועבר אליך'], ignored: ['people', 'מייל שלא דרש טיפול'], left: ['people', 'הסרה מתוך דיוור'], spam: ['people', 'דיווח כדואר זבל'], bounce: ['people', 'כתובת שלא קיימת'],
   'group.on': ['people', 'צירוף לקבוצה'], 'group.off': ['people', 'הוצאה מקבוצה'],
   plan: ['mail', 'תזמון דיוור'], send: ['mail', 'שליחת דיוור'], started: ['mail', 'דיוור מתוזמן יצא'], missed: ['mail', 'דיוור שלא יצא בזמן'], content: ['mail', 'עדכון דיוור מתוזמן'], unplan: ['mail', 'ביטול תזמון'], discard: ['mail', 'מחיקת טיוטה'], 'archive.on': ['mail', 'העברה לארכיון'], 'archive.off': ['mail', 'החזרה מהארכיון'], try: ['mail', 'מייל בדיקה'],
@@ -39,7 +39,7 @@ export function noteOf(e: Pick<Entry, 'do' | 'facts'>): string {
     f.was != null && f.now != null ? `${f.was || 'ללא שם'} ← ${f.now || 'ללא שם'}` : undefined,
     f.group, f.source && `מקור: ${f.source}`, f.fields?.map((x) => FIELDS[x] ?? x).join(', '),
     f.from && f.to ? `${role(f.from.role)} ← ${role(f.to.role)}` : role(f.role),
-    f.how && WAYS[f.how], f.agent, f.reason,
+    f.how && WAYS[f.how], f.agent, f.reason, f.barred && (f.barred === 1 ? 'כתובת אחת שנמחקה לבקשת הנמען לא נוספה' : `${f.barred} כתובות שנמחקו לבקשת הנמענים לא נוספו`), f.erased && 'הפרטים נמחקו לבקשת הנמען',
   ]
   return list.filter(Boolean).join(' · ')
 }

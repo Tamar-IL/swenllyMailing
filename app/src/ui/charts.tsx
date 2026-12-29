@@ -30,7 +30,7 @@ export function Bars({ bars, on, mean, show, pick, name }: { bars: Bar[]; on: st
   return (
     <div className="bars" role="group" aria-label={name} dir="ltr">
       {mean != null && <i className="mean" style={{ '--h': mean / top } as never} />}
-      {bars.map((b) => <button type="button" key={b.id} aria-current={b.id === on || undefined} aria-label={`${b.label}: ${show(b.n)}`} onClick={() => pick(b.id)}><i style={{ '--h': b.n / top } as never} />{b.id === on && <b>{show(b.n)}</b>}<small>{b.tick}</small></button>)}
+      {bars.map((b) => <button type="button" key={b.id} aria-current={b.id === on || undefined} aria-label={`${show(b.n)} ${b.tick}, ${b.label}`} onClick={() => pick(b.id)}><i style={{ '--h': b.n / top } as never} />{b.id === on && <b>{show(b.n)}</b>}<small>{b.tick}</small></button>)}
     </div>
   )
 }

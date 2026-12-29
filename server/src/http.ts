@@ -6,7 +6,7 @@ import { extname, join as path, resolve, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { clean } from '../../app/src/data/email.ts'
 import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns.ts'
-import { may, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
+import { may, mayDo, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
 import * as account from './account.ts'
 import { mayRead } from '../../app/src/data/activity.ts'
 import { markNotices, notices } from './notices.ts'
@@ -222,7 +222,7 @@ export function serve(deps: Deps, config: Config) {
       if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
       if (route === '/tickets') { await changeTicket(db, await who(req), config.founder, domain, input, now()); config.kick?.(); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email } }, input, now())); asked(); return reply(req, res, 200, { ok: true }) }
-      if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email } = await who(req, need); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
+      if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email, ...rights } = await who(req, need); if (!mayDo(rights, input.do)) throw new Problem(REFUSED, 403); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, secret: site.secret, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
       if (route === '/auth/me') {
         const w = await account.whoIs(db, token(req), now()), google = config.google?.client, marks: string[] = []

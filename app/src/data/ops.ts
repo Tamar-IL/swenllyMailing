@@ -3,6 +3,7 @@ import { bin, keepsFrom } from './trash'
 import type { Block } from '../workspace/model'
 import { clean, addressError, suggestion } from './email'
 import { instant, slotError, wall } from './calendar'
+import { FORGOTTEN } from './forgotten'
 import { contentError, GRACE, withExit } from './campaign'
 import { cleanSlug, defaultJoin, freeSlug, slugError, type Join } from './join'
 import { REQUEST_TEXT } from './seed'
@@ -22,6 +23,7 @@ export function addSubscriber(db: Db, input: { email: string; name: string; grou
   if (bad) return { error: bad }
   const found = db.subscribers.find((s) => s.email === email)
   if (found) return { error: { active: 'הכתובת כבר ברשימה', removed: 'הכתובת הוסרה מהרשימה. רק בקשה חדשה מהנמען תחזיר אותה', blocked: 'הכתובת חסומה ולא ניתן להוסיף אותה' }[found.status] }
+  if (isForgotten(db, email)) return { error: FORGOTTEN }
   const source = input.source ?? 'manual', id = input.id ?? uid('s'), at = iso()
   return { id, db: { ...db, subscribers: [{ id, email, name: input.name.trim(), status: 'active', groups: input.groups, source, joined: at, consent: { request: { at, text: REQUEST_TEXT[source] } } }, ...db.subscribers] } }
 }
@@ -31,6 +33,7 @@ export function changeAddress(db: Db, id: string, raw: string): { db: Db } | { e
   const email = clean(raw), bad = addressError(email)
   if (bad) return { error: bad }
   if (db.subscribers.some((s) => s.email === email && s.id !== id)) return { error: 'הכתובת כבר קיימת ברשימה' }
+  if (isForgotten(db, email)) return { error: FORGOTTEN }
   // The same address in other letters is not a change, and a person who left cannot come back this way.
   if (db.subscribers.some((s) => s.id === id && (s.email === email || s.status === 'removed' || s.status === 'blocked'))) return { db }
   return { db: patch(db, [id], (s) => ({ ...s, email, consent: { past: [...(s.consent.past ?? []), { email: s.email, request: s.consent.request }], request: { at: iso(), text: 'הכתובת עודכנה על ידי הסטודיו' } } })) }
@@ -38,6 +41,15 @@ export function changeAddress(db: Db, id: string, raw: string): { db: Db } | { e
 export const setGroup = (db: Db, ids: Iterable<string>, group: string, on: boolean) => patch(db, ids, (s) => (s.groups.includes(group) === on ? s : { ...s, groups: on ? [...s.groups, group] : s.groups.filter((g) => g !== group) }))
 /** Leaving is always allowed; rejoining needs a new request from the subscriber, so there is no inverse operation. */
 export const removeSubscribers = (db: Db, ids: Iterable<string>, at = iso()) => patch(db, ids, (s) => (s.status === 'active' ? { ...s, status: 'removed', ended: { at, reason: 'הוסרו על ידי הסטודיו', mine: true } } : s))
+/** DEMO only: a short mark in place of the address. The server keeps a keyed fingerprint. */
+const mark = (email: string) => { let h = 5381; for (const c of email) h = (h * 33) ^ c.charCodeAt(0); return (h >>> 0).toString(36) }
+export const isForgotten = (db: Db, email: string) => !!db.forgotten?.includes(mark(email))
+/** Everything about one person goes, except the mark that keeps an old file from bringing them back. */
+export function erase(db: Db, id: string): Db {
+  const p = db.subscribers.find((s) => s.id === id); if (!p) return db
+  const mails = new Set([p.email, ...(p.consent.past ?? []).map((x) => x.email)]), theirs = (x: { email: string }) => mails.has(x.email)
+  return { ...db, subscribers: db.subscribers.filter((s) => s !== p), held: db.held.filter((h) => !theirs(h)), requests: db.requests.filter((r) => !theirs(r)), ...(db.trash ? { trash: db.trash.filter((t) => !(t.was?.held && theirs(t.was.held))) } : {}), forgotten: [...new Set([...(db.forgotten ?? []), ...[...mails].map(mark)])] }
+}
 /** Undoes the studio's own removal, for thirty days. Whoever asked to leave stays out. */
 export const restoreSubscribers = (db: Db, ids: Iterable<string>, from = keepsFrom().toISOString()) => patch(db, ids, ({ ended, ...s }) => (s.status === 'removed' && ended?.mine && ended.at > from ? { ...s, status: 'active' } : { ...s, ...(ended ? { ended } : {}) }))
 export const slugs = (db: Db, except?: string) => db.groups.filter((g) => g.id !== except).map((g) => g.join.slug)

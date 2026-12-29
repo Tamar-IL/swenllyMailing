@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'privacy', 'accessibility', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -312,6 +312,18 @@ test('bell: unread, opened, chosen, and gone after a reload', { ...DESK, hash: '
   await p.keyboard.press('Escape'); ok(!(await p.locator('.bellPop').count()), 'closed'); await p.reload(); await soon(async () => (await bell.getAttribute('aria-label')) === 'התראות', 'read'); await bell.click(); await p.locator('.bellPop li button', { hasText: 'דיוור מתוזמן יצא' }).click(); ok(p.url().includes('campaigns/'), 'opens')
 })
 test('bell: a viewer hears nothing about the team', { ...DESK, hash: 'home?as=viewer' }, async (p) => { await p.locator('.bell').click(); await p.locator('.bellPop li').first().waitFor(); ok(!(await p.locator('.bellPop').getByText(/מחיקת קבוצה|ייבוא/).count()) && !(await p.locator('.bellPop footer').count()), 'only its own') })
+
+test('erase: one question, everything goes, and the address does not return', { ...DESK, hash: 'subscribers/s2' }, async (p) => {
+  const mail = await p.locator('.who .inline').nth(1).textContent(); await p.getByRole('button', { name: 'מחיקת כל הפרטים, לבקשת הנמען' }).click(); await p.getByRole('button', { name: 'מחיקה לצמיתות' }).click(); await soon(async () => !(await p.locator('.detail').count()), 'closed'); ok(!JSON.stringify(await DB(p)).includes(mail), 'nothing left')
+  await p.getByRole('button', { name: 'הוספה', exact: true }).click(); await p.getByRole('menuitem', { name: 'כתובת אחת' }).click(); await p.locator('dialog input').first().fill(mail); await p.keyboard.press('Enter'); ok((await p.locator('dialog .error').textContent()).includes('נמחקו לבקשת'), 'refused')
+})
+test('erase: only a full manager is offered it', { ...DESK, hash: 'subscribers/s2?as=manager' }, async (p) => { await p.locator('.who').waitFor(); ok(!(await p.getByText('מחיקת כל הפרטים').count()), 'hidden') })
+
+/* Accessibility, by axe: WCAG 2.1 A and AA */
+const axe = require('axe-core').source
+for (const w of [1440, 390]) for (const s of [...STATES.filter((x) => !x.includes('?') && x !== 'showcase'), 'home?as=viewer', 'subscribers?state=empty']) test(`axe ${w} /${s}`, { w, h: 900, touch: w < 900, hash: s }, async (p) => {
+  await p.emulateMedia({ reducedMotion: 'reduce' }); await p.evaluate(axe); const run = p.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => v.id + ' ' + n.target.join(' '))))), bad = await run; ok(!bad.length, bad.slice(0, 5).join(' | '))
+})
 
 /* Phone, by touch */
 test('phone: panel opens over the list, back returns', { ...PHONE, hash: 'subscribers' }, async (p) => { await p.locator('.rowMain').nth(1).tap(); await soon(async () => await p.locator('.detail').isVisible() && !(await p.locator('.page').isVisible()), 'panel'); await p.goBack(); await soon(() => p.locator('.page').isVisible(), 'browser back'); await p.getByLabel('תפריט').tap(); await p.locator('.overlay button', { hasText: 'דיוורים' }).tap(); await soon(async () => await p.locator('.mails').isVisible() && !(await p.locator('.overlay').count()), 'menu') })

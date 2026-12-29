@@ -108,7 +108,7 @@ function Desk() {
       <nav className="places" aria-label="ראשי"><Places list={MAIN} /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} /></nav>
       {me()?.founder && <nav className="places" aria-label="ניהול Laiby"><Places list={RUN} /></nav>}
-      {!!db.studio.handle && <button type="button" className="joinTag" aria-label={`העתקת כתובת ההצטרפות ${address}`} data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small><bdi dir="ltr">{address}</bdi><Icon name="copy" /></button>}
+      {!!db.studio.handle && <button type="button" className="joinTag" data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small> <bdi dir="ltr">{address}</bdi><span className="visuallyHidden">, העתקה</span><Icon name="copy" /></button>}
       <Profile />
     </aside>
   )

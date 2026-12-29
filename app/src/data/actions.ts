@@ -21,6 +21,7 @@ export type Action =
   | { do: 'address'; id: string; email: string }
   | { do: 'group'; ids: string[]; group: string; on: boolean }
   | { do: 'remove' | 'restore'; ids: string[] }
+  | { /** Everything about one person, at their request. There is no way back. */ do: 'erase'; id: string }
   | { do: 'createGroup'; id: string; name: string; slug: string }
   | { do: 'renameGroup'; id: string; name: string }
   | { do: 'deleteGroup' | 'restoreGroup'; id: string }
@@ -49,6 +50,7 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'renameFile': return { ...db, files: db.files.map((f) => (f.id === a.id ? { ...f, title: a.title } : f)) }
     case 'deleteFile': { const c = db.campaigns.find((x) => (x.status === 'scheduled' || x.status === 'sending') && x.content?.some((b) => b.type === 'file' && b.file === a.id)); return c ? { error: `הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח` } : deleteFile(db, a.id) }
     case 'restore': return ops.restoreSubscribers(db, a.ids)
+    case 'erase': return ops.erase(db, a.id)
     case 'restoreGroup': return unbin(db, 'group', a.id)
     case 'restoreFile': return unbin(db, 'file', a.id)
     case 'recall': return unbin(db, 'held', a.id)

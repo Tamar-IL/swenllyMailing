@@ -1,4 +1,5 @@
 /** What the owner sees and does. Every rule the screen applies is applied again here, against the stored data. */
+import { createHmac } from 'node:crypto'
 import type { Action } from '../../app/src/data/actions.ts'
 import { addressError, clean } from '../../app/src/data/email.ts'
 import { cleanTitle } from '../../app/src/data/files.ts'
@@ -9,6 +10,7 @@ import { join, welcome } from './inbound.ts'
 import { ownDomain } from './domains.ts'
 import { deleteFile, filesFor, renameFile, restoreFile } from './files.ts'
 import { freeName, keepsFrom, type Trashed } from '../../app/src/data/trash.ts'
+import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 export { Problem }
 
@@ -58,8 +60,12 @@ async function reserve(q: Q, tenant: string, handle: string, g: string, raw: unk
 
 /** One value as it stands before a change, for the log. */
 const field = async (q: Q, table: 'subscribers' | 'groups' | 'files' | 'inbound', column: string, of: unknown): Promise<string | undefined> => (await q(`select ${column} as v from ${table} where id = $1`, [id(of)]))[0]?.v
+/** A mark that only this server can make from an address. It says that the address was erased here, and nothing else. */
+const print = (d: Day, email: string) => createHmac('sha256', d.secret ?? 'development only').update(`forgotten\0${d.tenant}\0${email}`).digest('base64url')
+const barred = async (q: Q, d: Day, emails: string[]) => { const by = new Map(emails.map((e) => [print(d, e), e])); return new Set((await q('select print from forgotten where print = any($1)', [[...by.keys()]])).map((r) => by.get(r.print)!)) }
+
 export async function perform(q: Q, d: Day, a: Action): Promise<void> {
-  const { tenant, now } = d; let was: string | undefined, after: string | undefined
+  const { tenant, now } = d; let was: string | undefined, after: string | undefined, left = 0
   await act(q, d.by?.id)
   if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a)), d.by?.id ?? 'owner'])
   switch (a.do) {
@@ -68,6 +74,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       if (bad) throw new Problem(bad)
       const [old] = await q('select status from subscribers where email = $1', [email])
       if (old) throw new Problem(old.status === 'active' ? 'הכתובת כבר ברשימה' : 'הכתובת הוסרה או נחסמה. רק מייל חדש מהנמען יחזיר אותה')
+      if ((await barred(q, d, [email])).size) throw new Problem(FORGOTTEN)
       const s = id(a.id)
       await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) values ($1, $2, $3, $4, 'active', 'manual', $5)", [tenant, s, email, name(a.name), now])
       for (const g of groups) await q('insert into memberships values ($1, $2, $3) on conflict do nothing', [tenant, s, await group(q, g)])
@@ -80,6 +87,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       if (bad) throw new Problem(bad)
       was = await field(q, 'subscribers', 'email', s); after = email
       if ((await q('select 1 from subscribers where email = $1 and id <> $2', [email, s])).length) throw new Problem('הכתובת כבר קיימת ברשימה')
+      if ((await barred(q, d, [email])).size) throw new Problem(FORGOTTEN)
       if ((await q("update subscribers set email = $2 where id = $1 and status = 'active' and email <> $2 returning 1", [s, email])).length) await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) values ($1, $2, $3, $4, 'manual', 'הכתובת עודכנה על ידי הסטודיו')", [tenant, s, email, now])
       break
     }
@@ -91,6 +99,13 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       break
     }
     case 'remove': await q("update subscribers set status = 'removed', ended_at = $2, ended_by = 'owner', ended_reason = 'הוסרו על ידי הסטודיו' where id = any($1) and status = 'active'", [ids(a.ids), now]); break
+    case 'erase': {
+      const person = id(a.id), mails = (await q('select person_mails as email from person_mails($1)', [person])).map((r) => r.email as string)
+      if (!mails.length) throw new Problem('הנמען לא נמצא', 404)
+      await q('insert into forgotten select $1, unnest($2::text[]), $3 on conflict do nothing', [tenant, mails.map((m) => print(d, m)), now])
+      await q('select erase_person($1)', [person])
+      break
+    }
     // The owner's own removal, within thirty days. A person who asked to leave is never restored.
     case 'restore': await q("update subscribers s set status = 'active', ended_at = null, ended_by = null, ended_reason = null where id = any($1) and status = 'removed' and ended_by = 'owner' and ended_at > $2 and not exists (select 1 from deliveries d where d.tenant_id = s.tenant_id and d.subscriber_id = s.id and greatest(d.left_at, d.spam_at) > s.ended_at)", [ids(a.ids), keepsFrom(now)]); break
     case 'createGroup': {
@@ -133,6 +148,8 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       if (!source) throw new Problem('חסר מקור הרשימה')
       const people = new Map<string, { id: string; name: string }>()
       for (const p of a.people) { const email = clean(text(p?.email, 300)); if (addressError(email)) throw new Problem(`הכתובת ${email} אינה תקינה`); people.set(email, { id: id(p.id), name: name(p.name) }) }
+      // Whoever was erased does not come back from an old file. Someone who wrote again since is on the list, and is treated like everyone else.
+      const gone = await barred(q, d, [...people.keys()]); for (const r of await q('select email from subscribers where email = any($1)', [[...gone]])) gone.delete(r.email); for (const e of gone) people.delete(e); left = gone.size
       const emails = [...people.keys()], rows = [...people.values()]
       // People who left or were blocked already have a row, so they are skipped here and keep their status.
       const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) select $1, i, e, n, 'active', 'import', $5 from unnest($2::text[], $3::text[], $4::text[]) as x(i, e, n) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now])
@@ -154,7 +171,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
     default: throw new Problem('פעולה לא מוכרת', 400)
   }
   const known = a.do === 'admit' || a.do === 'dismiss' || a.do === 'recall' || a.do === 'purgeHeld' ? { sender: await field(q, 'inbound', 'sender', a.id) } : was !== undefined ? { was, now: after } : {}
-  const detail = a.do === 'import' ? { count: a.people.length, group: a.group, source: a.source } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group, on: a.on } : {}) } : { ...a, ...known }
+  const detail = a.do === 'erase' ? {} : a.do === 'import' ? { count: a.people.length - left, group: a.group, source: a.source, ...(left ? { barred: left } : {}) } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group, on: a.on } : {}) } : { ...a, ...known }
   await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(detail), d.by?.id ?? 'owner'])
 }
 

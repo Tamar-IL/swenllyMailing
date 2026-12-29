@@ -19,6 +19,7 @@ import { Domain } from './screens/Domain'
 import { Files } from './screens/Files'
 import { Groups } from './screens/Groups'
 import { Home } from './screens/Home'
+import { Legal } from './screens/Legal'
 import { Import } from './screens/Import'
 import { Showcase } from './showcase/Showcase'
 import { Team } from './screens/Team'
@@ -42,6 +43,7 @@ export function App() {
     const s = db().subscribers.find((x) => x.id === ids[0])
     toast(ids.length > 1 ? `${ids.length} מנויים חדשים` : `מנוי חדש: ${s?.name || s?.email}`, { label: 'הצגה', run: () => navigate(ids.length > 1 ? 'subscribers' : 'subscribers/' + ids[0]) })
   }), [])
+  if (path === 'privacy' || path === 'accessibility') return <><Legal page={path} /><OverlayHost /></>
   if (connected && (status === 'idle' || status === 'signedOut')) return <SignIn />
   const Screen = SCREENS[path] ?? Workspace
   // A direct link to a screen this person has no part in says so, in place of a page where nothing works.

@@ -4,10 +4,10 @@ import { toast } from '../ui/overlay'
 import { apply, inverse, type Action } from './actions'
 import { api, ApiError, connected } from './api'
 import { joinByMail, mergeDrafts } from './ops'
-import { DEMO_ME, may, needs, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
+import { DEMO_ME, may, mayDo, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
 import { seed, STUDIO } from './seed'
 import { enterSpace, spaced } from './space'
-import { JOURNAL, record } from './journal'
+import { JOURNAL, record, scrub } from './journal'
 import { stamped } from './made'
 import type { Campaign, Db, Repository } from './types'
 import { revert } from './undo'
@@ -116,10 +116,10 @@ export function send(a: Action): Promise<boolean> {
 }
 /** Applies an action here and on the server. Returns the reason when the rules refuse it. */
 export function act(a: Action, message?: string, undo = false): string | undefined {
-  const need = needs(a); if (need && !can(need)) { toast(REFUSED); return REFUSED }
+  if (!mayDo(me(), a.do)) { toast(REFUSED); return REFUSED }
   const before = store.db, done = apply(before, a)
   if ('error' in done) return done.error
-  const next = stamped(before, done, me()?.id, !/Group$/.test(a.do)); if (!connected) record(before, next, a)
+  const next = stamped(before, done, me()?.id, !/Group$/.test(a.do)); if (!connected) { if (a.do === 'erase') scrub(before, a.id); record(before, next, a) }
   const back = undo ? inverse(before, a) : []
   commit(next, message, undo, () => back.forEach((b) => { if (!connected) record(next, before, b); void send(b) }))
   void send(a)

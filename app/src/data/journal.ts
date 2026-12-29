@@ -10,6 +10,7 @@ const mine = (): Entry[] => { try { return JSON.parse(localStorage.getItem(JOURN
 /** One action in the words of the log. */
 export function entryOf(before: Db, next: Db, a: Action, at: string, by: string): Entry {
   const id = 'id' in a ? a.id : 'ids' in a && a.ids.length === 1 ? a.ids[0] : '', both = <K extends 'subscribers' | 'groups' | 'files' | 'campaigns'>(k: K) => ({ was: (before[k] as { id: string }[]).find((x) => x.id === id) as Db[K][number] | undefined, now: (next[k] as { id: string }[]).find((x) => x.id === id) as Db[K][number] | undefined })
+  if (a.do === 'erase') return { id: at, at, by, do: 'erase', facts: {} }
   const p = both('subscribers'), g = both('groups'), f = both('files'), c = both('campaigns'), t = before.trash?.find((x) => x.id === id), group = 'group' in a ? (a.group === 'all' ? 'הרשימה הכללית' : next.groups.find((x) => x.id === a.group)?.name) : undefined, any = p.now ?? p.was
   const [on, to] = any ? [any.name || any.email, 'subscribers/' + any.id] : g.now ?? g.was ? [(g.now ?? g.was)!.name, g.now && 'groups/' + id] : f.now ?? f.was ? [(f.now ?? f.was)!.title, f.now && 'files/' + id] : c.now ?? c.was ? [(c.now ?? c.was)!.title, c.now && 'campaigns/' + id] : [t?.title, undefined]
   const change = a.do === 'rename' ? [p.was?.name, p.now?.name] : a.do === 'address' ? [p.was?.email, p.now?.email] : a.do === 'renameGroup' ? [g.was?.name, g.now?.name] : a.do === 'renameFile' ? [f.was?.title, f.now?.title] : undefined
@@ -18,6 +19,11 @@ export function entryOf(before: Db, next: Db, a: Action, at: string, by: string)
 }
 export function record(before: Db, next: Db, a: Action) { try { localStorage.setItem(JOURNAL, JSON.stringify([entryOf(before, next, a, new Date().toISOString(), DEMO_ME.id), ...mine()].slice(0, 200))) } catch { /* the demo goes on without its log */ } }
 
+/** Takes one person out of the log, as the server does when they are erased. */
+export function scrub(db: Db, id: string) {
+  const p = db.subscribers.find((s) => s.id === id), mails = p ? [p.email, ...(p.consent.past ?? []).map((x) => x.email)] : []
+  try { localStorage.setItem(JOURNAL, JSON.stringify(mine().map((e) => (e.to === 'subscribers/' + id || [e.facts.sender, e.facts.email, e.facts.was, e.facts.now].some((x) => x && mails.includes(x)) ? { id: e.id, at: e.at, by: e.by, do: e.do, facts: { erased: true } } : e)))) } catch { /* the demo goes on without its log */ }
+}
 /** MOCK. Made-up history, so the screen has something to show. */
 function past(db: Db, now: number): Entry[] {
   const ago = (h: number) => new Date(now - h * 36e5).toISOString(), day = (d: number, hour: number) => new Date(Date.parse(weekday(now, -d, hour)) + ((d * 37 + hour * 13) % 60) * 6e4).toISOString(), g = (id: string) => db.groups.find((x) => x.id === id)?.name ?? '', by = { mail: 'mail', laiby: 'system' }, who = db.subscribers.filter((s) => s.status === 'active' && s.source === 'mail'), sent = db.campaigns.filter((c) => c.status === 'sent')

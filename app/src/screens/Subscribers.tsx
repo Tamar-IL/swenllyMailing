@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { act, arrived, can as allowed, db as current, load, newId, useData } from '../data/db'
+import { mayDo } from '../data/roles'
+import { act, arrived, can as allowed, db as current, load, me, newId, useData } from '../data/db'
 import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
@@ -8,7 +9,7 @@ import { pair, useDates } from '../data/dates'
 import { daysLeft } from '../data/trash'
 import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
-import { Button, Checkbox, Chip, closeDialog, closePop, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
+import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
 import { ListFrame, LoadError, MadeBy, More, PanelHead, rowKeys, When } from './frame'
 
 const TONE: Record<SubscriberStatus, Tone> = { active: 'live', removed: 'off', blocked: 'bad' }
@@ -66,6 +67,10 @@ const removeOne = (chosen: string[], done?: () => void) => {
   // Reversible at once and for thirty days, so there is nothing to ask first.
   act({ do: 'remove', ids }, n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.()
 }
+const eraseOne = (s: Subscriber) => confirmDialog({
+  title: 'מחיקת כל הפרטים', action: 'מחיקה לצמיתות', run: () => { if (!act({ do: 'erase', id: s.id }, 'כל הפרטים נמחקו')) navigate('subscribers') },
+  text: <>השם, הכתובת <bdi dir="ltr">{s.email}</bdi>, מה שנכתב ומה שנשלח יימחקו מיד, גם מיומן הפעילות. אי אפשר לשחזר. מספרי התוצאות של דיוורים שנשלחו יישארו, בלי פרטים. הכתובת לא תחזור לרשימה בייבוא או בהוספה ידנית, אלא רק אם הנמען יכתוב שוב.</>,
+})
 function rowMenu(s: Subscriber, el: HTMLElement) {
   const can = s.status === 'active' && allowed('people')
   openMenu(el, [
@@ -211,6 +216,7 @@ function Detail({ s }: { s: Subscriber }) {
         </Fold>
         <Fold label="דיוורים שנשלחו" count={mails.length || undefined} {...fold('mails')}>{mails.length ? <ul className="plain">{(all ? mails : mails.slice(0, 5)).map((c) => <li key={c.id}><button type="button" onClick={() => navigate('campaigns/' + c.id)}><span>{c.title}</span><small>{ops.when(c.at!)}</small></button></li>)}</ul> : <p className="quiet">עוד לא נשלח דיוור מאז ההצטרפות.</p>}{mails.length > 5 && !all && <Button cls="link" onClick={() => setAll(true)}>הצגת כל {mails.length} הדיוורים</Button>}</Fold>
         <MadeBy of={s} />
+        {mayDo(me(), 'erase') && <Button cls="link start quietLink" onClick={() => eraseOne(s)}>מחיקת כל הפרטים, לבקשת הנמען</Button>}
       </div>
     </section>
   )

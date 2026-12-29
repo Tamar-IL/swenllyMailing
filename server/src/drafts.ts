@@ -6,6 +6,7 @@ import type { Block } from '../../app/src/workspace/block.ts'
 import { blocksOf, cleanBlocks, GONE, key, line } from './campaigns.ts'
 import type { Q } from './db.ts'
 import { needFiles } from './files.ts'
+import { isYoung, YOUNG, YOUNG_FULL } from './opening.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 
 const MAX = 300, HISTORY = 1_500_000
@@ -31,6 +32,7 @@ export async function saveDraft(q: Q, d: Day, a: Input): Promise<{ rev: number; 
   const id = key(a.id), rev = Number.isInteger(a.rev) ? (a.rev as number) : 0, title = line(a.title, 300) || 'ללא שם', kind = a.kind === 'flow' || a.kind === 'form' ? a.kind : null
   const doc = cleanBlocks(a.blocks, true), history = a.history === undefined ? null : JSON.stringify(historyOf(a.history)), by = d.by?.id ?? null
   const log = (action: string) => q('insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $3, $4, $5)', [d.tenant, d.now, by ?? 'owner', action, JSON.stringify({ id, title })])
+  if ((await isYoung(q, d.tenant)) && (await q('select coalesce(sum(pg_column_size(doc) + coalesce(pg_column_size(history), 0)), 0)::float8 as n from campaigns where id <> $1', [id]))[0].n > YOUNG.room) throw new Problem(`אין מקום לטיוטות נוספות. ${YOUNG_FULL}`, 413)
   const [c] = await q('select status, kind, rev, deleted_at, created_by, edited_by, edited_at, updated_at from campaigns where id = $1 for update', [id])
   if (!c) {
     if (rev > 0) throw new Problem('הטיוטה נמחקה בינתיים', 409, 'gone')

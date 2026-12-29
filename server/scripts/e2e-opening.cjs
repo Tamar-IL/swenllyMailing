@@ -1,0 +1,28 @@
+/* Opening a business, in real browsers: the founder opens the sign-up, a stranger opens a business with their own domain, and the founder stops it.
+   Run from server/ after building the app:  node scripts/e2e-opening.cjs [folder for screenshots] */
+const { chromium } = require('playwright'), assert = require('node:assert/strict'), path = require('node:path'), PORT = 5611
+;(async () => {
+  const out = process.argv[2], { setup, signedIn } = await import('../test/kit.ts'), { serve } = await import('../src/http.ts'), { flush } = await import('../src/mail.ts')
+  const k = await setup(), kick = () => setTimeout(() => flush(k.db, k.provider, new Date()).catch(console.error), 20), url = 'http://localhost:' + PORT
+  const web = serve({ ...k.deps, now: () => new Date() }, { mailgunKey: 'mg', brevoHook: '', publicUrl: url, app: path.resolve(__dirname, '../../app/dist'), kick, carriers: {}, founder: 'owner@studio.example' })
+  await new Promise((ok) => web.server.listen(PORT, 'localhost', ok))
+  const until = async (f, what) => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)) } throw new Error('never happened: ' + what) }
+  const b = await chromium.launch(), errors = [], ok = (t) => console.log('ok  ' + t); let last
+  const open = async () => { const c = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'he-IL', timezoneId: 'Asia/Jerusalem' }), p = (last = await c.newPage()); p.setDefaultTimeout(7000); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/40[13]|422/.test(m.text())) errors.push(m.text()) }); return p }
+  const shot = async (p, n) => { if (out) for (const [w, h] of [[1440, 900], [820, 1180], [390, 844]]) { await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(150); await p.screenshot({ path: path.join(out, `${n}-${w}.png`) }) } await p.setViewportSize({ width: 1440, height: 900 }) }
+  try {
+    const f = await open(), [name, value] = (await signedIn(k, 'owner@studio.example', k.tenant, new Date())).split('='); await f.context().addCookies([{ name, value, url }])
+    await f.goto(url + '/#/businesses'); await f.getByRole('switch', { name: 'הרשמה פתוחה לכולם' }).click(); await f.locator('dialog .dark').click(); await f.locator('.toast', { hasText: 'ההרשמה פתוחה' }).waitFor(); ok('the founder opened the sign-up')
+    const p = await open(); await p.goto(url); await p.getByText('גם עסק חדש פותחים כאן').waitFor(); await shot(p, 'enter'); const n = k.sent.length; await p.getByLabel('כתובת מייל').fill('dina.levi@post.example'); await p.getByRole('button', { name: 'שליחת קוד' }).click()
+    const m = await until(() => k.sent.slice(n).find((x) => x.to === 'dina.levi@post.example'), 'code'); await p.locator('.door input').fill(/\d{4} \d{4}/.exec(m.text)[0]); await p.getByRole('heading', { name: 'פתיחת עסק' }).waitFor().catch(async () => { await p.locator('.door button[type=submit]').click(); await p.getByRole('heading', { name: 'פתיחת עסק' }).waitFor() }); ok('a stranger proved an address and is asked for a business')
+    const handle = p.getByLabel('הכתובת באנגלית'); await until(async () => (await handle.inputValue()) === 'dina-levi', 'a suggestion from the mail address'); await p.getByLabel('שם העסק').fill('חוגי דינה'); await shot(p, 'open-first')
+    await handle.fill('egoz'); await p.getByText('הכתובת הזאת כבר תפוסה').waitFor(); await shot(p, 'open-taken'); await handle.fill('dina'); await p.getByText('· פנויה').waitFor(); ok('a taken address is said at once')
+    await p.getByRole('radio', { name: 'יש לי דומיין' }).check(); await p.getByLabel('הדומיין', { exact: true }).fill('https://www.dina-art.example/'); await p.getByText('dina@dina-art.example').waitFor(); await shot(p, 'open-domain'); await p.locator('.door button[type=submit]').click(); await p.getByText('צריך לאשר את השורה הזאת').waitFor(); await p.getByRole('checkbox').check(); await p.locator('.door button[type=submit]').click()
+    await p.getByText('הגנה על החשבון').waitFor(); ok('the business is open, and asks to protect the account first')
+    const inside = await signedIn(k, 'dina.levi@post.example', 't-dina', new Date()); await p.context().addCookies([{ name, value: inside.split('=')[1], url }]); await p.reload(); await p.locator('.desk .meButton').waitFor()
+    assert.match(p.url(), /#\/domain/); await until(async () => (await p.locator('input').evaluateAll((l) => l.map((i) => i.value))).includes('dina-art.example'), 'the domain waits on its screen'); assert.equal(await p.locator('.places button', { hasText: 'עסקים' }).count(), 0); await shot(p, 'domain'); ok('inside, on the domain screen, with the domain filled in')
+    await f.reload(); await f.locator('.rowMain', { hasText: 'חוגי דינה' }).click(); await shot(f, 'businesses'); await f.locator('.detail').getByRole('button', { name: 'עצירת השליחה' }).click(); await f.locator('dialog .red').click(); await f.locator('.detail .blockedNow').waitFor(); await p.goto(url + '/#/home'); await p.getByText('שליחת הדיוורים נעצרה').waitFor(); await shot(p, 'home-stopped'); ok('the founder stopped it, and its owner sees that')
+    assert.deepEqual(errors, []); ok('no errors in the browser')
+  } catch (x) { console.error('FAILED', x); await last?.context().browser().contexts().forEach((c, i) => c.pages()[0].screenshot({ path: path.join(out ?? '/tmp', `failed-${i}.png`) }).catch(() => {})); await new Promise((r) => setTimeout(r, 1500)); process.exitCode = 1 }
+  await b.close(); await web.close(); await k.db.close()
+})()

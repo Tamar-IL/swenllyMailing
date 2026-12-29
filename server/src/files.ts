@@ -1,6 +1,7 @@
 /** Files people ask for by mail. The rules of docs/research/03 (section 2) are kept here:
     the sender must be proven, the file is chosen by the address alone, it goes only to that sender, someone who is
     not on the list first answers once, everything is limited, and every decision is written down. */
+import { isYoung, YOUNG } from './opening.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { cleanName, cleanTitle, fileAddress, fileError, MAIL_MAX, titleOf, type FileRequest, type SharedFile } from '../../app/src/data/files.ts'
 import { REFUSED } from '../../app/src/data/roles.ts'
@@ -31,7 +32,7 @@ export async function storeFile(q: Q, tenant: string, f: { id: string; name: str
   const [old] = await q('select deleted_at from files where id = $1', [f.id]), [all] = await q('select count(*) filter (where deleted_at is null)::int as n, coalesce(sum(size), 0)::float8 as used from files where bytes is not null and id <> $1', [f.id])
   if (old?.deleted_at) throw new Problem('הקובץ נמחק. אפשר לשחזר אותו מסל המחזור')
   if (old && !replace) throw new Problem(REFUSED, 403)
-  if (all.n >= MANY || all.used + f.bytes.length > ROOM) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים, גם מסל המחזור', 413)
+  if (all.n >= MANY || all.used + f.bytes.length > ((await isYoung(q, tenant)) ? YOUNG.room : ROOM)) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים, גם מסל המחזור', 413)
   await act(q, by)
   if (old) await q('update files set name = $2, size = $3, bytes = $4, updated_at = $5 where id = $1', [f.id, name, f.bytes.length, f.bytes, now])
   else await q('insert into files (tenant_id, id, code, title, name, size, bytes, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $8)', [tenant, f.id, code(16), titleOf(name), name, f.bytes.length, f.bytes, now])

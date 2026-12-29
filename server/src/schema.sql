@@ -16,6 +16,14 @@ create table if not exists sessions (hash text primary key, tenant_id text not n
 
 -- One person, whatever number of businesses they belong to. owner_email of a business is only where its notices go.
 alter table tenants drop constraint if exists tenants_owner_email_key;
+-- self: opened from the sign-in screen, so it starts with a daily limit; trusted lifts it. paused_at: no mail to many leaves. cleared_at: what happened before does not count again.
+alter table tenants add column if not exists self boolean not null default false, add column if not exists trusted boolean not null default false, add column if not exists paused_at timestamptz, add column if not exists paused_why text, add column if not exists cleared_at timestamptz, add column if not exists opened_from text;
+-- What whoever runs Laiby turned on for everyone.
+create table if not exists switches (name text primary key, is_on boolean not null);
+-- A person who proved an address and has no business yet. Lives one hour.
+create table if not exists openings (hash text primary key, email text not null, name text not null default '', google_sub text, expires_at timestamptz not null);
+-- stranger: asked for by an address nobody here knows. Those have a small count of their own.
+alter table login_codes add column if not exists stranger boolean not null default false;
 -- totp is kept locked with SECRET_KEY; totp_new waits for its first right code. totp_step is the last code used, so none works twice.
 create table if not exists users (id text primary key default gen_random_uuid()::text, email text not null unique, name text not null default '', google_sub text unique, last_tenant text,
   totp text, totp_new text, totp_on timestamptz, totp_step bigint not null default 0, second_fails int not null default 0, second_locked timestamptz, second_locks int not null default 0, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
@@ -86,6 +94,7 @@ create table if not exists deliveries (
   tries int not null default 0, next_at timestamptz not null, first_at timestamptz, unsure boolean not null default false, sent_at timestamptz, provider_id text, error text, replied_at timestamptz, left_at timestamptz, spam_at timestamptz,
   primary key (tenant_id, campaign_id, subscriber_id), foreign key (tenant_id, campaign_id) references campaigns on delete cascade, foreign key (tenant_id, subscriber_id) references subscribers on delete cascade);
 create index if not exists deliveries_due on deliveries (tenant_id, campaign_id, next_at) where status in ('queued', 'sending');
+create index if not exists deliveries_sent on deliveries (tenant_id, sent_at) where sent_at is not null;
 create index if not exists deliveries_person on deliveries (tenant_id, subscriber_id, sent_at desc);
 -- Pictures inside mail. The id is random, because anyone who has it can see the picture.
 create table if not exists media (id text primary key, tenant_id text not null references tenants on delete cascade, hash text not null, type text not null, bytes bytea not null, created_at timestamptz not null, unique (tenant_id, hash));

@@ -2,7 +2,9 @@
 import { useMemo } from 'react'
 import { connected } from '../data/api'
 import { can, load, me, useData } from '../data/db'
+import { PAUSED } from '../data/opening'
 import * as ops from '../data/ops'
+import { openSupport } from '../shell/Support'
 import { navigate } from '../shell/router'
 import { Bars, Button, Count, Icon, SkeletonRows, Trend, type IconName } from '../ui'
 import { nextOf, NextUp, percent, useDrafts, waitsFor } from './Campaigns'
@@ -16,6 +18,7 @@ export function Home() {
   const sent = useMemo(() => db.campaigns.filter((c) => c.status === 'sent').sort((a, b) => a.at!.localeCompare(b.at!)).slice(-6), [db]), last = sent.at(-1)
   const todo = useMemo(() => {
     const typos = ops.suspicious(db), missed = db.campaigns.filter((c) => c.missed && c.status === 'draft'), drafts = db.campaigns.filter((c) => c.status === 'draft' && !c.missed && !c.hand).sort((a, b) => b.updated.localeCompare(a.updated)), out: Todo[] = []
+    if (db.studio.paused) out.push({ icon: 'alert', text: 'שליחת הדיוורים נעצרה', note: `${PAUSED[db.studio.paused]}. אפשר לכתוב לתמיכה`, to: '' })
     if (can('send')) for (const c of db.campaigns.filter(waitsFor)) out.push({ icon: 'enter', text: `״${c.title}״ מחכה לאישור ולשליחה`, note: (c.hand?.by && db.names?.[c.hand.by]) || 'מהצוות', to: 'campaigns/' + c.id })
     for (const c of db.campaigns) if (c.status === 'draft' && c.hand?.back && (!c.by || c.by === me()?.id)) out.push({ icon: 'undo', text: `״${c.title}״ הוחזרה לתיקון`, note: c.hand.note ?? '', to: 'campaigns/' + c.id })
     for (const c of missed) out.push({ icon: 'alert', text: `״${c.title}״ לא נשלח במועד`, note: 'צריך לבחור מועד חדש', to: 'campaigns/' + c.id })
@@ -45,7 +48,7 @@ export function Home() {
                 : <p className="quiet">התשובות יופיעו כאן אחרי הדיוור הראשון.</p>}
             </section>
           </div>
-          {!!todo.length && <section className="todo" aria-labelledby="hTodo"><h3 id="hTodo">מחכה לך</h3><ul className="plain">{todo.map((t) => <li key={t.to + t.text}><button type="button" onClick={() => navigate(t.to)}><Icon name={t.icon} /><span>{t.text}</span><small className="grow">{t.note}</small><Icon name="chev" /></button></li>)}</ul></section>}
+          {!!todo.length && <section className="todo" aria-labelledby="hTodo"><h3 id="hTodo">מחכה לך</h3><ul className="plain">{todo.map((t) => <li key={t.to + t.text}><button type="button" onClick={() => (t.to ? navigate(t.to) : openSupport())}><Icon name={t.icon} /><span>{t.text}</span><small className="grow">{t.note}</small><Icon name="chev" /></button></li>)}</ul></section>}
         </>}
       </div>
     </ListFrame>

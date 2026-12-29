@@ -23,7 +23,7 @@ type Place = { to: string; label: string; icon: IconName; also?: string }
 const MAIN: Place[] = [{ to: 'home', label: 'סקירה', icon: 'reports' }, { to: 'campaigns', label: 'דיוורים', icon: 'mail', also: 'write' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }, { to: 'groups', label: 'קבוצות', icon: 'tag' }]
 const TOOLS: Place[] = [{ to: 'templates', label: 'תבניות', icon: 'template' }, { to: 'files', label: 'קבצים', icon: 'attachment' }, { to: 'import', label: 'ייבוא רשימה', icon: 'import' }, { to: 'domain', label: 'דומיין', icon: 'link' }]
 /** For whoever runs Laiby itself. */
-const RUN: Place[] = [{ to: 'tickets', label: 'פניות לתמיכה', icon: 'chats' }]
+const RUN: Place[] = [{ to: 'tickets', label: 'פניות לתמיכה', icon: 'chats' }, { to: 'businesses', label: 'עסקים', icon: 'team' }]
 /** Where the owner last worked alone, so switching back returns there. */
 let lastPlace = 'home'
 export const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype

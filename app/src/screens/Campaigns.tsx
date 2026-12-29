@@ -4,6 +4,7 @@ import type { Action } from '../data/actions'
 import { connected } from '../data/api'
 import { act, can, commit, db as current, load, me, useData } from '../data/db'
 import { pair, useDates } from '../data/dates'
+import { daysFor } from '../data/opening'
 import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
 import type { Campaign, Db } from '../data/types'
@@ -89,6 +90,7 @@ function Plan({ c: { id } }: { c: Campaign }) {
       <Calendar key={day.getMonth()} value={day} onChange={setDay} min={ops.wall(new Date())} blocked={ops.dayClosed} mark={dayMark} caption={(m) => ops.hebrewMonths(m.getFullYear(), m.getMonth())} />
       <Field label="שעה" error={bad}>{(id) => <Select id={id} labelledBy={id + 'l'} value={hour} onChange={setHour} invalid={!!bad} options={HOURS.map((h) => ({ ...h, disabled: !!ops.slotError(ops.instant(at(day, h.value))) }))} />}</Field>
       {!!warnings.length && <Warnings list={warnings} />}
+      <Pace db={db} count={count} />
       <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : missing ? <span className="quiet">{missing}.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!missing || busy} onClick={go}>{busy ? 'מעלה תמונות…' : c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
     </Outbox>
   )
@@ -111,11 +113,14 @@ function SendNow({ c: { id } }: { c: Campaign }) {
       <dl className="facts"><dt>הסרה</dt><dd>תשובת ״הסרה״ מסירה מיד מהרשימה</dd></dl>
       {!!warnings.length && <Warnings list={warnings} />}
       {closed ? <p className="blockedNow"><Icon name="alert" /><span>{closed}. אפשר לתזמן למועד הפתוח הבא.</span></p> : <p className="quiet">אי אפשר לבטל דיוור אחרי שהשליחה התחילה.</p>}
+      {!closed && <Pace db={db} count={count} now />}
       <div className="planEnd">{closed ? <Button cls="dark" onClick={() => plan(c)}>בחירת מועד</Button> : <Button cls="dark" disabled={!!missing || busy} onClick={go}>{busy ? 'מעלה תמונות…' : missing ?? `שליחה ל־${to(count)}`}</Button>}<Button onClick={closeDialog}>ביטול</Button></div>
     </Outbox>
   )
 }
 export const send = (c: Campaign) => openDialog({ title: 'שליחה עכשיו', cls: 'planDlg', body: <SendNow c={c} /> })
+/** A new business sends a little more every day, so a long list takes a few. Said before the send, not after it. */
+const Pace = ({ db, count, now }: { db: Db; count: number; now?: boolean }) => { const r = db.studio.room, left = now ? r?.left ?? 0 : r?.day ?? 0; return r && count > left ? <p className="quiet">עסק חדש מתחיל בהדרגה: {left ? `ביום הראשון ייצאו עד ${ops.num(left)} מיילים` : 'המכסה להיום נוצלה'}, והשאר בימים הבאים. בסך הכול כ־{daysFor(count, r.day, left)} ימים.</p> : null }
 const Warnings = ({ list }: { list: ops.Warning[] }) => <div className="warnings"><Icon name="alert" /><div><b>ייתכן שהסינון יחסום חלק מהתוכן</b><ul>{[...new Set(list.map((w) => w.text))].map((t) => <li key={t}>{t}</li>)}</ul></div></div>
 
 /* From whoever writes to whoever may send, and back */

@@ -13,6 +13,8 @@ import { setFace } from './faces.ts'
 import { deleteFile, filesFor, renameFile, restoreFile } from './files.ts'
 import { freeName, keepsFrom, type Trashed } from '../../app/src/data/trash.ts'
 import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
+import { handleError } from '../../app/src/data/opening.ts'
+import { isPaused, isYoung, room, YOUNG, YOUNG_FULL } from './opening.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 export { Problem }
 
@@ -36,7 +38,8 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
     return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), ...(p.face ? { face: p.face } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
+  const left = await room(q, tenant, now), [t] = await q('select paused_why from tenants where id = $1 and paused_at is not null', [tenant])
+  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { ...(left ? { room: left } : {}), ...(t ? { paused: t.paused_why } : {}), name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */
@@ -138,6 +141,9 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
     case 'admit': {
       const [h] = await q("select id, at, sender, name, body, case when audience in (select id from groups where deleted_at is null) then audience else 'all' end as audience from inbound where id = $1 and outcome = 'held' for update", [id(a.id)])
       if (!h) throw new Problem('הפנייה כבר טופלה', 404)
+      // The one who wrote is not proven, and gets our answer. A business that was stopped, or a new one, must not reach many people this way.
+      if (await isPaused(q, tenant)) throw new Problem('השליחה מהעסק נעצרה. אפשר לכתוב לתמיכה כדי לחדש אותה', 403)
+      if (await isYoung(q, tenant)) { await q('select pg_advisory_xact_lock(hashtext($1))', ['admit ' + tenant]); if ((await q("select count(*)::int as n from audit where action = 'admit' and at > $1", [new Date(now.getTime() - 864e5)]))[0].n >= YOUNG.admits) throw new Problem(`אפשר לאשר עד ${YOUNG.admits} ביום. ${YOUNG_FULL}`, 429) }
       // Whoever left or was blocked after writing this has said something newer. Only a new mail from them brings them back.
       const [p] = await q('select status, ended_by, ended_at from subscribers where email = $1 for update', [h.sender])
       if (p && (p.status === 'blocked' || (p.status === 'removed' && p.ended_by !== 'owner' && p.ended_at > h.at))) throw new Problem('הנמען הוסר או נחסם אחרי הפנייה הזאת. רק מייל חדש ממנו יחזיר אותו')
@@ -158,6 +164,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
       for (const [i, p] of a.people.entries()) { const email = clean(text(p?.email, 300)); if (addressError(email)) throw new Problem(`הכתובת ${email} אינה תקינה`); people.set(email, { id: id(p.id), name: name(p.name), extra: JSON.stringify(extra[i]) }) }
       // Whoever was erased does not come back from an old file. Someone who wrote again since is on the list, and is treated like everyone else.
       const gone = await barred(q, d, [...people.keys()]); for (const r of await q('select email from subscribers where email = any($1)', [[...gone]])) gone.delete(r.email); for (const e of gone) people.delete(e); left = gone.size
+      if (await isYoung(q, tenant)) { await q('select pg_advisory_xact_lock(hashtext($1))', ['import ' + tenant]); if ((await q('select count(*)::int as n from subscribers'))[0].n + people.size > YOUNG.people) throw new Problem(`אפשר לייבא עד ${YOUNG.people.toLocaleString('en')} כתובות. ${YOUNG_FULL}`) }
       const emails = [...people.keys()], rows = [...people.values()]
       // People who left or were blocked already have a row, so they are skipped here and keep their status.
       const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at, extra) select $1, i, e, n, 'active', 'import', $5, x::jsonb from unnest($2::text[], $3::text[], $4::text[], $6::text[]) as y(i, e, n, x) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now, rows.map((p) => p.extra)])
@@ -184,12 +191,12 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
   return left ? { barred: left } : {}
 }
 
-/** Opens a studio. Run by the operator; there is no public sign-up yet. */
+/** Opens a studio: from the sign-in screen (opening.ts), or by the operator (tenant.ts). */
 export async function createStudio(q: Q, s: { name: string; handle: string; owner: string }) {
   const owner = clean(s.owner), handle = cleanSlug(s.handle), bad = addressError(owner)
   if (bad) throw new Problem(bad)
-  if (!s.name.trim() || slugError(handle, []) || handle.length < 2) throw new Problem('a studio needs a name and a handle of 2 to 30 letters, digits or hyphens')
-  if (['laiby', 'admin', 'postmaster', 'abuse', 'support', 'info', 'security', 'hostmaster', 'webmaster', 'login', 'billing'].includes(handle)) throw new Problem('this handle is reserved')
+  if (!s.name.trim()) throw new Problem('a studio needs a name')
+  if (handleError(handle)) throw new Problem(`${handle}: ${handleError(handle)}`)
   const tenant = 't-' + handle, j = defaultJoin(s.name.trim(), '', '')
   await q('insert into tenants (id, name, handle, owner_email) values ($1, $2, $3, $4)', [tenant, s.name.trim(), handle, owner])
   await q('insert into users (email) values ($1) on conflict do nothing', [owner])

@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Q } from './db.ts'
 import { kindOf } from './media.ts'
+import { isYoung, YOUNG } from './opening.ts'
 import { Problem } from './studio.ts'
 
 export const FACE_MAX = 300 * 1024
@@ -23,7 +24,7 @@ export async function storeFace(q: Q, tenant: string, person: string, bytes: Buf
   if (!type || !size || !size[0] || !size[1]) throw new Problem('הקובץ אינו תמונה', 400)
   if (bytes.length > FACE_MAX || size[0] > SIDE || size[1] > SIDE) throw new Problem('התמונה גדולה מדי', 413)
   if (!/^[\w.@+-]{1,80}$/.test(person) || !(await q('select 1 from subscribers where id = $1', [person])).length) throw new Problem('המנוי לא נמצא', 404)
-  if ((await q('select coalesce(sum(length(bytes)), 0)::float8 as n from faces'))[0].n + bytes.length > ROOM) throw new Problem('אין מקום לתמונות נוספות', 413)
+  if ((await q('select coalesce(sum(length(bytes)), 0)::float8 as n from faces'))[0].n + bytes.length > ((await isYoung(q, tenant)) ? YOUNG.room : ROOM)) throw new Problem('אין מקום לתמונות נוספות', 413)
   const id = randomBytes(16).toString('base64url')
   await q('insert into faces (tenant_id, id, subscriber_id, type, bytes, created_at, loose_at) values ($1, $2, $3, $4, $5, $6, $6)', [tenant, id, person, type, bytes, now])
   return id

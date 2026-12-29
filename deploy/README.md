@@ -29,7 +29,7 @@ In the AWS console:
 3. In that user: **Security credentials → Create access key → Application running outside AWS.** Keep the page open for step 2.
 
 Everything else in Amazon is made by a command, in step 2. `laiby-setup` is needed only for that command: take it off the user at the end of step 3.
-The key can neither send as `swenlly.com` nor change its domains there, and Laiby takes in only the mail of its own domains.
+The key can neither send as `mg.swenlly.com`, the older system's domain, nor change it. Other names under `swenlly.com` can be connected like any customer's, and Laiby takes in only the mail of its own domains.
 
 ## 2. Install, on the server
 

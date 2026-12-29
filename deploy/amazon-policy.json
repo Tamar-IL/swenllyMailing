@@ -28,7 +28,7 @@
       "Resource": "*",
       "Condition": {
         "StringLike": {
-          "ses:FromAddress": "*swenlly.com"
+          "ses:FromAddress": "*@mg.swenlly.com"
         }
       }
     },
@@ -41,7 +41,7 @@
         "ses:Update*",
         "ses:Delete*"
       ],
-      "Resource": "arn:aws:ses:*:*:identity/*swenlly.com"
+      "Resource": "arn:aws:ses:*:*:identity/*mg.swenlly.com"
     },
     {
       "Sid": "Store",

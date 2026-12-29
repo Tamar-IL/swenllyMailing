@@ -25,4 +25,4 @@ GOOGLE_CLIENT_ID=
 # Where errors are reported: the project "laiby" in Sentry. The address is public, not a secret. Empty turns it off.
 SENTRY_DSN=https://d68c86b8f5c88011d3e4049148676844@o4512686833860608.ingest.de.sentry.io/4512687032893520
 EOF
-echo "Ready. Now fill AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT and FOUNDER_EMAIL in $(pwd)/laiby.env"
+echo "Ready. Now run ./settings.sh"

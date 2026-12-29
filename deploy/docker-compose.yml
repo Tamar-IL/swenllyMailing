@@ -1,5 +1,5 @@
-# Laiby on the shared server. Ports 80 and 443 belong to the Caddy of another project, so nothing
-# here opens a port: Caddy reaches the site by name, over its own network. See README.md.
+# Laiby on the shared server. Ports 80 and 443 belong to the server's own Caddy, which serves other
+# projects too. Laiby opens one door, on 127.0.0.1 only: Caddy reaches it, the internet does not. See README.md.
 name: laiby
 
 services:
@@ -29,6 +29,7 @@ services:
     environment: { RELEASE: "${RELEASE:-}" }
     depends_on:
       laiby-db: { condition: service_healthy }
+    ports: ["127.0.0.1:${LAIBY_PORT:-8787}:8787"]
     networks: [laiby-internal, edge]
     mem_limit: 640m
     cpus: 1.0
@@ -42,6 +43,5 @@ volumes:
 networks:
   laiby-internal:
     internal: true
-  edge:
-    external: true
-    name: ${EDGE_NETWORK:-whatsapp-web-client_default}
+  # Laiby's way out, to Amazon. Shared with nobody.
+  edge: {}

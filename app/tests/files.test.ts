@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { askLink, askSubject, cleanName, fileAddress, fileError, titleOf } from '../src/data/files'
-import { topicOf } from '../src/data/ask'
+import { answer, domainIn, recordsText, topicOf } from '../src/data/ask'
 import { seed } from '../src/data/seed'
 import { revert } from '../src/data/undo'
 import { contentError } from '../src/data/campaign'
 
 describe('files by mail', () => {
   it('a new name can be undone', () => { const a = seed(), b = { ...a, files: a.files.map((f, i) => (i ? f : { ...f, title: 'אחר' })) }; expect(revert(b, a, b).files[0].title).toBe(a.files[0].title); expect(revert(b, a, b)).not.toBe(b) })
+  it('gives the records of a domain in words, and hears which domain is meant', () => {
+    const a = seed(), own = { domain: 'egoz.com', status: 'waiting' as const, lines: [{ type: 'MX' as const, name: 'egoz.com', value: 'mxa.eu.mailgun.org', priority: 10, ok: false }, { type: 'TXT' as const, name: '_dmarc.egoz.com', value: 'v=DMARC1', ok: true }] }
+    const r = answer({ ...a, studio: { ...a.studio, own } }, 'records'); expect(r.lines).toHaveLength(1); expect(recordsText(r)).toBe('MX\nשם: @\nערך: mxa.eu.mailgun.org\nעדיפות: 10')
+    expect(domainIn('חברי את egoz.co.il')).toBe('egoz.co.il'); expect(domainIn('מה רשומות ה־DNS של https://www.Egoz.com/?')).toBe('egoz.com'); expect(domainIn('כתבי מייל על egoz.com')).toBeUndefined(); expect(domainIn('איך מחברים דומיין?')).toBeUndefined()
+  })
   it('tells a question from a request to write', () => { expect(topicOf('קניתי דומיין, איך מחברים?')).toBe('domain'); expect(topicOf('כתבי מייל על הדומיין החדש')).toBeUndefined(); expect(topicOf('תוסיפי משפט שאפשר לבקש קובץ')).toBeUndefined() })
 
   it('writes the request so it survives any mail program', () => {

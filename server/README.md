@@ -83,7 +83,8 @@ node scripts/e2e-campaigns.cjs
 
 ## Files by mail
 
-`src/files.ts`. Each file has an address, `<studio>+<code>@…`. A button in a mail opens a ready mail to it, and the file comes back as an attachment.
+`src/files.ts`. A file in a mail is attached to every copy (up to 7 MB together). The owner may choose a button instead, for those who want it.
+Each file has an address, `<studio>+<code>@…`. The button opens a ready mail to it, and the file comes back as an attachment; an attached file names the address too, in case a filter dropped it.
 The sender must pass DMARC; only the address chooses the file; it goes only to that sender. A person on the list gets it at once; anyone else answers one mail first.
 Nobody is added to the list. Limits are in `FILE_LIMIT`; every decision is in `audit`. A file is under 4 MB, because Brevo takes no larger attachment.
 

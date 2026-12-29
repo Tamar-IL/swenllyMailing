@@ -2,7 +2,7 @@
     the sender must be proven, the file is chosen by the address alone, it goes only to that sender, someone who is
     not on the list first answers once, everything is limited, and every decision is written down. */
 import { createHash, randomBytes } from 'node:crypto'
-import { cleanName, cleanTitle, fileAddress, fileError, titleOf, type FileRequest, type SharedFile } from '../../app/src/data/files.ts'
+import { cleanName, cleanTitle, fileAddress, fileError, MAIL_MAX, titleOf, type FileRequest, type SharedFile } from '../../app/src/data/files.ts'
 import { MAILBOXES } from '../../app/src/data/domain.ts'
 import { subjectIn } from '../../app/src/data/campaign.ts'
 import type { Block } from '../../app/src/workspace/block.ts'
@@ -45,22 +45,25 @@ export async function deleteFile(q: Q, id: string, now: Date) {
   await q('update files set bytes = null, size = 0, deleted_at = $2 where id = $1 and deleted_at is null', [id, now])
 }
 export async function filesFor(q: Q): Promise<{ files: SharedFile[]; requests: FileRequest[] }> {
-  const files = await q("select id, code, title, name, size, updated_at, (select count(distinct r.email)::int from file_requests r left join outbox o on o.id = r.outbox_id where r.file_id = files.id and r.tenant_id = files.tenant_id and r.outcome = 'sent' and coalesce(o.status, 'sent') not in ('failed', 'cancelled')) as got from files where deleted_at is null order by created_at desc, id")
+  const files = await q("select id, code, title, name, size, updated_at, (select count(*)::int from (select r.email from file_requests r left join outbox o on o.id = r.outbox_id where r.tenant_id = files.tenant_id and r.file_id = files.id and r.outcome = 'sent' and coalesce(o.status, 'sent') not in ('failed', 'cancelled') union select d.email from deliveries d join campaigns c on c.tenant_id = d.tenant_id and c.id = d.campaign_id where c.tenant_id = files.tenant_id and d.status in ('sent', 'delivered') and c.content @> jsonb_build_array(jsonb_build_object('type', 'file', 'file', files.id)) and exists (select 1 from jsonb_array_elements(c.content) b where b->>'file' = files.id and b->>'ask' is null)) people) as got from files where deleted_at is null order by created_at desc, id")
   // A mail that could not be sent is shown as such, not as a file that arrived.
   const requests = await q("select r.id, r.file_id, r.email, r.name, r.at, r.reason, case when r.outcome = 'sent' and o.status in ('failed', 'cancelled') then 'failed' else r.outcome end as outcome from file_requests r join files f on f.tenant_id = r.tenant_id and f.id = r.file_id left join outbox o on o.id = r.outbox_id where f.deleted_at is null and r.outcome <> 'ignored' order by r.at desc, r.id limit 2000")
   return { files: files.map(({ updated_at, ...f }) => ({ ...f, updated: updated_at.toISOString() }) as SharedFile), requests: requests.map((r) => ({ id: r.id, file: r.file_id, email: r.email, name: r.name, at: r.at.toISOString(), outcome: r.outcome, ...(r.reason ? { reason: r.reason } : {}) })) }
 }
 
-/** What the buttons of a mail open. */
-export type Buttons = Map<string, { title: string; address: string }>
-export async function buttonsIn(q: Q, tenant: string, content: Block[], s: { handle: string; domain: string }): Promise<Buttons> {
+/** The files a mail speaks of: attached to it, or asked for by a button. */
+export type Files = Map<string, { id: string; title: string; address: string; name: string; size: number }>
+export async function filesIn(q: Q, tenant: string, content: Block[], s: { handle: string; domain: string }): Promise<Files> {
   const ids = content.flatMap((b) => (b.type === 'file' && b.file ? [b.file] : []))
-  return new Map(ids.length ? (await q('select id, title, code from files where tenant_id = $1 and id = any($2) and deleted_at is null', [tenant, ids])).map((f) => [f.id, { title: f.title, address: fileAddress(s, f.code) }]) : [])
+  return new Map(ids.length ? (await q('select id, title, code, name, size from files where tenant_id = $1 and id = any($2) and deleted_at is null', [tenant, ids])).map((f) => [f.id, { id: f.id, title: f.title, address: fileAddress(s, f.code), name: f.name, size: f.size }]) : [])
 }
-/** A mail cannot be approved with a file that is gone. */
+/** Those that travel inside the mail, each once. */
+export const attachedIn = (content: Block[], files?: Files) => [...new Set(content.flatMap((b) => (b.type === 'file' && b.file && !b.ask ? [b.file] : [])))].flatMap((id) => files?.get(id) ?? [])
+/** A mail cannot be approved with a file that is gone, or with more than a mailbox will take. */
 export async function needFiles(q: Q, tenant: string, content: Block[]) {
-  const there = await buttonsIn(q, tenant, content, { handle: '', domain: '' })
+  const there = await filesIn(q, tenant, content, { handle: '', domain: '' })
   if (content.some((b) => b.type === 'file' && !there.has(b.file!))) throw new Problem(`הקובץ בדיוור ״${subjectIn(content)}״ נמחק. יש לבחור קובץ אחר`)
+  if (attachedIn(content, there).reduce((n, f) => n + f.size, 0) > MAIL_MAX) throw new Problem('הקבצים המצורפים גדולים מדי יחד. אפשר לצרף עד 7MB, ולשלוח את השאר לפי בקשה')
 }
 export const bytesOf = async (db: Database, tenant: string, id: string): Promise<string | undefined> => {
   const [f] = await db.system((q) => q('select bytes from files where tenant_id = $1 and id = $2 and deleted_at is null', [tenant, id]))
@@ -113,5 +116,5 @@ export async function serveFile(q: Q, d: { tenant: string; domain: string; now: 
   }
   const how = on ? 'list' : 'confirmed', replyTo = on ? undefined : fileAddress(s, f.code)
   if (f.deleted_at) { await enqueue(q, tenant, 'file', toRequester({ ...base, replyTo, subject: `״${f.title}״ כבר לא זמין`, text: `הקובץ ״${f.title}״ הוסר ואינו זמין יותר.\n\nאפשר להשיב למייל הזה ולשאול.` }), now, on?.id); return end('refused', { reason: 'הקובץ נמחק', how }) }
-  return end('sent', { how, outbox: await enqueue(q, tenant, 'file', { ...toRequester({ ...base, replyTo, subject: `הקובץ שביקשת: ״${f.title}״`, text: `הקובץ ״${f.title}״ מצורף למייל הזה.` }), file: { id: file, name: f.name } }, now, on?.id) })
+  return end('sent', { how, outbox: await enqueue(q, tenant, 'file', { ...toRequester({ ...base, replyTo, subject: `הקובץ שביקשת: ״${f.title}״`, text: `הקובץ ״${f.title}״ מצורף למייל הזה.` }), files: [{ id: file, name: f.name }] }, now, on?.id) })
 }

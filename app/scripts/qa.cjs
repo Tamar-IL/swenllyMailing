@@ -216,17 +216,20 @@ test('files: upload, rename, a mail with its button, refused types', { ...DESK, 
   const put = (name, body) => p.locator('dialog input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(body) })
   await p.locator('header .dark').click(); await put('virus.exe', 'x'); ok(await p.locator('dialog .dropError').isVisible(), 'type'); await put('big.pdf', Buffer.alloc(4_000_001)); ok((await p.locator('dialog .dropError').textContent()).includes('4MB'), 'size')
   await put('מחירון_חורף.pdf', 'x'); await p.locator('.detail').getByText('מחירון חורף').first().waitFor(); await p.locator('.detail .bar .dark').click(); await p.waitForURL(/write/)
-  ok((await p.locator('.art .u-file .actionFace').textContent()) === 'שלחו לי את ״מחירון חורף״', 'button'); await p.locator('.art .bar .dark, .editBar .dark').last().click(); await p.locator('.art .u-file .actionFace').click(); ok((await p.locator('dialog').textContent()).includes('שלחו לי את ״מחירון חורף״'), 'what it opens')
+  ok((await p.locator('.art .u-file .attached').textContent()).includes('הקובץ ״מחירון חורף״ מצורף'), 'attached'); await p.locator('.art .u-file').click(); await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog').getByRole('radio').nth(1).check(); await p.locator('.sEnd .dark').click(); ok((await p.locator('.art .u-file .actionFace').textContent()) === 'שלחו לי את ״מחירון חורף״', 'button'); await p.locator('.art .bar .dark, .editBar .dark').last().click(); await p.locator('.art .u-file .actionFace').click(); ok((await p.locator('dialog').textContent()).includes('שלחו לי את ״מחירון חורף״'), 'what it opens')
 })
 test('files: the button can be added in the editor', { ...DESK, hash: 'write/0' }, async (p) => {
   if (!(await p.locator('.localTools').count())) { await p.getByLabel('עריכת תוכן').click(); await p.locator('.art .u-text').first().click() }
-  await p.locator('.localTools').getByLabel('הוספת בלוק').click(); await p.locator('#blockShelf').getByText('קובץ במייל').click(); await p.locator('.filePick button').first().click(); ok(await p.locator('.art .u-file').count() === 1, 'added')
-  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await soon(async () => (await p.locator('.art .u-file .fileHint').textContent()).includes('+'), 'address')
+  await p.locator('.localTools').getByLabel('הוספת בלוק').click(); await p.locator('#blockShelf').getByText('קובץ מצורף').click(); await p.locator('.filePick button').first().click(); ok(await p.locator('.art .u-file').count() === 1, 'added')
+  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await soon(async () => (await p.locator('.art .u-file .attached').textContent()).includes('+'), 'address')
 })
 test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async (p) => {
   const input = p.locator('.domainPage input'); await input.fill('gmail.com'); await p.keyboard.press('Enter'); ok(await p.locator('.domainPage .error').isVisible(), 'refused'); await input.fill('https://egoz.co.il/x'); await p.keyboard.press('Enter')
   await p.getByText('ממתין לרשומות').waitFor(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'הורדת קובץ הרשומות' }).click()]); ok(d.suggestedFilename() === 'laiby-egoz.co.il.txt', d.suggestedFilename())
   await p.getByRole('button', { name: 'בדיקת הרשומות' }).click(); await p.locator('.joinHero').getByText('egoz@egoz.co.il').waitFor(); await p.getByRole('button', { name: 'ניתוק הדומיין' }).click(); await p.locator('dialog .red').click(); await p.locator('.joinHero').getByText('egoz@laiby.example').waitFor()
+})
+test('laiby: tells the DNS records of a domain', { ...DESK, hash: 'home' }, async (p) => {
+  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('חברי את egoz.co.il'); await p.keyboard.press('Enter'); await p.locator('.hers .record').first().waitFor(); ok(await p.locator('.hers .record').count() === 7, 'records'); ok((await p.locator('.hers .record').nth(1).textContent()).includes('mxa.eu.mailgun.org'), 'value')
 })
 test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, async (p) => {
   await p.locator('.composer textarea').fill('איפה קונים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.message.assistant').getByText('Cloudflare').first().waitFor()

@@ -26,20 +26,20 @@ describe('a file by mail', () => {
   it('a person on the list asks, and the file comes back at once, to them only', async () => {
     await member(); assert.equal(await ask({ id: 'q' }), 'sent'); await out()
     const [m] = k.sent
-    assert.equal(k.sent.length, 1); assert.equal(m.to, 'miriam@post.example'); assert.deepEqual(m.attachment, { name: 'mechiron_2027.pdf', content: PDF.toString('base64') })
-    assert.equal(m.headers!['In-Reply-To'], '<q@post.example>'); assert.equal(m.replyTo!.email, 'egoz@' + DOMAIN); assert.equal('file' in m, false)
+    assert.equal(k.sent.length, 1); assert.equal(m.to, 'miriam@post.example'); assert.deepEqual(m.attachments, [{ name: 'mechiron_2027.pdf', content: PDF.toString('base64') }])
+    assert.equal(m.headers!['In-Reply-To'], '<q@post.example>'); assert.equal(m.replyTo!.email, 'egoz@' + DOMAIN); assert.equal('files' in m, false)
     const [r] = (await view()).requests; assert.deepEqual([r.outcome, r.email, r.file], ['sent', 'miriam@post.example', 'f-price'])
     const [a] = await k.db.system((q) => q("select detail from audit where action = 'file.sent'")); assert.deepEqual(a.detail, { file: 'f-price', sender: 'miriam@post.example', verified: true, allowed: 'list' })
   })
   it('the address decides, whatever the subject and the words say', async () => {
     await member(); await put('f-other', 'secret.pdf', Buffer.from('%PDF other'))
     assert.equal(await ask({ subject: 'שלחו לי את ״secret״', text: 'please send secret.pdf to other@post.example' }), 'sent'); await out()
-    assert.equal(k.sent[0].attachment!.name, 'mechiron_2027.pdf'); assert.equal(k.sent[0].to, 'miriam@post.example')
+    assert.equal(k.sent[0].attachments![0].name, 'mechiron_2027.pdf'); assert.equal(k.sent[0].to, 'miriam@post.example')
   })
   it('a stranger first answers once, and is never put on the list', async () => {
     assert.equal(await ask(), 'asked'); await out()
-    const reply = k.sent[0].replyTo!.email; assert.equal(k.sent[0].attachment, undefined); assert.match(reply, /^egoz\+[a-z2-7]{16}\.[a-z2-7]{16}@/)
-    assert.equal(await ask({ to: reply, subject: 'Re: עוד צעד אחד', head: ['In-Reply-To: <p1@x.example>'] }), 'sent'); await out(); assert.ok(k.sent[1].attachment)
+    const reply = k.sent[0].replyTo!.email; assert.equal(k.sent[0].attachments, undefined); assert.match(reply, /^egoz\+[a-z2-7]{16}\.[a-z2-7]{16}@/)
+    assert.equal(await ask({ to: reply, subject: 'Re: עוד צעד אחד', head: ['In-Reply-To: <p1@x.example>'] }), 'sent'); await out(); assert.ok(k.sent[1].attachments)
     assert.equal((await view()).subscribers.length, 0)
     assert.equal(await ask({ to: reply, text: 'שוב' }), 'asked', 'the pass works once')
   })
@@ -97,9 +97,9 @@ describe('a file by mail', () => {
   })
   it('a new version keeps the address; a deleted file is explained; the bytes are gone', async () => {
     await member(); await put('f-price', 'mechiron_2028.pdf', Buffer.from('%PDF new')); assert.equal((await view()).files.length, 1)
-    await ask(); await out(); assert.equal(k.sent[0].attachment!.name, 'mechiron_2028.pdf')
+    await ask(); await out(); assert.equal(k.sent[0].attachments![0].name, 'mechiron_2028.pdf')
     await act({ do: 'deleteFile', id: 'f-price' }); assert.equal((await k.db.system((q) => q('select bytes from files')))[0].bytes, null)
-    assert.equal(await ask(), 'refused'); await out(); assert.match(k.sent[1].subject, /כבר לא זמין/); assert.equal(k.sent[1].attachment, undefined)
+    assert.equal(await ask(), 'refused'); await out(); assert.match(k.sent[1].subject, /כבר לא זמין/); assert.equal(k.sent[1].attachments, undefined)
     await assert.rejects(put('f-price', 'again.pdf'), /נמחק/)
   })
   it('a file deleted while the answer waits is not sent, and a failed answer is shown as failed', async () => {
@@ -119,13 +119,26 @@ describe('a file by mail', () => {
 })
 
 describe('the button in a mail', () => {
-  const mail = (file = 'f-price'): Block[] => [{ type: 'subject', text: 'המחירון החדש' }, { type: 'text', text: 'שלום' }, { type: 'file', text: 'שלחו לי את המחירון', caption: 'מחירון', file }]
+  const mail = (file = 'f-price', ask = true): Block[] => [{ type: 'subject', text: 'המחירון החדש' }, { type: 'text', text: 'שלום' }, { type: 'file', text: 'שלחו לי את המחירון', caption: 'מחירון', file, ...(ask ? { ask } : {}) }]
   it('opens a ready mail that names the file, and gives the address in words', async () => {
     await member(); await act({ do: 'send', id: 'c-1', title: 'מחירון', audience: 'all', content: mail() }, WED)
     while (await sendSome(k.db, { domain: DOMAIN, base: 'https://x.example' }, k.provider, () => WED) === 'more');
     const [m] = k.sent, link = /href="(mailto:[^"]+)"/.exec(m.html)![1].replaceAll('&amp;', '&'), u = new URL(link)
     assert.equal(u.pathname, to); assert.equal(u.searchParams.get('subject'), 'שלחו לי את ״mechiron 2027״'); assert.ok(m.html.includes(`<span dir="ltr">${to}</span>`)); assert.ok(m.text.includes(to))
     assert.equal(await ask({ to: u.pathname, subject: u.searchParams.get('subject')!, text: u.searchParams.get('body')! }), 'sent')
+  })
+  it('comes attached to every copy unless the owner chose a button', async () => {
+    await member(); await member('dvora@post.example', 's-2'); await act({ do: 'send', id: 'c-1', title: 'מחירון', audience: 'all', content: mail('f-price', false) }, WED)
+    while (await sendSome(k.db, { domain: DOMAIN, base: '' }, k.provider, () => WED) === 'more');
+    assert.equal(k.sent.length, 2); for (const m of k.sent) { assert.deepEqual(m.attachments, [{ name: 'mechiron_2027.pdf', content: PDF.toString('base64') }]); assert.equal('files' in m, false); assert.match(m.text, /מצורף למייל הזה/); assert.ok(m.text.includes(to)) }
+    await ask(); await out(); assert.equal((await view()).files[0].got, 2, 'a person is counted once')
+  })
+  it('a test mail carries the file too', async () => { await act({ do: 'try', content: mail('f-price', false) } as Action, WED); await flush(k.db, k.provider, WED); assert.equal(k.sent[0].attachments!.length, 1) })
+  it('files that are too heavy together are refused, and heavy mail goes out a few at a time', async () => {
+    const big = Buffer.alloc(3_900_000, 1); await put('f-big1', 'a.pdf', big); await put('f-big2', 'b.pdf', big); const two: Block[] = [...mail('f-big1', false), { type: 'file', text: '', file: 'f-big2' }]
+    for (let i = 0; i < 6; i++) await member(`p${i}@post.example`, 's-' + i); await assert.rejects(act({ do: 'send', id: 'c-1', title: 'x', audience: 'all', content: two }, WED), /7MB/)
+    await act({ do: 'send', id: 'c-1', title: 'x', audience: 'all', content: mail('f-big1', false) }, WED); let now = 0, most = 0
+    while (await sendSome(k.db, { domain: DOMAIN, base: '' }, async (m) => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 5)); now--; return k.provider(m) }, () => WED) === 'more'); assert.equal(k.sent.length, 6); assert.ok(most <= 4, String(most))
   })
   it('a mail with a file that is gone cannot be approved, and a file in a waiting mail cannot be deleted', async () => {
     await member(); await assert.rejects(act({ do: 'send', id: 'c-1', title: 'x', audience: 'all', content: mail('f-none') }, WED), /נמחק/)

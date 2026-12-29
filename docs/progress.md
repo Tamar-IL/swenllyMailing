@@ -24,3 +24,6 @@ Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6
 **2026-12-29: The system standard, and support.** The whole system was checked against the founder's standard: `docs/system-standard.md`. Automatic replies, files and codes now wait for Shabbat and festivals too. Added a message to support. The switch between the two menus is two icons, and the line drawing left the pine menu.
 Checked: server tests on PGlite and PostgreSQL, browser QA, three end-to-end runs, Hebcal live. Not checked: live Mailgun and Brevo.
 Next: the founder chooses the order of what is missing.
+
+**2026-12-29: Files travel inside the mail.** Founder's decision: a file is attached to every copy, not only sent on request. The button "לפי בקשה" stays as a choice for a file. Laiby now opens a domain when asked ("חברי את …") and gives its DNS records in the chat.
+Asked for or raised by the founder, not built: large files by a private Google Drive share; Amazon SES in place of Brevo (recommended, not decided); people's messages as tickets inside Laiby instead of mail to the owner.

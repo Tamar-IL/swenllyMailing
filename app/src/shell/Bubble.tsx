@@ -1,7 +1,10 @@
 /** Laiby beside the owner's own work: closed until asked. While a mail is open it is the same conversation as in the workspace; elsewhere it answers from the owner's data. */
 import { useEffect, useRef, useState } from 'react'
-import { answer, QUESTIONS, topicOf, topicsFor, type Answer, type Topic } from '../data/ask'
+import { answer, domainIn, QUESTIONS, topicOf, topicsFor, type Answer, type Topic } from '../data/ask'
+import { connected } from '../data/api'
 import { db, useData } from '../data/db'
+import { domainStep } from '../data/owner'
+import { Records } from '../ui/records'
 import { Button, Icon, IconButton, Signature } from '../ui/core'
 import { dialogOpen, popOpen } from '../ui/overlay'
 import { matchSample } from '../workspace/model'
@@ -18,11 +21,18 @@ const wantsMail = (t: string) => /מייל|תבנית|ניוז|דיוור|הזמ
 
 function Talk({ path }: { path: string }) {
   useData()
-  const [lines, set] = useState(kept.lines), s = useWorkspace(), box = useRef<HTMLTextAreaElement>(null), end = useRef<HTMLDivElement>(null)
+  const [lines, set] = useState(kept.lines), [busy, setBusy] = useState(false), s = useWorkspace(), box = useRef<HTMLTextAreaElement>(null), end = useRef<HTMLDivElement>(null)
   const say = (me: string, laiby: Answer) => { kept.lines = [...lines, { me, laiby }].slice(-12); set(kept.lines); s.bubbleDraft = '' }
   const ask = (k: Topic, me: string = QUESTIONS[k]) => say(me, answer(db(), k))
+  // Asked for by name, so the domain is opened at the mail services and its own records come back.
+  const connect = async (me: string, d: string) => {
+    if (busy) return
+    setBusy(true); const bad = connected && !db().canConnect ? 'חיבור דומיינים עוד לא נפתח. אפשר לקנות דומיין כבר עכשיו.' : await domainStep('connect', d); setBusy(false)
+    say(me, bad ? { text: bad, to: 'domain', action: 'למסך הדומיין' } : answer(db(), 'records'))
+  }
   const submit = () => {
     const t = s.bubbleDraft.trim(); if (!t) return box.current?.focus()
+    const d = domainIn(t); if (d && !db().studio.own) return void connect(t, d)
     const k = topicOf(t); if (k && !/כתבי|נסחי|לכתוב/.test(t)) return ask(k, t)
     if (wantsMail(t)) { s.bubbleDraft = ''; ws.current = null; navigate('write'); return start(Math.max(matchSample(t), 0), t) }
     say(t, { text: 'לזה עוד אין לי תשובה. אפשר לבקש ממני לכתוב מייל, או לשאול על הדיוורים, המנויים והקבוצות. אם משהו לא עובד, אפשר לכתוב לתמיכה.', to: 'support', action: 'הודעה לתמיכה' })
@@ -31,7 +41,8 @@ function Talk({ path }: { path: string }) {
   return <>
     <div className="talk" aria-live="polite">
       {!lines.length && <div className="hi"><Signature /><b>במה לעזור?</b><p>אפשר לשאול על הנתונים שלך, או לבקש ממני לכתוב.</p></div>}
-      {lines.map((l, i) => <div key={i}><p className="mine">{l.me}</p><div className="hers"><p>{l.laiby.text}</p>{l.laiby.to && <Button cls="link" onClick={() => { if (l.laiby.to === 'support') return openSupport(); if (innerWidth <= 850) { ws.bubble = false; emit() } navigate(l.laiby.to!) }}>{l.laiby.action}</Button>}</div></div>)}
+      {lines.map((l, i) => <div key={i}><p className="mine">{l.me}</p><div className="hers"><p>{l.laiby.text}</p>{l.laiby.lines && <Records lines={l.laiby.lines} domain={l.laiby.domain!} />}{l.laiby.to && <Button cls="link" onClick={() => { if (l.laiby.to === 'support') return openSupport(); if (innerWidth <= 850) { ws.bubble = false; emit() } navigate(l.laiby.to!) }}>{l.laiby.action}</Button>}</div></div>)}
+      {busy && <p role="status">מכינה את הרשומות…</p>}
       <div ref={end} />
     </div>
     <div className="asks">{topicsFor(path).map((k) => <button type="button" key={k} className="toggle" onClick={() => ask(k)}>{QUESTIONS[k]}</button>)}<button type="button" className="toggle" onClick={() => { s.bubbleDraft = 'כתבי דיוור על '; emit(); box.current?.focus() }}>לכתוב דיוור</button></div>

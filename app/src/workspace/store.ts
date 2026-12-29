@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
 import { cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
 import { connected } from '../data/api'
-import { answer, topicOf } from '../data/ask'
+import { answer, recordsText, topicOf } from '../data/ask'
 import { db } from '../data/db'
 import * as dialogs from './dialogs'
 
@@ -157,7 +157,7 @@ export function submitText() {
   if (ws.target) return targetChange(t)
   if (c && ws.quoted[c.id]) return sendQuote(t)
   // Questions about a domain or a file are answered in any conversation, and never taken for a mail to write.
-  const k = !c || c.kind === 'talk' || /\?|^(?:איך|איפה|היכן)\s/.test(t) ? topicOf(t) : undefined, help = k === 'buy' || k === 'domain' || k === 'file' ? `${answer(db(), k).text}\n\nהכול נמצא בלשונית ״בעצמי״, במסך ״${k === 'file' ? 'קבצים' : 'דומיין'}״.` : ''
+  const k = !c || c.kind === 'talk' || /\?|^(?:איך|איפה|היכן)\s/.test(t) ? topicOf(t) : undefined, help = k === 'buy' || k === 'domain' || k === 'records' || k === 'file' ? `${[answer(db(), k).text, recordsText(answer(db(), k))].filter(Boolean).join('\n\n')}\n\nהכול נמצא בלשונית ״בעצמי״, במסך ״${k === 'file' ? 'קבצים' : 'דומיין'}״.` : ''
   if (help && c && c.kind !== 'talk') { clear(); return dialogs.guide(answer(db(), k!)) }
   if (c?.kind === 'flow' && /המתנ|ימים|יום/.test(t)) { clear(); return quick() }
   if (c?.kind === 'form' && /כפתור/.test(t)) { clear(); return quick() }

@@ -89,6 +89,9 @@ reply → they are added at once, a consent record is written, and the owner's r
 The *verified inbound email is the express consent* and the proof.
 
 ### 4c. Differentiator 2 — Two-button file auto-share
+> **Founder decision, 2026-12-29:** a file is **attached in advance to every mail**. Only a file too large to attach is delivered by a
+> private Google Drive share. This takes precedence over the button-first flow below; the request rules (DMARC, sender only, audit) still apply.
+
 The customer uploads a file inside the platform; the system auto-generates **two buttons** to
 put in a broadcast:
 - **Button A — Zoho WorkDrive public link** (for filtered-internet recipients).

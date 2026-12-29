@@ -32,8 +32,10 @@ export const upload = (db: Database, by: string, raw: string, bytes: Buffer, now
   await q("select pg_advisory_xact_lock(hashtext('ticket files'))")
   const [n] = await q("select count(*) filter (where at > $2)::int as hour, coalesce(sum(size), 0)::float8 as day from ticket_files where by = $1 and at > $3", [by, new Date(now.getTime() - 36e5), new Date(now.getTime() - 864e5)])
   if (n.hour >= ROOM.hour || n.day + bytes.length > ROOM.day) throw new Problem('צורפו הרבה קבצים. אפשר לנסות שוב מאוחר יותר', 429)
-  if ((await used(q, false)) + bytes.length > ROOM.mine) throw new Problem('אין כרגע מקום לקבצים. אפשר לשלוח את ההודעה בלי הקובץ', 413)
-  return { id: (await store(q, { by, name, bytes, stranger: false }, now))[0].id as string }
+  // Anyone can open a business, so whoever only has a new one shares the room of strangers.
+  const stranger = !(await q('select 1 from members m join tenants t on t.id = m.tenant_id where m.user_id = $1 and not (t.self and not t.trusted)', [by])).length
+  if ((await used(q, stranger)) + bytes.length > (stranger ? ROOM.strangers : ROOM.mine)) throw new Problem('אין כרגע מקום לקבצים. אפשר לשלוח את ההודעה בלי הקובץ', 413)
+  return { id: (await store(q, { by, name, bytes, stranger }, now))[0].id as string }
 })
 /** Pictures may be shown on the screen. Everything else is only ever downloaded, whatever it claims to be. */
 const SHOWN: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
@@ -61,13 +63,13 @@ export async function arrive(db: Database, domain: string, mime: Buffer, to: str
     if ((await q('select 1 from ticket_lines where id = $1', [id])).length) return true
     // An answer joins its ticket only when it comes from the person the ticket belongs to.
     const [was] = token ? await q('select id from tickets where id = $1 and email = $2', [token, m.from]) : []
-    const [u] = !proven ? [] : await q("select x.tenant_id from users u join members x on x.user_id = u.id where u.email = $1 order by (x.tenant_id = u.last_tenant) desc nulls last limit 1", [m.from])
+    const [u] = !proven ? [] : await q("select x.tenant_id, t.self and not t.trusted as young from users u join members x on x.user_id = u.id join tenants t on t.id = x.tenant_id where u.email = $1 order by (x.tenant_id = u.last_tenant) desc nulls last limit 1", [m.from])
     const [n] = await q('select count(*) filter (where not l.doubt)::int as all, count(*) filter (where l.doubt)::int as doubt, count(*) filter (where t.email = $2)::int as mine from ticket_lines l join tickets t on t.id = l.ticket_id where l.at > $1 and not l.ours', [new Date(now.getTime() - 36e5), m.from])
     // A flood of strangers never closes the way to our own customers, or to someone in the middle of a conversation.
-    if (n.mine >= LIMIT.sender || (!was && !u && (doubt ? n.doubt >= LIMIT.doubt : n.all >= LIMIT.all))) return false
+    if (n.mine >= LIMIT.sender || (!was && (!u || u.young) && (doubt ? n.doubt >= LIMIT.doubt : n.all >= LIMIT.all))) return false
     // What cannot be kept is at least named, so the person can be asked for it.
     if (m.files.length) await q("select pg_advisory_xact_lock(hashtext('ticket files'))")
-    const stranger = !u; let room = m.files.length && !spam ? (stranger ? ROOM.strangers : ROOM.mine) - (await used(q, stranger)) : 0
+    const stranger = !u || u.young; let room = m.files.length && !spam ? (stranger ? ROOM.strangers : ROOM.mine) - (await used(q, stranger)) : 0
     // One bad day must not take the room of the next ones.
     if (stranger && room > 0) room = Math.min(room, ROOM.strangersDay - Number((await q('select coalesce(sum(size), 0)::float8 as n from ticket_files where stranger and at > $1', [new Date(now.getTime() - 864e5)]))[0].n))
     const keep = m.files.filter((f) => { const ok = !!f.bytes.length && TICKET_FILE_KINDS.includes(kindOf(f.name)) && f.bytes.length <= room; if (ok) room -= f.bytes.length; return ok }), lost = m.files.filter((f) => !keep.includes(f))

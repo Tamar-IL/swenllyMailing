@@ -14,6 +14,7 @@ import { Corrections } from './screens/Corrections'
 import { Trash } from './screens/Trash'
 import { PickHost } from './shell/Pick'
 import { Account } from './screens/Account'
+import { Businesses } from './screens/Businesses'
 import { Campaigns } from './screens/Campaigns'
 import { Domain } from './screens/Domain'
 import { Files } from './screens/Files'
@@ -27,7 +28,7 @@ import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, tickets: Tickets, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, tickets: Tickets, businesses: Businesses, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()

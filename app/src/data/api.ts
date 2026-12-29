@@ -2,6 +2,7 @@
     opened from anywhere else, the app runs as a demo in the browser. */
 import type { Action } from './actions'
 import type { Block } from '../workspace/block'
+import type { BusinessChange, Businesses, NewBusiness, Offer } from './opening'
 import type { Ticket, TicketChange, TicketLine } from './tickets'
 import type { Account, Me, Team } from './roles'
 import type { Log } from './activity'
@@ -24,7 +25,7 @@ async function call<T>(path: string, body?: unknown | Blob, again = false): Prom
   return data
 }
 export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect' | 'trash' | 'names'> & { owner: string; me: Me; business: string }
-export type Entry = { stage: 'out' | 'second' | 'setup' | 'ready'; email?: string; google?: string; nonce?: string; ways?: Ways }
+export type Entry = { stage: 'out' | 'second' | 'setup' | 'open' | 'ready'; email?: string; /** Anyone may open a business. */ signup?: boolean; /** Ours, for the address of a new business. */ domain?: string; /** Businesses that invited this new person. */ invites?: { id: string; name: string }[]; google?: string; nonce?: string; ways?: Ways }
 export type Ways = { app: boolean; passkey: boolean }
 export type AccountChange = { do: 'name'; name: string } | { do: 'end' | 'dropPasskey'; id: string } | { do: 'others' | 'dropApp' | 'recovery' | 'unlinkGoogle' } | { do: 'switch' | 'join' | 'decline'; tenant: string }
 type Codes = { codes?: string[] }
@@ -56,6 +57,9 @@ export const api = {
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
+  handle: (is: string, near = false) => call<Offer>('/auth/handle?' + new URLSearchParams({ is, ...(near ? { near: '1' } : {}) })),
+  open: (b: NewBusiness | { join: string }) => call('/auth/open', b),
+  businesses: { read: () => call<Businesses>('/businesses'), change: (c: BusinessChange) => call('/businesses', c) },
   tickets: { read: () => call<Ticket[]>('/tickets'), lines: (id: string) => call<TicketLine[]>('/tickets?id=' + encodeURIComponent(id)), change: (c: TicketChange) => call('/tickets', c) },
   ticketFile: (name: string, b: Blob) => call<{ id: string }>('/ticket-files?name=' + encodeURIComponent(name), new Blob([b], { type: 'application/octet-stream' })),
   ticketFileUrl: (id: string) => `${API}/ticket-files?id=${encodeURIComponent(id)}`,

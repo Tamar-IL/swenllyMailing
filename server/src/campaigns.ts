@@ -7,6 +7,7 @@ import { clean } from '../../app/src/data/email.ts'
 import type { Action, CampaignAction } from '../../app/src/data/actions.ts'
 import type { Campaign, Results } from '../../app/src/data/types.ts'
 import type { Block, BlockType } from '../../app/src/workspace/block.ts'
+import { isPaused, room } from './opening.ts'
 import type { Database, Q, Row } from './db.ts'
 import { attach, Busy, doubt, enqueue, Refused, toOwner, Unready, Unsure, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
@@ -69,10 +70,11 @@ async function store(q: Q, d: Day, a: { id: string; title: string; content: Bloc
   const [n] = await q("select count(*)::int as n from campaigns where status <> 'sent'")
   if (n.n > OPEN) throw new Problem('יש יותר מדי דיוורים פתוחים. אפשר למחוק טיוטות או לבטל תזמונים')
 }
+const STOPPED = 'שליחת הדיוורים נעצרה. אפשר לכתוב לתמיכה כדי לחדש אותה'
 /** Starts a send: the content is closed and the recipients are written down, in one step. Returns false when the time or the audience does not allow it. */
 async function begin(q: Q, d: Day, id: string): Promise<boolean> {
   const [c] = await q("select audience from campaigns where id = $1 and status in ('draft', 'scheduled') for update", [id])
-  if (!c || slotError(d.now, d.now)) return false
+  if (!c || slotError(d.now, d.now) || (await isPaused(q, d.tenant))) return false
   const added = await q(`insert into deliveries (tenant_id, campaign_id, subscriber_id, email, next_at) select s.tenant_id, $2, s.id, s.email, $3 ${PEOPLE} returning 1`, [c.audience, id, d.now])
   if (!added.length) return false
   const [g] = await q('select name from groups where id = $1', [c.audience]), results: Results = { sent: added.length, out: 0, delivered: 0, bounced: 0, replies: 0, removed: 0, complaints: 0 }
@@ -83,6 +85,7 @@ const need = (rows: Row[]) => { if (!rows.length) throw new Problem(GONE, 409) }
 
 /** The owner's own steps. Returns what the log should remember. */
 export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
+  if ((a.do === 'plan' || a.do === 'send') && (await isPaused(q, d.tenant))) throw new Problem(STOPPED, 403)
   switch (a.do) {
     case 'plan': {
       const at = new Date(line(a.at, 40)), closed = Number.isNaN(at.getTime()) || at.getTime() > d.now.getTime() + 400 * 864e5 ? 'המועד לא תקין' : slotError(at, d.now)
@@ -161,7 +164,7 @@ const SAFE = 25 * 6e4, LIFE = 5 * 864e5 // longer than a festival next to Shabba
 /** Sends the next mails of every running campaign. Returns 'more' while there is work, 'rest' when the provider asks to wait. */
 export async function sendSome(db: Database, site: { domain: string; base: string }, send: Provider, clock: () => Date = () => new Date()): Promise<'more' | 'rest' | 'done'> {
   if (resumesAt(clock())) return 'done'
-  const running = await db.system((q) => q(`select c.tenant_id, c.id, c.at, c.audience, c.content, t.name, t.handle, coalesce(j.slug, '') as slug, coalesce(o.domain, $2) as domain from campaigns c join tenants t on t.id = c.tenant_id left join domains o on o.tenant_id = c.tenant_id and o.status = 'active' left join joins j on j.tenant_id = c.tenant_id and j.audience = c.audience where c.status = 'sending' and c.id = (
+  const running = await db.system((q) => q(`select c.tenant_id, c.id, c.at, c.audience, c.content, t.name, t.handle, coalesce(j.slug, '') as slug, coalesce(o.domain, $2) as domain from campaigns c join tenants t on t.id = c.tenant_id left join domains o on o.tenant_id = c.tenant_id and o.status = 'active' left join joins j on j.tenant_id = c.tenant_id and j.audience = c.audience where c.status = 'sending' and t.paused_at is null and c.id = (
     -- One campaign of each studio per round, so a studio with many cannot hold up the others: the oldest that has something to do.
     select x.id from campaigns x where x.tenant_id = c.tenant_id and x.status = 'sending' and (exists (select 1 from deliveries d where d.tenant_id = x.tenant_id and d.campaign_id = x.id and d.status in ('queued', 'sending') and d.next_at <= $1)
       or not exists (select 1 from deliveries d where d.tenant_id = x.tenant_id and d.campaign_id = x.id and d.status in ('queued', 'sending'))) order by x.at, x.id limit 1) order by c.at`, [clock(), site.domain]))
@@ -170,10 +173,14 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
     const now = clock()
     if (rest || resumesAt(now)) break // a day can close in the middle of a send
     const mine = [c.tenant_id, c.id]
-    if (now.getTime() - c.at.getTime() > LIFE) await db.system((q) => q("update deliveries set status = 'failed', error = 'too late' where tenant_id = $1 and campaign_id = $2 and status = 'queued'", mine))
+    // A new business sends a little more every day. What does not fit today waits, and may wait longer.
+    const left = await db.system((q) => room(q, c.tenant_id, now))
+    if (now.getTime() - c.at.getTime() > (left ? 3 * LIFE : LIFE)) await db.system((q) => q("update deliveries set status = 'failed', error = 'too late' where tenant_id = $1 and campaign_id = $2 and status = 'queued'", mine))
     // Every copy of a heavy mail is held in memory while it is sent, so fewer go out together.
-    const files = await db.system((q) => filesIn(q, c.tenant_id, c.content, c as { handle: string; domain: string })), heavy = attachedIn(c.content, files).reduce((n, f) => n + f.size, 0), batch = heavy ? Math.max(2, Math.min(BATCH, Math.floor(16e6 / heavy))) : BATCH
-    const rows = await db.system((q) => q(`with due as materialized (select subscriber_id as who, status as was from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending') and next_at <= $3 order by next_at, subscriber_id limit ${batch} for update skip locked)
+    const files = await db.system((q) => filesIn(q, c.tenant_id, c.content, c as { handle: string; domain: string })), heavy = attachedIn(c.content, files).reduce((n, f) => n + f.size, 0), full = left?.left === 0, batch = Math.min(left?.left || BATCH, heavy ? Math.max(2, Math.min(BATCH, Math.floor(16e6 / heavy))) : BATCH)
+    // Whoever was already tried may have it, and is asked about again whatever the limit is.
+    if (full) await db.system((q) => q("update deliveries set next_at = greatest(next_at, $3) where tenant_id = $1 and campaign_id = $2 and status = 'queued' and first_at is null", [...mine, new Date(now.getTime() + 15 * 6e4)]))
+    const rows = await db.system((q) => q(`with due as materialized (select subscriber_id as who, status as was from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending') and next_at <= $3${full ? ' and first_at is not null' : ''} order by next_at, subscriber_id limit ${batch} for update skip locked)
       update deliveries set status = 'sending', tries = tries + 1, next_at = $4, first_at = coalesce(first_at, $3), unsure = unsure or was = 'sending' from due where tenant_id = $1 and campaign_id = $2 and subscriber_id = who returning subscriber_id, key, tries, first_at, unsure`, [...mine, now, new Date(now.getTime() + LEASE)]))
     if (rows.length) {
       // Read at the last moment: someone who left a second ago gets nothing (AC-S4).
@@ -230,7 +237,7 @@ export async function report(db: Database, e: Report, now: Date): Promise<string
       sent_at = coalesce(sent_at, $4), spam_at = case when $3 = 'spam' then coalesce(spam_at, $4) else spam_at end, left_at = case when $3 = 'left' then coalesce(left_at, $4) else left_at end where key = $1 and email = $2 returning tenant_id, subscriber_id, campaign_id`, [uuid, email, e.kind, now, e.id]) : []
     if (d) { await q('update campaigns set dirty = true where tenant_id = $1 and id = $2', [d.tenant_id, d.campaign_id]); return d }
     // An answer to a ticket that came back did not arrive.
-    if (e.kind === 'bounce' && e.id) await q("update outbox set status = 'failed', error = 'bounced' where provider_id = $1 and mail->>'to' = $2 and kind = 'ticket' and status = 'sent'", [e.id, email])
+    if (e.kind === 'bounce' && e.id) await q("update outbox set status = 'failed', error = 'bounced' where provider_id = $1 and mail->>'to' = $2 and kind in ('ticket', 'login') and status = 'sent'", [e.id, email])
     return (await q("select tenant_id, subscriber_id from outbox where provider_id = $1 and mail->>'to' = $2 and subscriber_id is not null", [e.id, email]))[0]
   })
   if (!m || ['accepted', 'delivered', 'soft'].includes(e.kind)) return

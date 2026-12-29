@@ -27,6 +27,8 @@ import { store as keep, picture } from './media.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
 import type { Guard } from './rest.ts'
+import * as opening from './opening.ts'
+import type { Q } from './db.ts'
 import { askSupport } from './support.ts'
 import { arrive, changeTicket, isDesk, ticketFile, ticketLines, tickets, upload as takeFile, waiting } from './tickets.ts'
 
@@ -108,27 +110,38 @@ export function serve(deps: Deps, config: Config) {
   const cookie = (v: string, age: number, name = 'laiby') => `${name}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`
 
   /** The address of the visitor. Behind a proxy it is read from the end of the list, because the visitor can write the beginning. */
-  const visitor = (req: IncomingMessage) => (config.proxies ? String(req.headers['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).at(-config.proxies) : '') || String(req.socket.remoteAddress)
+  const visitor = (req: IncomingMessage) => opening.place((config.proxies ? String(req.headers['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).at(-config.proxies) : '') || String(req.socket.remoteAddress))
   /** Returns the secret this browser must hold for the code to work. The answer never tells whether the address has an account. */
   async function start(raw: string, ip: string) {
-    const email = clean(raw).slice(0, 254), browser = randomBytes(32).toString('base64url')
+    const email = clean(raw).slice(0, 254), browser = randomBytes(32).toString('base64url'), real = email === config.founder || (await opening.takesMail(deps.resolver, email))
     await db.system(async (q) => {
       const t0 = now(), since = (h: number) => new Date(t0.getTime() - h * 36e5)
-      if (!(await account.known(q, email, t0))) return
+      const stranger = !(await account.known(q, email, t0))
+      if (stranger) {
+        if (!real || !(await opening.mayOpen(q, email, config.founder))) return
+        // Anyone may ask for a code to any address, so what goes to people we do not know is counted apart. Many people can share one address of a filter.
+        const [s] = await q('select count(*) filter (where email = $1 and ip = $2)::int as mine, count(*) filter (where email = $1)::int as same, count(*) filter (where ip = $2 and created_at > $3)::int as here, count(*)::int as all from login_codes where stranger and created_at > $4', [email, sha(ip), since(1), since(24)])
+        // Mail to addresses that do not exist harms the name of everyone who sends from here.
+        const [back] = await q("select count(*)::int as n from outbox where kind = 'login' and error = 'bounced' and created_at > $1", [since(24)])
+        if (s.all >= 400 || back.n >= 25) { alarm('sign-up', new Error('no more codes to new people today')); return }
+        if (s.mine >= 5 || s.same >= 10 || s.here >= 20) return
+      }
       const [n] = await q('select count(*) filter (where created_at > $2)::int as hour, count(*) filter (where created_at > $2 and ip = $3)::int as here, count(*)::int as day from login_codes where email = $1 and created_at > $4', [email, since(1), sha(ip), since(24)])
       if (n.hour >= 20 || n.here >= 5 || n.day >= 60) return
       const code = String(randomInt(1e8)).padStart(8, '0'), shown = `${code.slice(0, 4)} ${code.slice(4)}`
-      await q('insert into login_codes (browser, email, ip, hash, created_at, expires_at) values ($1, $2, $3, $4, $5, $6)', [sha(browser), email, sha(ip), sha(email + code), t0, new Date(t0.getTime() + 6e5)])
+      await q('insert into login_codes (browser, email, ip, hash, created_at, expires_at, stranger) values ($1, $2, $3, $4, $5, $6, $7)', [sha(browser), email, sha(ip), sha(email + code), t0, new Date(t0.getTime() + 6e5), stranger])
       await enqueue(q, null, 'login', toOwner({ name: 'Laiby', email: `laiby@${domain}` }, email, `${shown} הוא קוד הכניסה ל־Laiby`, `קוד הכניסה: ${shown}\n\nהקוד תקף לעשר דקות, ורק בדפדפן שבו ביקשו אותו. אם לא ביקשת להיכנס, אפשר להתעלם מהמייל הזה.`), t0)
     })
     config.kick?.()
     return browser
   }
+  /** Signs a proven address in. Whoever has no business yet gets a place to open one instead. */
+  const letIn = async (q: Q, p: { email: string; name?: string; google?: string }, enter: () => Promise<string>): Promise<string[]> => ((await opening.isNew(q, p.email, config.founder, now())) ? [cookie(await opening.give(q, p, now()), 3600, 'laiby_open')] : [cookie(await enter(), account.LIFE / 1000)])
   async function verify(req: IncomingMessage, email: string, code: string) {
     const browser = /(?:^|; )laiby_code=([\w-]{40,60})/.exec(req.headers.cookie ?? '')?.[1] ?? ''
     const [c] = await db.system((q) => q('update login_codes set tries = tries + 1 where browser = $1 and email = $2 and tries < 5 and expires_at > $3 returning hash', [sha(browser), email, now()]))
     if (!c || !same(c.hash, sha(email + code))) throw new Problem('הקוד שגוי או שתוקפו פג', 401)
-    return db.system(async (q) => { await q('update login_codes set expires_at = $2 where browser = $1', [sha(browser), new Date(0)]); return account.enter(q, site, email, visit(req, 'code'), now()) })
+    return db.system(async (q) => { await q('update login_codes set expires_at = $2 where browser = $1', [sha(browser), new Date(0)]); return letIn(q, { email }, () => account.enter(q, site, email, visit(req, 'code'), now())) })
   }
   const visit = (req: IncomingMessage, how: 'code' | 'google'): account.Visit => ({ agent: String(req.headers['user-agent'] ?? ''), browser: crumb(req, 'laiby_known') ?? '', how })
   /** The question Google signs its answer to. It is bound to a cookie of this browser, so an answer made elsewhere is worth nothing. */
@@ -142,7 +155,15 @@ export function serve(deps: Deps, config: Config) {
       if (!config.google) throw new Problem('כניסה עם Google עוד לא נפתחה כאן', 503)
       const p = await config.google.read(word(input.credential), nonce(req), t); if (!p) throw new Problem('הכניסה עם Google לא הושלמה. אפשר לנסות שוב', 401)
       if (input.link === true) { const w = await who(req); await db.system((q) => account.linkGoogle(q, site, w, p, t)); return { ok: true } }
-      const s = await db.system((q) => account.enterWithGoogle(q, site, p, visit(req, 'google'), t)); res.setHeader('set-cookie', [cookie(s, account.LIFE / 1000), cookie('', 0, 'laiby_ask')]); return { ok: true }
+      const marks = await db.system(async (q) => {
+        const enter = () => account.enterWithGoogle(q, site, p, visit(req, 'google'), t), [linked] = await q('select email from users where google_sub = $1', [p.sub]), email = (linked?.email as string) ?? (p.sure ? p.email : '')
+        return email ? letIn(q, { email, name: p.name, google: p.sub }, enter) : [cookie(await enter(), account.LIFE / 1000)]
+      })
+      res.setHeader('set-cookie', [...marks, cookie('', 0, 'laiby_ask')]); return { ok: true }
+    }
+    if (route === '/auth/open') {
+      const pass = crumb(req, 'laiby_open'), s = typeof input.join === 'string' ? await opening.accept(db, site, pass, input.join, visit(req, 'code'), t) : await opening.open(db, site, pass, input, visit(req, 'code'), config.founder, visitor(req), t)
+      res.setHeader('set-cookie', [cookie(s, account.LIFE / 1000), cookie('', 0, 'laiby_open')]); return { ok: true }
     }
     const w = await someone(req), agent = String(req.headers['user-agent'] ?? '')
     switch (route) {
@@ -198,15 +219,15 @@ export function serve(deps: Deps, config: Config) {
         const r = await db.tenant(tenant, (q) => storeFile(q, tenant, { id: about.get('id') ?? '', name: about.get('name') ?? '', bytes }, now(), by, files)); changed(tenant); return reply(req, res, 200, r)
       }
       const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}') ?? {}
-      if (['/auth/start', '/auth/verify', '/auth/google', '/auth/second'].includes(route)) {
+      if (['/auth/start', '/auth/verify', '/auth/google', '/auth/second', '/auth/open'].includes(route)) {
         const ip = visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 })
         if (k.n > 40) throw new Problem('יותר מדי ניסיונות. אפשר לנסות שוב בעוד דקה', 429)
         // A code would arrive after it expired. The answer is the same for every address.
         if (route === '/auth/start' && config.may && !(await config.may(now()))) throw new Problem('בשבת ובחג לא נשלחים מיילים, וגם לא קוד כניסה. אפשר להיכנס אחר כך', 503)
         if (route === '/auth/start') { res.setHeader('set-cookie', cookie(await start(word(input.email), ip), 900, 'laiby_code')); return reply(req, res, 200, { ok: true }) }
-        if (route === '/auth/verify') { signed(res, await verify(req, clean(word(input.email)), word(input.code))); return reply(req, res, 200, { ok: true }) }
+        if (route === '/auth/verify') { res.setHeader('set-cookie', await verify(req, clean(word(input.email)), word(input.code))); return reply(req, res, 200, { ok: true }) }
       }
-      if (route === '/auth/leave') { const t = token(req); if (t) await db.system((q) => q('delete from sessions where hash = $1', [sha(t)])); if (t) hang((w) => w.hash === sha(t)); res.setHeader('set-cookie', cookie('', 0)); return reply(req, res, 200, { ok: true }) }
+      if (route === '/auth/leave') { const t = token(req); if (t) await db.system((q) => q('delete from sessions where hash = $1', [sha(t)])); if (t) hang((w) => w.hash === sha(t)); await opening.forget(db, crumb(req, 'laiby_open')); res.setHeader('set-cookie', [cookie('', 0), cookie('', 0, 'laiby_open')]); return reply(req, res, 200, { ok: true }) }
       if (route.startsWith('/auth/')) { const r = await person(req, res, route, input); return reply(req, res, 200, r) }
       if (route === '/team') { const w = await who(req), ids = await changeTeam(site, w, input, now()); if (ids.length) shut(w.tenant, ids); changed(w.tenant); return reply(req, res, 200, { ok: true }) }
       if (route === '/domain') {
@@ -223,6 +244,7 @@ export function serve(deps: Deps, config: Config) {
         const ticket = randomBytes(24).toString('base64url'); permits.forEach((p, k) => { if (p.until < Date.now()) permits.delete(k) }); permits.set(ticket, { hash: w.hash, until: Date.now() + 12e4 }); return reply(req, res, 200, { ticket })
       }
       if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
+      if (route === '/businesses') { const t = await opening.changeBusiness(db, await who(req), config.founder, domain, input, now()); if (t) changed(t); return reply(req, res, 200, { ok: true }) }
       if (route === '/tickets') { await changeTicket(db, await who(req), config.founder, domain, input, now()); config.kick?.(); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email } }, input, now())); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email } = await who(req, need); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
@@ -232,8 +254,14 @@ export function serve(deps: Deps, config: Config) {
         if (!crumb(req, 'laiby_known')) marks.push(cookie(randomBytes(32).toString('base64url'), 400 * 86400, 'laiby_known'))
         let ask = google ? nonce(req) : ''; if (google && !ask) { const c = randomBytes(32).toString('base64url'); marks.push(cookie(c, 86400, 'laiby_ask')); ask = sha('google ' + c) }
         if (marks.length) res.setHeader('set-cookie', marks)
-        return reply(req, res, 200, { stage: w?.stage ?? 'out', ...(w ? { email: w.email } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
+        const o = w ? undefined : await opening.openingOf(db, crumb(req, 'laiby_open'), now())
+        return reply(req, res, 200, { stage: w?.stage ?? (o ? 'open' : 'out'), ...(w || o ? { email: (w ?? o)!.email } : { signup: await db.system(opening.signupOpen) }), ...(o ? { domain, invites: o.invites } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
       }
+      if (route === '/auth/handle') {
+        const ip = 'h ' + visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 }); if (k.n > 60) throw new Problem('יותר מדי ניסיונות. אפשר לנסות שוב בעוד דקה', 429)
+        const ask = new URL(req.url!, 'http://x').searchParams; return reply(req, res, 200, await opening.offer(db, crumb(req, 'laiby_open'), ask.get('is') ?? '', ask.has('near'), now()))
+      }
+      if (route === '/businesses') return reply(req, res, 200, await opening.businesses(db, await who(req), config.founder, now()))
       if (route === '/account') return reply(req, res, 200, await account.account(site, await who(req), now()))
       if (route === '/team') return reply(req, res, 200, await team(site, await who(req)))
       if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.trash].flatMap((x: Made) => [x.by, x.edited?.by]))
@@ -314,5 +342,5 @@ export function serve(deps: Deps, config: Config) {
   })
   server.requestTimeout = 60_000
   server.on('close', () => clearInterval(beat))
-  return { server, listener, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
+  return { server, listener, asked, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
 }

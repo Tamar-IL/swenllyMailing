@@ -10,6 +10,7 @@ import { pulse, report, startMonitor, stopMonitor, tunnel } from './monitor.ts'
 import { serve } from './http.ts'
 import { tidy } from './inbound.ts'
 import { brevo, printer } from './mail.ts'
+import { watch } from './opening.ts'
 import { guard, letters as post } from './rest.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
@@ -36,7 +37,8 @@ const mailing = job('campaigns', async () => {
     for (const t of await startDue(db, domain, new Date())) { web.tell(t, 'change'); letters() }
     const state = Date.now() < quietUntil ? 'done' : await sendSome(db, { domain, base }, send)
     if (state === 'rest') { quietUntil = Date.now() + 6e4; console.error('campaigns: the mail provider asked to wait; trying again in a minute') }
-    for (const c of await tally(db)) web.counted(c)
+    const counts = await tally(db); for (const c of counts) web.counted(c)
+    for (const t of new Set(counts.map((c) => c.tenant))) if (await watch(db, domain, t, new Date())) { web.tell(t, 'change'); web.asked(); letters() }
     life.ok('campaigns') // a long send is work, not silence
     if (state !== 'more' || closing) return
   }

@@ -86,6 +86,8 @@ Brevo (sending) with Mailgun (receiving) still works: leave the `AMAZON_…` lin
 
 ## 4. Open a studio
 
+Sign in at `https://laiby.app` with `FOUNDER_EMAIL`: with no business yet, the screen asks for a name and an address. Sign-up for everyone else is off until it is turned on in the screen "עסקים". The command does the same for someone else:
+
 ```bash
 docker compose exec laiby-web node src/tenant.ts "סטודיו אגוז" egoz owner@example.com
 ```

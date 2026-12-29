@@ -3,6 +3,7 @@ import type { Block } from '../workspace/model'
 import type { OwnDomain } from './domain'
 import type { FileRequest, SharedFile } from './files'
 import type { Join } from './join'
+import type { Pause } from './opening'
 import type { Trashed } from './trash'
 
 /** Who added a record, and who changed it last. Ids; `Db.names` says whose. */
@@ -20,7 +21,7 @@ export type Subscriber = {
 } & Made
 export type Group = { id: string; name: string; join: Join } & Made
 /** `handle` is the studio's own part of every join address. `join` is the reply to its main address. */
-export type Studio = { name: string; handle: string; domain: string; join: Join; /** Our own domain, which always works, and the studio's, when there is one. */ home?: string; own?: OwnDomain; /** The signed-in owner's address. */ owner?: string }
+export type Studio = { name: string; handle: string; domain: string; join: Join; /** Our own domain, which always works, and the studio's, when there is one. */ home?: string; own?: OwnDomain; /** The signed-in owner's address. */ owner?: string; /** What a new business may still send today. */ room?: { day: number; left: number }; /** Why mail to many was stopped. */ paused?: Pause }
 /** A mail to a join address that did not add anyone, because the sender could not be verified. The owner decides. */
 export type Held = { id: string; email: string; name: string; group: string; at: string; text: string; reason: string }
 export type Results = { sent: number; delivered: number; bounced: number; replies: number; removed: number; complaints: number; /** With a server: how many left already. Reports of delivery follow. */ out?: number }

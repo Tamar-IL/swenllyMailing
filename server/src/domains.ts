@@ -1,5 +1,6 @@
 /** A studio's own domain. Nobody can connect a domain that is not theirs, no mail leaves from one that is not verified,
     and when a domain stops working the studio goes back to ours without anyone touching anything. */
+import { isYoung } from './opening.ts'
 import { randomBytes } from 'node:crypto'
 import { promises as dns } from 'node:dns'
 import { besideOf, cleanDomain, domainError, type Line, type OwnDomain } from '../../app/src/data/domain.ts'
@@ -51,11 +52,13 @@ export async function connect(site: Site, tenant: string, raw: unknown, now: Dat
   if (was?.domain === domain) return
   if (was && was.status !== 'waiting') throw new Problem(`קודם צריך לנתק את ${was.domain}`)
   if (await taken(site, tenant, domain)) throw new Problem(TAKEN)
+  // New businesses share a small count: each try takes a place in our account at the mail service.
+  if ((await site.db.system(async (q) => ((await isYoung(q, tenant)) ? (await q("select count(*)::int as n from audit a join tenants t on t.id = a.tenant_id where a.action = 'domain.connect' and a.at > $1 and t.self and not t.trusted", [new Date(now.getTime() - 864e5)]))[0].n : 0))) >= 100) throw new Problem('חוברו היום הרבה דומיינים. אפשר לנסות שוב מחר', 429)
   // Every try opens the domain at two services, so tries are counted before anything is asked of them.
   await site.db.tenant(tenant, async (q) => {
     await q('select pg_advisory_xact_lock(hashtext($1))', ['domain ' + tenant])
     const [n] = await q("select count(*)::int as n from audit where action = 'domain.connect' and at > $1", [new Date(now.getTime() - 864e5)])
-    if (n.n >= TRIES) throw new Problem('נעשו הרבה ניסיונות היום. אפשר לנסות שוב מחר', 429)
+    if (n.n >= ((await isYoung(q, tenant)) ? 3 : TRIES)) throw new Problem('נעשו הרבה ניסיונות היום. אפשר לנסות שוב מחר', 429)
     await log(q, tenant, site.by ?? 'owner', 'domain.connect', { domain }, now)
   })
   let mx: { exchange: string }[]

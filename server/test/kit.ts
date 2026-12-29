@@ -13,6 +13,7 @@ export const DOMAIN = 'laiby.example'
 export const resolver = async (name: string, type: string) => {
   if (type === 'TXT' && name.startsWith('k1._domainkey.')) return [[KEY]]
   if (type === 'TXT' && /^_dmarc\.[^.]+\./.test(name) && !name.includes('nodmarc')) return [['v=DMARC1; p=none']]
+  if (type === 'MX' && name === 'post.example') return [{ priority: 1, exchange: 'mx.' + name }]
   throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' })
 }
 let count = 0
@@ -27,7 +28,7 @@ export async function letter(o: { from?: string; name?: string; to?: string; sub
 let shared: ReturnType<typeof openDatabase> | undefined
 export async function setup() {
   const db = { ...(await (shared ??= openDatabase(process.env.TEST_DATABASE_URL))), close: async () => {} }
-  await db.system((q) => q('truncate tenants, users, login_codes, outbox cascade'))
+  await db.system((q) => q('truncate tenants, users, login_codes, outbox, openings, switches cascade'))
   const tenant = await db.system((q) => createStudio(q, { name: 'סטודיו אגוז', handle: 'egoz', owner: 'owner@studio.example' }))
   const sent: Mail[] = [], provider = async (m: Mail) => { sent.push(m); return 'p' + sent.length }
   return { db, tenant, sent, provider, deps: { db, domain: DOMAIN, resolver } }

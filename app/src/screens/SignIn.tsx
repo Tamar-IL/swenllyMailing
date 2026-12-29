@@ -6,6 +6,7 @@ import { load, useData } from '../data/db'
 import { GoogleButton } from '../shell/Google'
 import { Prove, Setup, useAttempt } from '../shell/Second'
 import { Button, Field, Logo } from '../ui'
+import { Opening } from './Opening'
 import { OverlayHost } from '../ui/overlay'
 
 export function SignIn() {
@@ -18,7 +19,7 @@ export function SignIn() {
     <main className="signIn">
       <div className="door">
         <Logo />
-        {at.stage === 'out' ? <Enter at={at} done={look} /> : <>
+        {at.stage === 'out' ? <Enter at={at} done={look} /> : at.stage === 'open' ? <Opening at={at} done={look} /> : <>
           <div><h1>{at.stage === 'second' ? 'עוד צעד אחד' : 'הגנה על החשבון'}</h1><p>{at.stage === 'second' ? <>נכנסים בתור <bdi dir="ltr">{at.email}</bdi></> : 'מי שמנהלים או שולחים לנמענים מאשרים כל כניסה בדרך נוספת. בוחרים פעם אחת.'}</p></div>
           {at.stage === 'second' ? <Prove ways={at.ways ?? { app: true, passkey: false }} done={look} /> : <Setup done={look} />}
           <Button cls="link start" onClick={() => void api.leave().finally(look)}>כניסה עם חשבון אחר</Button>
@@ -39,7 +40,7 @@ function Enter({ at, done }: { at: Entry; done: () => Promise<void> }) {
     void a.run(async () => { await api.start(email); setSent(true) })
   }
   return <>
-    <div><h1>{sent ? 'שלחנו לך קוד' : 'כניסה'}</h1><p>{sent ? <>הקוד נשלח אל <bdi dir="ltr">{email}</bdi>, ותקף לעשר דקות.</> : 'בלי סיסמה לזכור.'}</p></div>
+    <div><h1>{sent ? 'שלחנו לך קוד' : 'כניסה'}</h1><p>{sent ? <>הקוד נשלח אל <bdi dir="ltr">{email}</bdi>, ותקף לעשר דקות.</> : at.signup ? 'בלי סיסמה לזכור. גם עסק חדש פותחים כאן, באותה דרך.' : 'בלי סיסמה לזכור.'}</p></div>
     {!sent && at.google && <GoogleButton client={at.google} nonce={at.nonce!} tap done={() => void done()} fail={a.fail} />}
     <form onSubmit={(e) => { e.preventDefault(); if (!a.busy) go() }}>
       {sent

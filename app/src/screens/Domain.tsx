@@ -10,6 +10,7 @@ import type { Db } from '../data/types'
 import { Button, confirmDialog, copyString, Field, Fold, IconButton, LaibyNote, Progress, SkeletonRows, Status, toast } from '../ui'
 import { Records } from '../ui/records'
 import { ListFrame, LoadError } from './frame'
+import { ownDomain } from './Opening'
 
 const open = (url: string) => window.open(url, '_blank', 'noopener')
 function useStep() {
@@ -33,7 +34,7 @@ export function Domain() {
 }
 
 function Begin({ db }: { db: Db }) {
-  const [d, setD] = useState(''), step = useStep(), beside = besideOf(cleanDomain(d)), closed = connected && !db.canConnect
+  const [d, setD] = useState(ownDomain), step = useStep(), beside = besideOf(cleanDomain(d)), closed = connected && !db.canConnect
   return (
     <div className="duo">
       <section>

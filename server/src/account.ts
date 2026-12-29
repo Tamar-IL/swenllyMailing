@@ -50,9 +50,9 @@ async function join(q: Q, user: string, email: string, invited: Row[], now: Date
 }
 /** Opens a session for whoever proved this address. Holding the mailbox is the proof. The first invitation is accepted by signing in;
     someone who already belongs somewhere is asked first, because a second business changes what they must do and who can help them. */
-export async function enter(q: Q, site: Pick<Site, 'domain'>, email: string, visit: Visit, now: Date, name = ''): Promise<string> {
+export async function enter(q: Q, site: Pick<Site, 'domain'>, email: string, visit: Visit, now: Date, name = '', /** Of several invitations, the one that was chosen. */ only?: string): Promise<string> {
   let [u] = await q('select id, name, last_tenant from users where email = $1 for update', [email])
-  const invited = await waiting(q, email, now)
+  const invited = (await waiting(q, email, now)).filter((i) => !only || i.tenant_id === only)
   if (!u && invited.length) [u] = await q('insert into users (email, name, created_at, updated_at) values ($1, $2, $3, $3) returning id, name, last_tenant', [email, name, now])
   if (!u) throw new Problem('אין חשבון לכתובת הזאת. אפשר לבקש הזמנה ממי שמנהלים את הצוות', 401)
   if (!u.name && name) await q('update users set name = $2, updated_at = $3 where id = $1', [u.id, name, now])

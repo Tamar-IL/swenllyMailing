@@ -640,3 +640,16 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .tickets .cMail { grid-area: 2 / 1; align-self: start; font-size: var(--text-13); }
   .tickets .cDate { grid-area: 2 / 2; align-self: start; font-size: var(--text-12); }
 }
+.ownPick { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: var(--text-14); }
+.ownPick legend { margin-bottom: 8px; font-size: var(--text-13); color: var(--text-muted); }
+.ownPick .field { margin-top: 4px; }
+.promise { display: grid; gap: 6px; font-size: var(--text-14); }
+.signupRow { display: grid; gap: 4px; margin: 8px 0 14px; padding: 12px 0; border-block: 1px solid var(--line-soft); }
+.signupRow small { color: var(--text-muted); }
+.businesses .tr { grid-template-columns: minmax(0, 1fr) 80px 110px 130px; min-height: 54px; }
+.businesses .cName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container page (max-width: 620px) {
+  .businesses .tr { grid-template-columns: minmax(0, 1fr) 60px 120px; }
+  .businesses .cSent { display: none; }
+}
+.offers { display: grid; gap: 10px; justify-items: start; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); font-size: var(--text-14); }

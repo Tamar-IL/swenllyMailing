@@ -49,3 +49,7 @@ Next: Google client ID, Sentry DSN in the server's settings; then group 3.
 **2026-12-29: Tickets.** Founder's decision: no support mail in their own mailbox. `SUPPORT_EMAIL` is gone, and `FOUNDER_EMAIL` is now required. Questions from the app and mail to `support@` wait on the screen "פניות לתמיכה", and are answered there.
 Files and Loom links go both ways: from the app, by mail, and with an answer.
 Open: a Loom link may be blocked for the person who gets it on a filtered connection; there is no notice outside Laiby that a ticket waits, only the number in the menu.
+
+**2026-12-29: Anyone can open a business.** Founder's decision. After a code or Google, a new person gives a name, sees their address and whether it is free, and may name a domain they already have; it then waits on the screen "דומיין". Off until the founder turns it on in the new screen "עסקים", where businesses are also stopped, resumed and trusted. New businesses start with limits, and any business whose mail comes back or is marked as spam is stopped automatically (`server/README.md`).
+Checked: server tests on PGlite and PostgreSQL 16, upgrade of an existing database, browser QA, six end-to-end runs, a security review whose must-fix findings were closed and tested. Not checked: the fixes were not reviewed a second time; live mail; a real filter.
+Open before marketing: terms of use and a privacy policy, written with a lawyer.

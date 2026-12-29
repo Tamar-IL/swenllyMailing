@@ -2,7 +2,9 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppShell, DemoBadge, Divider, MenuButton } from '../shell/AppShell'
 import { connected } from '../data/api'
-import { me, resetDemo } from '../data/db'
+import { db, me, resetDemo } from '../data/db'
+import { when } from '../data/calendar'
+import type { Made } from '../data/types'
 import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
 import { dialogOpen, popOpen } from '../ui/overlay'
 import { shell, type SPLIT } from '../workspace/store'
@@ -46,6 +48,18 @@ export { closeDialog }
 /** Panel header: back on small screens, close on large ones. */
 export function PanelHead({ title, meta, children, onClose }: { title: ReactNode; meta?: ReactNode; children?: ReactNode; onClose: () => void }) {
   return <header><div className="row"><IconButton icon="back" label="חזרה לרשימה" cls="mini" onClick={onClose} /><div className="caption8"><b>{title}</b>{meta}</div></div><div className="row act">{children}<IconButton icon="x" label="סגירת הפרטים" cls="wide" onClick={onClose} /></div></header>
+}
+/** Who added this, and who changed it last. Says nothing when nobody is known, as for people who joined by mail. */
+export function MadeBy({ of }: { of: Made }) {
+  const names = db().names ?? {}, by = of.by && names[of.by], last = of.edited, who = last?.by && names[last.by]
+  if (!by && !last) return null
+  return <p className="madeBy">{by && <span>הוספה: {by}</span>}{last && <span>עדכון אחרון: {when(last.at, true)}{who && `, ${who}`}</span>}</p>
+}
+/** Asks for more rows a little before the end of the list is reached. */
+export function More({ onSeen }: { onSeen: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => { const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) onSeen() }, { rootMargin: '500px' }); o.observe(ref.current!); return () => o.disconnect() }, [])
+  return <div ref={ref} style={{ height: 1 }} />
 }
 export const LoadError = ({ retry }: { retry: () => void }) => <StateMessage icon="alert" title="הרשימה לא נטענה" action={<Button cls="line" icon="repeat" onClick={retry}>ניסיון נוסף</Button>}>הנתונים שלך לא השתנו. אפשר לנסות שוב.</StateMessage>
 

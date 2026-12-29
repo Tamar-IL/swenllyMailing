@@ -134,6 +134,7 @@ Mail-specific tools (block toolbar, insertion, inspector, version history) live 
 | What undo does | Reverses only its own change, on the records it touched. It never pulls back a send that started or anything that happened since |
 | Scheduling or sending | Freezes the content and the audience. Later edits wait for "עדכון הדיוור". Status, calendar, audience and the unsubscribe line are checked again at the click and when the time comes |
 | Dates and times | Always Israel time, through `data/calendar.ts` |
+| Deletion that the trash keeps | No question. A toast with "ביטול", then 30 days in "סל מחזור" |
 | Permanent or outward change | `confirmDialog`; the button names the action ("מחיקת הטיוטה"), never "אישור" |
 | Secondary actions | On row hover, on focus and in "⋯". Always visible on touch |
 | Selecting rows | Checkbox, Shift for a range. The bulk bar takes the place of the filters |

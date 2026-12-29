@@ -581,3 +581,39 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .shared .cDots { grid-area: 1 / 3 / 3 / 4; }
   .shared .cDate { display: none; }
 }
+
+/* Who added a record and who changed it: the last and quietest line of a panel */
+.madeBy { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 26px 0 0; padding-top: 14px; border-top: 1px solid var(--line-soft); font-size: var(--text-12); color: var(--text-subtle); }
+
+/* The activity log and the trash */
+.logList { list-style: none; margin: 0; padding: 0; }
+.logList li { display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.logList p { margin: 0; font-size: var(--text-14); overflow-wrap: anywhere; }
+.logList .link { padding: 0; font-size: inherit; text-align: start; }
+.logList div > small { display: block; margin-top: 1px; font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+.logList time { flex: none; width: 42px; font-size: var(--text-13); color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: end; }
+.logWho { flex: 0 1 auto; max-width: 150px; font-size: var(--text-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logMark { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--fill-soft); color: var(--text-icon); }
+.logMark svg { width: var(--icon-s); height: var(--icon-s); }
+.bin .tr { grid-template-columns: minmax(0, 1.8fr) 92px minmax(0, .8fr) 92px 122px; min-height: 62px; cursor: default; }
+.bin .tr.head { min-height: 38px; }
+.bin .cName { display: flex; align-items: center; gap: 12px; }
+.bin .cName > span:last-child { min-width: 0; }
+.bin .cName b, .bin .cName small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.bin .cName small { font-size: var(--text-12); }
+.bin .cLeft { font-size: var(--text-13); color: var(--text-muted); }
+.bin .cBack { display: flex; align-items: center; justify-content: flex-start; gap: 4px; overflow: visible; }
+.bin .cBack .dots { opacity: 1; }
+.bin + .link { margin-top: 16px; }
+.fixList li { align-items: flex-start; padding: 16px 0; }
+.fixList p { margin: 0 0 3px; font-size: var(--text-14); white-space: pre-wrap; overflow-wrap: anywhere; }
+@container page (max-width: 700px) {
+  .bin .tr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding-block: 9px; }
+  .bin .head, .bin .cDate, .bin .cMail { display: none; }
+  .bin .cName { grid-row: 1 / 3; }
+  .bin .cLeft { grid-column: 2; font-size: var(--text-12); text-align: end; }
+  .bin .cBack { grid-column: 2; min-width: 98px; }
+  .logList li { flex-wrap: wrap; gap: 0 12px; }
+  .logList li > .grow { flex: 1 1 calc(100% - 100px); }
+  .logWho { order: 4; flex: 1 0 100%; max-width: none; padding-inline-start: 44px; font-size: var(--text-12); }
+}

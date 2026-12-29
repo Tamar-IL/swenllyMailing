@@ -9,6 +9,10 @@ import { Button, StateMessage } from './ui'
 import { OverlayHost, dialogOpen, toast, toastOpen } from './ui/overlay'
 import { finder } from './workspace/dialogs'
 import { Workspace } from './workspace/Workspace'
+import { Activity } from './screens/Activity'
+import { Corrections } from './screens/Corrections'
+import { Trash } from './screens/Trash'
+import { PickHost } from './shell/Pick'
 import { Account } from './screens/Account'
 import { Campaigns } from './screens/Campaigns'
 import { Domain } from './screens/Domain'
@@ -22,7 +26,7 @@ import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()
@@ -41,5 +45,5 @@ export function App() {
   const Screen = SCREENS[path] ?? Workspace
   // A direct link to a screen this person has no part in says so, in place of a page where nothing works.
   if (status === 'ready' && ((path === 'import' && !can('import')) || (path === 'domain' && !can('domain')))) return <><ListFrame title={path === 'import' ? 'ייבוא רשימה' : 'דומיין'}><StateMessage icon="lock" title="המסך הזה לא פתוח לך" action={<Button cls="line" onClick={() => navigate('home')}>לסקירה</Button>}>אפשר לבקש הרשאה ממי שבניהול מלא.</StateMessage></ListFrame><OverlayHost /></>
-  return <><Screen /><OverlayHost /></>
+  return <><Screen /><PickHost /><OverlayHost /></>
 }

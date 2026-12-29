@@ -30,6 +30,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database |
 | `GOOGLE_CLIENT_ID` | Optional. Opens "Sign in with Google" and One Tap |
 | `SENTRY_DSN` | Optional. Errors of the server and the screens, and a sign of life from every job |
+| `FOUNDER_EMAIL` | Optional. The one person who sees the corrections tool. Without it, nobody does |
 | `RELEASE` | Optional. The version shown by `/health` and written on error reports |
 | `PORT` | Default 8787 |
 
@@ -108,3 +109,10 @@ Nobody is added to the list. Limits are in `FILE_LIMIT`; every decision is in `a
 to our domain and its owner gets a mail. A domain that already has mailboxes is refused, and `mail.<domain>` is offered.
 
 `node scripts/e2e-files.cjs` runs both in a real browser against the real server.
+
+## What is kept
+
+- **Log:** `audit`, read by `src/activity.ts`. Full managers see all; managers see all but the team and sign-ins; others nothing.
+- **Trash:** 30 days, then the hourly clean-up deletes for good. A person returns only if the studio removed them and they have not left, complained or bounced since.
+- **Export:** `src/export.ts`, full managers only, after a fresh second step. The link works once, for two minutes, in the same session; one export at a time.
+- **Corrections:** `src/corrections.ts`, for `FOUNDER_EMAIL` only. The tenant role has no access to the table.

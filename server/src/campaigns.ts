@@ -11,7 +11,7 @@ import type { Database, Q, Row } from './db.ts'
 import { attach, Busy, enqueue, Refused, toOwner, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
 import { attachedIn, bytesOf, filesIn, needFiles } from './files.ts'
-import { Problem, studio, type Day } from './studio.ts'
+import { made, Problem, studio, type Day } from './studio.ts'
 
 const iso = (d: Date) => d.toISOString()
 
@@ -125,10 +125,10 @@ export const loseGroup = (q: Q, group: string, now: Date) => q("update campaigns
 
 /** Campaigns for the screen. Content comes along only while it can still change; the rest is read when it is opened. */
 export async function campaigns(q: Q, groups: Set<string>): Promise<(Campaign & { subject: string })[]> {
-  const rows = await q("select id, title, status, archived, audience, audience_name, subject, at, missed, updated_at, results, case when status in ('draft', 'scheduled') then content end as content from campaigns order by updated_at desc limit 2000")
+  const rows = await q("select id, title, status, archived, audience, audience_name, subject, at, missed, updated_at, created_by, edited_by, edited_at, results, case when status in ('draft', 'scheduled') then content end as content from campaigns order by updated_at desc limit 2000")
   return rows.map((c) => {
     const lost = c.audience !== 'all' && !groups.has(c.audience), past = c.status === 'sent' || c.status === 'sending'
-    return { id: c.id, title: c.title, status: c.status, stored: true, subject: c.subject, audience: lost && !past ? '' : c.audience, updated: iso(c.updated_at), ...(lost && past && c.audience_name ? { audienceName: c.audience_name } : {}), ...(c.archived ? { archived: true } : {}), ...(c.at ? { at: iso(c.at) } : {}), ...(c.missed ? { missed: iso(c.missed) } : {}), ...(c.content ? { content: c.content } : {}), ...(c.results ? { results: c.results } : {}) }
+    return { id: c.id, title: c.title, status: c.status, stored: true, subject: c.subject, audience: lost && !past ? '' : c.audience, updated: iso(c.updated_at), ...made(c), ...(lost && past && c.audience_name ? { audienceName: c.audience_name } : {}), ...(c.archived ? { archived: true } : {}), ...(c.at ? { at: iso(c.at) } : {}), ...(c.missed ? { missed: iso(c.missed) } : {}), ...(c.content ? { content: c.content } : {}), ...(c.results ? { results: c.results } : {}) }
   })
 }
 export const contentIn = async (q: Q, id: string) => (await q('select content from campaigns where id = $1', [id]))[0]?.content as Block[] | undefined
@@ -229,7 +229,8 @@ export async function report(db: Database, e: Report, now: Date): Promise<string
   })
   if (!m || e.kind === 'delivered' || e.kind === 'soft') return
   await db.tenant(m.tenant_id, async (q) => {
-    await q("update subscribers set status = $5, ended_at = $2, ended_by = $6, ended_reason = $3 where id = $1 and email = $4 and status = 'active'", [m.subscriber_id, now, e.kind === 'left' ? 'ביקשו הסרה בתוכנת המייל' : e.kind === 'spam' ? 'הדיוור סומן כדואר זבל' : 'הכתובת אינה קיימת', email, e.kind === 'left' ? 'removed' : 'blocked', e.kind === 'left' ? 'person' : 'provider'])
+    // Also when the studio took them off first: from now on it is the person's own wish, and the trash cannot bring them back.
+    await q("update subscribers set status = $5, ended_at = $2, ended_by = $6, ended_reason = $3 where id = $1 and email = $4 and (status = 'active' or (status = 'removed' and ended_by = 'owner'))", [m.subscriber_id, now, e.kind === 'left' ? 'ביקשו הסרה בתוכנת המייל' : e.kind === 'spam' ? 'הדיוור סומן כדואר זבל' : 'הכתובת אינה קיימת', email, e.kind === 'left' ? 'removed' : 'blocked', e.kind === 'left' ? 'person' : 'provider'])
     await log(q, m.tenant_id, e.kind, { subscriber: m.subscriber_id }, now)
   })
   return m.tenant_id

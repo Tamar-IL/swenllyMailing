@@ -32,3 +32,9 @@ Asked for or raised by the founder, not built: large files by a private Google D
 Checked: server tests on PGlite and PostgreSQL, browser QA, four end-to-end runs (passkeys with Chrome's virtual device, Google with a stand-in), the prototype comparison, two independent reviews with all findings fixed except those named here. Not checked: real Google, Sentry and a real uptime monitor, which need the founder's accounts.
 Open: a draft stays in the browser of whoever wrote it, so staff cannot hand one to a manager to send. A quiet session ends after 12 hours, not 30 minutes. Sending does not ask for the second step again. Source maps are not uploaded to Sentry. Escape closes the recovery codes without a question; new ones can be made in the account.
 Next: the founder's Google client ID and Sentry DSN; then group 2 of `docs/system-standard.md`.
+
+**2026-12-29: What is kept.** Built the second group of the standard: activity log, created and edited by, a 30-day trash, a full export, and corrections for Claude (founder only). Deleting no longer asks first where it can be undone; it still asks when a scheduled mail is affected or nothing can bring the item back.
+The studio may now take back its own removal of a person for 30 days, instead of one hour. Whoever left, complained or bounced, also after that removal, cannot be restored.
+Checked: 195 server tests on PostgreSQL, browser QA (318), five end-to-end runs, the prototype comparison, two independent reviews with the findings fixed. Not checked: an export of a very large business; live accounts.
+Open: drafts and their trash live in one browser. The address of a request deleted for good stays in the activity log. The Sentry sign-in was not completed.
+Next: Google client ID, Sentry DSN and `FOUNDER_EMAIL` in the server's settings; then group 3.

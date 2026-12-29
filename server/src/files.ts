@@ -9,7 +9,8 @@ import { subjectIn } from '../../app/src/data/campaign.ts'
 import type { Block } from '../../app/src/workspace/block.ts'
 import type { Database, Q } from './db.ts'
 import { enqueue, toOwner, toRequester } from './mail.ts'
-import { Problem, studio } from './studio.ts'
+import { keepsFrom } from '../../app/src/data/trash.ts'
+import { act, made, Problem, studio, TOO_LATE } from './studio.ts'
 
 const ROOM = 200 * 2 ** 20, MANY = 200
 /** `guests` and `house` are a day's room for people who are not on the list, in all and from one private mail domain: whoever owns a domain owns endless addresses, and all studios share one sending quota. */
@@ -27,10 +28,11 @@ export async function storeFile(q: Q, tenant: string, f: { id: string; name: str
   if (!/^[\w-]{4,60}$/.test(f.id)) throw new Problem('מזהה לא תקין', 400)
   if (bad) throw new Problem(bad)
   await q('select pg_advisory_xact_lock(hashtext($1))', ['files ' + tenant]) // two uploads at once must not both take the last room
-  const [old] = await q('select deleted_at from files where id = $1', [f.id]), [all] = await q('select count(*)::int as n, coalesce(sum(size), 0)::float8 as used from files where deleted_at is null and id <> $1', [f.id])
-  if (old?.deleted_at) throw new Problem('הקובץ נמחק. אפשר להעלות אותו כקובץ חדש')
+  const [old] = await q('select deleted_at from files where id = $1', [f.id]), [all] = await q('select count(*) filter (where deleted_at is null)::int as n, coalesce(sum(size), 0)::float8 as used from files where bytes is not null and id <> $1', [f.id])
+  if (old?.deleted_at) throw new Problem('הקובץ נמחק. אפשר לשחזר אותו מסל המחזור')
   if (old && !replace) throw new Problem(REFUSED, 403)
-  if (all.n >= MANY || all.used + f.bytes.length > ROOM) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים', 413)
+  if (all.n >= MANY || all.used + f.bytes.length > ROOM) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים, גם מסל המחזור', 413)
+  await act(q, by)
   if (old) await q('update files set name = $2, size = $3, bytes = $4, updated_at = $5 where id = $1', [f.id, name, f.bytes.length, f.bytes, now])
   else await q('insert into files (tenant_id, id, code, title, name, size, bytes, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $8)', [tenant, f.id, code(16), titleOf(name), name, f.bytes.length, f.bytes, now])
   await audit(q, tenant, by, old ? 'replaceFile' : 'addFile', { id: f.id, name, size: f.bytes.length }, now)
@@ -41,16 +43,21 @@ export async function renameFile(q: Q, id: string, raw: string) {
   if (!title) throw new Problem('חסר שם לקובץ')
   await q('update files set title = $2 where id = $1 and deleted_at is null', [id, title])
 }
-export async function deleteFile(q: Q, id: string, now: Date) {
+export async function deleteFile(q: Q, id: string, now: Date, by?: string) {
   const [c] = await q("select title from campaigns where status in ('scheduled', 'sending') and content @> $1::jsonb limit 1", [JSON.stringify([{ type: 'file', file: id }])])
   if (c) throw new Problem(`הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח`)
-  await q('update files set bytes = null, size = 0, deleted_at = $2 where id = $1 and deleted_at is null', [id, now])
+  await q('update files set deleted_at = $2, deleted_by = $3 where id = $1 and deleted_at is null', [id, now, by ?? null])
+}
+export async function restoreFile(q: Q, tenant: string, id: string, now: Date) {
+  await q('select pg_advisory_xact_lock(hashtext($1))', ['files ' + tenant])
+  const [n] = await q('select count(*)::int as n from files where deleted_at is null'); if (n.n >= MANY) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים', 413)
+  if (!(await q('update files set deleted_at = null, deleted_by = null where id = $1 and bytes is not null and deleted_at > $2 returning 1', [id, keepsFrom(now)])).length) throw new Problem(TOO_LATE, 404)
 }
 export async function filesFor(q: Q): Promise<{ files: SharedFile[]; requests: FileRequest[] }> {
-  const files = await q("select id, code, title, name, size, updated_at, (select count(*)::int from (select r.email from file_requests r left join outbox o on o.id = r.outbox_id where r.tenant_id = files.tenant_id and r.file_id = files.id and r.outcome = 'sent' and coalesce(o.status, 'sent') not in ('failed', 'cancelled') union select d.email from deliveries d join campaigns c on c.tenant_id = d.tenant_id and c.id = d.campaign_id where c.tenant_id = files.tenant_id and d.status in ('sent', 'delivered') and c.content @> jsonb_build_array(jsonb_build_object('type', 'file', 'file', files.id)) and exists (select 1 from jsonb_array_elements(c.content) b where b->>'file' = files.id and b->>'ask' is null)) people) as got from files where deleted_at is null order by created_at desc, id")
+  const files = await q("select id, code, title, name, size, updated_at, created_by, edited_by, edited_at, (select count(*)::int from (select r.email from file_requests r left join outbox o on o.id = r.outbox_id where r.tenant_id = files.tenant_id and r.file_id = files.id and r.outcome = 'sent' and coalesce(o.status, 'sent') not in ('failed', 'cancelled') union select d.email from deliveries d join campaigns c on c.tenant_id = d.tenant_id and c.id = d.campaign_id where c.tenant_id = files.tenant_id and d.status in ('sent', 'delivered') and c.content @> jsonb_build_array(jsonb_build_object('type', 'file', 'file', files.id)) and exists (select 1 from jsonb_array_elements(c.content) b where b->>'file' = files.id and b->>'ask' is null)) people) as got from files where deleted_at is null order by created_at desc, id")
   // A mail that could not be sent is shown as such, not as a file that arrived.
   const requests = await q("select r.id, r.file_id, r.email, r.name, r.at, r.reason, case when r.outcome = 'sent' and o.status in ('failed', 'cancelled') then 'failed' else r.outcome end as outcome from file_requests r join files f on f.tenant_id = r.tenant_id and f.id = r.file_id left join outbox o on o.id = r.outbox_id where f.deleted_at is null and r.outcome <> 'ignored' order by r.at desc, r.id limit 2000")
-  return { files: files.map(({ updated_at, ...f }) => ({ ...f, updated: updated_at.toISOString() }) as SharedFile), requests: requests.map((r) => ({ id: r.id, file: r.file_id, email: r.email, name: r.name, at: r.at.toISOString(), outcome: r.outcome, ...(r.reason ? { reason: r.reason } : {}) })) }
+  return { files: files.map(({ updated_at, created_by, edited_by, edited_at, ...f }) => ({ ...f, updated: updated_at.toISOString(), ...made({ created_by, edited_by, edited_at }) }) as SharedFile), requests: requests.map((r) => ({ id: r.id, file: r.file_id, email: r.email, name: r.name, at: r.at.toISOString(), outcome: r.outcome, ...(r.reason ? { reason: r.reason } : {}) })) }
 }
 
 /** The files a mail speaks of: attached to it, or asked for by a button. */

@@ -95,12 +95,15 @@ describe('a file by mail', () => {
     await member('dvora@post.example', 's-2'); for (let i = 0; i < FILE_LIMIT.unverified + 2; i++) await ask({ from: 'dvora@post.example', sign: false })
     assert.equal(await ask({ from: 'dvora@post.example' }), 'sent', 'forged mail did not use up her share')
   })
-  it('a new version keeps the address; a deleted file is explained; the bytes are gone', async () => {
+  it('a new version keeps the address; a deleted file is explained, and can come back for thirty days', async () => {
     await member(); await put('f-price', 'mechiron_2028.pdf', Buffer.from('%PDF new')); assert.equal((await view()).files.length, 1)
     await ask(); await out(); assert.equal(k.sent[0].attachments![0].name, 'mechiron_2028.pdf')
-    await act({ do: 'deleteFile', id: 'f-price' }); assert.equal((await k.db.system((q) => q('select bytes from files')))[0].bytes, null)
+    await act({ do: 'deleteFile', id: 'f-price' }); assert.deepEqual([(await view()).files.length, (await view()).trash![0].kind], [0, 'file'])
     assert.equal(await ask(), 'refused'); await out(); assert.match(k.sent[1].subject, /כבר לא זמין/); assert.equal(k.sent[1].attachments, undefined)
-    await assert.rejects(put('f-price', 'again.pdf'), /נמחק/)
+    await assert.rejects(put('f-price', 'again.pdf'), /סל המחזור/)
+    await act({ do: 'restoreFile', id: 'f-price' }); assert.equal(await ask(), 'sent')
+    await act({ do: 'deleteFile', id: 'f-price' }); await act({ do: 'purgeFile', id: 'f-price' }); assert.equal((await k.db.system((q) => q('select bytes from files')))[0].bytes, null)
+    await assert.rejects(act({ do: 'restoreFile', id: 'f-price' }), /אי אפשר לשחזר/); assert.equal(await ask(), 'refused')
   })
   it('a file deleted while the answer waits is not sent, and a failed answer is shown as failed', async () => {
     await member(); await ask(); await act({ do: 'deleteFile', id: 'f-price' }); await out(); assert.equal(k.sent.length, 0)

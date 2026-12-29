@@ -46,7 +46,7 @@ const kick = () => { letters(); soon ??= setTimeout(() => { soon = undefined; ma
 const own = set.mailgunApi && set.brevoKey ? carriers({ brevoKey: set.brevoKey, mailgunKey: set.mailgunApi, region: set.region, base }) : undefined
 const domains = job('domains', async () => { if (own) for (const t of await recheck({ db, home: domain, carriers: own }, new Date())) { web.tell(t, 'change'); letters() } })
 const tidying = job('tidy', () => tidy(db).then(() => {}))
-const web = serve({ db, domain }, { mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: own, support: set.support, may, secret: set.secret, release: set.release, checks: () => life.checks(), ...(set.google ? { google: { client: set.google, read: google(set.google) } } : {}), ...(relay ? { sentry: { dsn: set.sentry, pass: relay } } : {}), publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
+const web = serve({ db, domain }, { mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: own, support: set.support, may, secret: set.secret, founder: set.founder, release: set.release, checks: () => life.checks(), ...(set.google ? { google: { client: set.google, read: google(set.google) } } : {}), ...(relay ? { sentry: { dsn: set.sentry, pass: relay } } : {}), publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
 const timers = [setInterval(letters, 5000), setInterval(mailing, 5000), setInterval(domains, 9e5), setInterval(tidying, 36e5), setInterval(() => life.beat(), 6e4)]
 domains(); tidying()
 web.server.listen(port, () => console.log(`Laiby is running on ${base}, mail at @${domain}${set.brevoKey ? '' : '  (mail is printed here, not sent)'}`))

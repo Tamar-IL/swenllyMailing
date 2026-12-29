@@ -106,7 +106,30 @@ create unique index if not exists domains_current on domains (tenant_id) where s
 -- What an owner wrote to the people who run Laiby. Kept here too, so a mail that fails does not lose it.
 create table if not exists support (tenant_id text not null references tenants on delete cascade, id text not null, at timestamptz not null, page text not null default '', body text not null, primary key (tenant_id, id));
 
+-- Notes of whoever runs Laiby about the screens themselves. They belong to no business.
+create table if not exists corrections (id text primary key, user_id text not null references users on delete cascade, at timestamptz not null, page text not null default '', place jsonb not null default '{}', note text not null, done_at timestamptz);
+
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
+create index if not exists audit_recent on audit (tenant_id, id);
+
+-- Who added a record and who changed it last. A trigger writes it, so no route can forget: whoever acts is named in app.actor, and changes nobody made by hand leave it as it is.
+create or replace function stamp() returns trigger language plpgsql as $$
+declare who text := nullif(current_setting('app.actor', true), '');
+begin
+  if who is null then return new; end if;
+  if tg_op = 'INSERT' then new.created_by := who; else new.edited_by := who; new.edited_at := now(); end if;
+  return new;
+end $$;
+-- What was deleted stays thirty days. purged_at: gone for good, and only the name of the address is still held.
+alter table groups add column if not exists deleted_by text, add column if not exists purged_at timestamptz;
+alter table files add column if not exists deleted_by text;
+alter table inbound add column if not exists closed_at timestamptz, add column if not exists closed_by text;
+do $$ declare t text; begin
+  foreach t in array array['subscribers', 'groups', 'files', 'campaigns'] loop
+    execute format('alter table %I add column if not exists created_by text, add column if not exists edited_by text, add column if not exists edited_at timestamptz', t);
+    execute format('create or replace trigger stamp before insert or update on %I for each row execute function stamp()', t);
+  end loop;
+end $$;
 
 do $$ declare t text; begin
   foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations'] loop

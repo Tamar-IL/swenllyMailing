@@ -44,7 +44,7 @@ For any AI agent that touches Laiby's interface. Read `DESIGN_SYSTEM.md` first; 
 - Manual entry and import always record a source, and the owner declares that people asked for mail.
 - Every mail ends with the way out. The interface shows that line as locked.
 - Removed and blocked people are never counted as recipients or mailed.
-- A removed or blocked person cannot be restored by the owner, by import, or by undoing something else.
+- A person who left, complained or is blocked cannot be restored by the owner, by import, from the trash, or by undoing something else. The studio may take back only its own removal, for 30 days.
 - The detail view shows the person's words or the stated source, and when.
 - Every mail carries the line that tells people how to leave. If it was deleted, it is added back.
 - A missed send waits for the owner. It never goes out late by itself.

@@ -22,7 +22,7 @@ export async function team(site: Site, w: Who): Promise<Team> {
   })
 }
 /** The other full managers hear about every change in who may do what. */
-async function tell(q: Q, site: Site, w: Who, subject: string, now: Date) {
+export async function tellOthers(q: Q, site: Site, w: Who, subject: string, now: Date) {
   for (const a of await q("select u.email from members m join users u on u.id = m.user_id where m.tenant_id = $1 and m.role = 'admin' and u.id <> $2", [w.tenant, w.id])) await enqueue(q, w.tenant, 'notice', toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, a.email, subject, `${subject}.\n\nהשינוי נעשה על ידי ${w.name || w.email}.\n\nלצוות: ${site.base}/#/team`), now)
 }
 const invitation = (site: Site, w: Who, studio: string, to: string, r: Rights) => toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, to, `הזמנה לצוות של ${studio} ב־Laiby`, `קיבלת הזמנה מ־${w.name || w.email} להצטרף לצוות של ${studio} ב־Laiby, בתפקיד ״${ROLES[r.role].label}״.\n\nנכנסים בכתובת הזאת, עם המייל ${to}:\n${site.base}\n\nמי שכבר נמצאים בעסק אחר יאשרו את ההזמנה במסך ״החשבון שלי״.\n\nההזמנה תקפה לשבועיים. אם לא ציפית לה, אפשר להתעלם.`, { name: w.name || w.email, email: w.email })
@@ -53,7 +53,7 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         for (const e of emails) {
           await q('insert into invitations (tenant_id, id, email, role, can, created_at, created_by, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (tenant_id, email) do update set role = excluded.role, can = excluded.can, created_at = excluded.created_at, created_by = excluded.created_by, expires_at = excluded.expires_at', [w.tenant, randomUUID(), e, r.role, r.can ?? null, now, w.id, new Date(now.getTime() + DAYS * DAY)])
           await enqueue(q, w.tenant, 'invite', invitation(site, w, t.name, e, r), now); await audit(q, w.tenant, w.id, 'member.invited', { email: e, role: r.role, can: abilities(r) }, now)
-          if (r.role === 'admin') await tell(q, site, w, `הזמנה לניהול מלא של ${t.name} נשלחה אל ${e}`, now)
+          if (r.role === 'admin') await tellOthers(q, site, w, `הזמנה לניהול מלא של ${t.name} נשלחה אל ${e}`, now)
         }
         return []
       }
@@ -70,7 +70,7 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         await q('update members set role = $3, can = $4, updated_at = $5, updated_by = $6 where tenant_id = $1 and user_id = $2', [w.tenant, m.id, r.role, r.can ?? null, now, w.id])
         await audit(q, w.tenant, w.id, 'member.role', { user: m.id, email: m.email, from: { role: was.role, can: abilities(was) }, to: { role: r.role, can: abilities(r) } }, now)
         if (was.role === 'admin' && r.role !== 'admin') await q('delete from invitations where tenant_id = $1 and created_by = $2', [w.tenant, m.id])
-        if (was.role !== r.role) await tell(q, site, w, `התפקיד של ${m.name || m.email} ב${t.name}: ${said(r)}`, now)
+        if (was.role !== r.role) await tellOthers(q, site, w, `התפקיד של ${m.name || m.email} ב${t.name}: ${said(r)}`, now)
         return [m.id]
       }
       case 'remove': {
@@ -80,7 +80,7 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         await q('delete from invitations where tenant_id = $1 and created_by = $2', [w.tenant, m.id])
         // The notices of the business must not go on to someone who left it.
         await q('update tenants set owner_email = $2 where id = $1 and owner_email = $3', [w.tenant, w.email, m.email])
-        await audit(q, w.tenant, w.id, 'member.removed', { user: m.id, email: m.email }, now); await tell(q, site, w, `${m.name || m.email} כבר לא בצוות של ${t.name}`, now); return [m.id]
+        await audit(q, w.tenant, w.id, 'member.removed', { user: m.id, email: m.email }, now); await tellOthers(q, site, w, `${m.name || m.email} כבר לא בצוות של ${t.name}`, now); return [m.id]
       }
       case 'reset': {
         const m = await other(c.user), [o] = await q('select count(*)::int as n from members where user_id = $1', [m.id])
@@ -88,7 +88,7 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         if (o.n > 1) throw new Problem('האדם הזה שייך לעוד עסק, ולכן האיפוס נעשה דרך התמיכה')
         await clearSecond(q, m.id, now); await audit(q, w.tenant, w.id, 'second.reset', { user: m.id, email: m.email }, now)
         await enqueue(q, w.tenant, 'notice', toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, m.email, 'האימות הנוסף בחשבון שלך אופס', `האימות הנוסף שלך ב־Laiby אופס על ידי ${w.name || w.email}. בכניסה הבאה בוחרים דרך חדשה.`), now)
-        await tell(q, site, w, `האימות הנוסף של ${m.name || m.email} אופס`, now); return [m.id]
+        await tellOthers(q, site, w, `האימות הנוסף של ${m.name || m.email} אופס`, now); return [m.id]
       }
       case 'notices': {
         const [m] = await q('select u.email from members m join users u on u.id = m.user_id where m.tenant_id = $1 and u.id = $2', [w.tenant, String(c.user ?? '').slice(0, 80)])

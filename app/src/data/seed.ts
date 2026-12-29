@@ -3,6 +3,8 @@ import { dayClosed, instant, isEve, wall } from './calendar'
 import type { Block } from '../workspace/model'
 import type { FileRequest, SharedFile } from './files'
 import { defaultJoin } from './join'
+import { DEMO_NAMES } from './roles'
+import type { Trashed } from './trash'
 import type { Campaign, Db, Group, Held, Source, Studio, Subscriber } from './types'
 
 const FIRST = 'אברהם:avraham יעקב:yaakov משה:moshe דוד:david שלמה:shlomo יוסף:yosef מנחם:menachem חיים:chaim שמואל:shmuel אליהו:eliyahu ישראל:yisrael נחמן:nachman בנימין:binyamin אהרן:aharon מרדכי:mordechai פנחס:pinchas שרה:sara רבקה:rivka רחל:rachel לאה:lea מרים:miriam חנה:chana אסתר:ester יהודית:yehudit נעמי:naomi צפורה:tzipora ברכה:bracha טובה:tova חיה:chaya שושנה:shoshana מלכה:malka אילה:ayala'.split(' ').map((s) => s.split(':'))
@@ -78,6 +80,8 @@ export function weekday(now: number, days: number, hour: number) {
 }
 export function seed(now = Date.now()): Db {
   const all = people(now)
+  // Two people the studio itself took off, so the trash has someone to bring back.
+  for (const s of all.filter((x) => x.status === 'removed' && Date.parse(x.joined) < now - 12 * DAY).slice(0, 2)) { s.edited = { at: weekday(now, -6, 11), by: 'u2' }; s.ended = { at: weekday(now, -6, 11), reason: 'הוסרו על ידי הסטודיו', mine: true } }
   const sent: Campaign[] = SENT.map(([title, ago, audience, count, bounced, replies, removed, archived, content], i) => {
     const at = weekday(now, -ago, [10, 9, 11, 9, 12, 9, 18, 9, 8][i])
     return { id: 'c' + i, title, status: 'sent', archived, audience, at, updated: at, content: content.map((b) => (b.type === 'cover' ? { ...b, ...LOOKS[i % LOOKS.length] } : b)), results: { sent: count, delivered: count - bounced, bounced, replies, removed, complaints: i === 3 ? 1 : 0 },
@@ -96,5 +100,11 @@ export function seed(now = Date.now()): Db {
   ]
   const requests = all.filter((s) => s.status === 'active').slice(0, 7).map((s, i): FileRequest => ({ id: 'r' + i, file: i < 5 ? 'f1' : 'f2', email: s.email, name: s.name, at: new Date(now - (i * 7 + 2) * 36e5).toISOString(), outcome: 'sent' }))
   requests.splice(2, 0, { id: 'r9', file: 'f1', email: 'print@example.org', name: '', at: new Date(now - 11 * 36e5).toISOString(), outcome: 'asked' })
-  return { files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups: structuredClone(GROUPS), campaigns: [...planned, ...drafts, ...sent] }
+  const groups: Group[] = structuredClone(GROUPS).map((g, i) => ({ ...g, by: i % 2 ? 'u2' : 'u1', ...(i === 1 ? { edited: { at: weekday(now, -3, 14), by: 'u2' } } : {}) }))
+  const trash: Trashed[] = [
+    { kind: 'group', id: 'g9', title: 'ערב פתיחה', at: weekday(now, -4, 12), by: 'u2', size: 38, was: { group: { id: 'g9', name: 'ערב פתיחה', join: { slug: 'erev', subject: 'ההרשמה נקלטה', text: GROUPS[0].join.text } }, members: all.filter((s) => s.status === 'active').slice(40, 78).map((s) => s.id) } },
+    { kind: 'file', id: 'f9', title: 'מחירון 2026', at: weekday(now, -23, 10), by: 'u1', size: 790_000, was: { file: { id: 'f9', title: 'מחירון 2026', name: 'mechiron-2026.pdf', size: 790_000, code: 'yashandemoabcdef', updated: weekday(now, -300, 10) } } },
+  ]
+  files[0].by = 'u1'; files[1].by = 'u3'
+  return { trash, names: DEMO_NAMES, files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups, campaigns: [...planned, ...drafts, ...sent] }
 }

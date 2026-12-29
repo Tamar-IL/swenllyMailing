@@ -5,17 +5,17 @@ import * as ops from '../data/ops'
 import type { Db } from '../data/types'
 import { blank } from '../data/templates'
 import { navigate, useRoute } from '../shell/router'
-import { Button, closeDialog, confirmDialog, copyString, IconButton, InlineEdit, openDialog, SkeletonRows, StateMessage, Status, toast, type Tone } from '../ui'
+import { Button, closeDialog, copyString, IconButton, InlineEdit, openDialog, SkeletonRows, StateMessage, Status, toast, type Tone } from '../ui'
 import { showAsk, Upload } from '../workspace/files'
 import { byHand } from '../workspace/store'
-import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
 
 const SAID: Record<FileRequest['outcome'], [Tone, string]> = { sent: ['live', 'נשלח'], asked: ['wait', 'ממתין לתשובה'], refused: ['off', 'לא נשלח'], failed: ['bad', 'השליחה נכשלה'] }
 const got = (db: Db, id: string) => db.files.find((f) => f.id === id)?.got ?? new Set(db.requests.filter((r) => r.file === id && r.outcome === 'sent').map((r) => r.email)).size
 const people = (n: number) => (n === 1 ? 'נמען אחד קיבל' : `${ops.num(n)} נמענים קיבלו`)
 const add = () => openDialog({ title: 'קובץ חדש', body: <Upload done={(f) => { closeDialog(); navigate('files/' + f.id) }} /> })
 const replace = (f: SharedFile) => openDialog({ title: `החלפת ״${f.title}״`, body: <><p>הכתובת לא משתנה. גם מי שיבקשו אותו מדיוור ישן יקבלו את הגרסה החדשה.</p><Upload id={f.id} done={() => { closeDialog(); toast('הקובץ הוחלף') }} /></> })
-const remove = (f: SharedFile) => confirmDialog({ title: `למחוק את ״${f.title}״?`, text: 'מי שיבקשו אותו מדיוור שכבר נשלח יקבלו הודעה שהקובץ אינו זמין. אי אפשר לשחזר קובץ שנמחק.', action: 'מחיקת הקובץ', run: () => { const bad = act({ do: 'deleteFile', id: f.id }, 'הקובץ נמחק'); if (bad) toast(bad); else navigate('files') } })
+const remove = (f: SharedFile) => { const bad = act({ do: 'deleteFile', id: f.id }, 'הקובץ נמחק', true); if (bad) toast(bad); else navigate('files') }
 /** A new mail that already has the button in it. */
 const write = (f: SharedFile) => { const list = blank(); list.splice(Math.max(1, list.findIndex((b) => b.type === 'footer')), 0, { type: 'file', text: askSubject(f.title), file: f.id, caption: f.title }); byHand(f.title, list) }
 
@@ -57,6 +57,7 @@ function Detail({ f, db }: { f: SharedFile; db: Db }) {
           <h3>בקשות במייל</h3>
           {asked.length ? <ul className="plain requests">{asked.slice(0, 100).map((r) => { const p = db.subscribers.find((s) => s.email === r.email); return <li key={r.id}><div className="grow"><b>{p?.name || r.name || <bdi dir="ltr">{r.email}</bdi>}</b><small>{(p?.name || r.name) && <><bdi dir="ltr">{r.email}</bdi> · </>}{ops.when(r.at)}{r.reason && ` · ${r.reason}`}</small></div><Status tone={SAID[r.outcome][0]}>{SAID[r.outcome][1]}</Status></li> })}</ul> : <p className="quiet">עוד לא ביקשו את הקובץ.</p>}
         </section>
+        <MadeBy of={f} />
       </div>
       <div className="bar"><Button cls="dark" icon="mail" onClick={() => write(f)}>דיוור עם הקובץ</Button></div>
     </section>

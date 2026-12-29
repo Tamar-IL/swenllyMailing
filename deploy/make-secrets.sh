@@ -23,5 +23,7 @@ MAILGUN_REGION=eu
 GOOGLE_CLIENT_ID=
 # Optional: where errors are reported. See README.md, step 7.
 SENTRY_DSN=
+# Optional: the address you sign in with. Only this person sees the corrections tool.
+FOUNDER_EMAIL=
 EOF
 echo "Ready. Now fill MAILGUN_SIGNING_KEY and BREVO_KEY in $(pwd)/laiby.env"

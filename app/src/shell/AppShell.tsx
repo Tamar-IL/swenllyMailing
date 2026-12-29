@@ -12,6 +12,9 @@ import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, to
 import { addressOf } from '../data/join'
 import { copyString } from '../ui/overlay'
 import { Bubble } from './Bubble'
+import { openExport } from './Export'
+import { startPick } from './Pick'
+import { mayRead } from '../data/activity'
 import { openSupport } from './Support'
 import { byLaiby, navigate, useRoute } from './router'
 
@@ -106,7 +109,7 @@ function Desk() {
     </aside>
   )
 }
-const Help = () => <IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} />
+const Help = () => <>{me()?.founder && <IconButton icon="pick" label="תיקון במסך הזה" cls="toPick" onClick={startPick} />}<IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} /></>
 function Profile() {
   const { db } = useData(), who = me()
   if (REFERENCE) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
@@ -123,6 +126,10 @@ async function myMenu(el: HTMLElement) {
     { icon: 'lock', label: 'החשבון שלי', run: () => go('account') },
     ...(mine?.invited ?? []).map((i) => ({ icon: 'envelope' as const, label: `הזמנה מ${i.name}`, run: () => go('account') })),
     ...(me()?.role === 'admin' ? [{ icon: 'team' as const, label: 'צוות והרשאות', run: () => go('team') }] : []),
+    ...(mayRead(me()?.role) ? [{ icon: 'clock' as const, label: 'יומן פעילות', run: () => go('activity') }] : []),
+    { icon: 'trash', label: 'סל מחזור', run: () => go('trash') },
+    ...(me()?.role === 'admin' ? [{ icon: 'import' as const, label: 'ייצוא כל הנתונים', run: openExport }] : []),
+    ...(me()?.founder ? [{ icon: 'pick' as const, label: 'תיקונים', run: () => go('corrections') }] : []),
     ...(places.length > 1 ? [null, ...places.map((p) => ({ label: p.name, checked: p.id === place(), run: () => void api.change({ do: 'switch', tenant: p.id }).then(() => { navigate('home'); void load() }, (e: Error) => toast(e.message)) }))] : []),
     null,
     { icon: 'leave', label: 'יציאה', run: () => { if (connected) void api.leave().finally(() => location.reload()); else toast('זו הדגמה, ולכן אין ממה לצאת') } },

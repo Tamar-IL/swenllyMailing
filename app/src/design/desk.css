@@ -11,7 +11,11 @@ aside > .head1 .logo { flex: 0 1 96px; height: 30px; margin: 0; }
 .actions:has(.findChat) { grid-template-columns: 1fr auto; }
 .actions > :nth-child(n + 3) { grid-column: 1 / -1; }
 .actions .findChat { width: 38px; padding: 0; justify-content: center; color: var(--text-icon); }
-.profile .toSupport { flex: none; margin-inline-start: auto; color: var(--text-icon); }
+.profile :is(.toSupport, .toPick) { flex: none; color: var(--text-icon); }
+.profile .meButton + * { margin-inline-start: auto; }
+.profile .toPick { width: 28px; margin-inline-end: -11px; }
+.profile .toPick + .toSupport { width: 28px; margin-inline-end: -7px; }
+.profile:has(.toPick) .meButton { gap: 8px; }
 .profile .meButton { flex: 1; min-width: 0; justify-content: flex-start; gap: 11px; margin: -6px; padding: 6px; border-radius: var(--r-control); text-align: start; font-size: var(--text-13); }
 .meButton b, .meButton small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meButton b { display: block; }
@@ -30,7 +34,7 @@ aside.desk > .bar button, aside.slim.desk button { color: var(--mint); }
 aside.desk .ways button { color: var(--mint); }
 aside.desk .ways button:hover { background: none; color: var(--text-inverse); }
 aside.desk .ways button[aria-pressed=true] { background: var(--pine-hover); color: var(--text-inverse); box-shadow: 0 0 0 1px var(--line-inverse); }
-.desk .profile .toSupport { color: var(--mint); }
+.desk .profile :is(.toSupport, .toPick) { color: var(--mint); }
 .places { display: grid; gap: 4px; }
 .places + .places { padding-top: 18px; border-top: 1px solid var(--line-inverse); }
 .places button { height: 46px; justify-content: flex-start; gap: 14px; padding: 0 13px; border-radius: var(--r-control); font-size: var(--text-15); color: var(--mint); transition: background var(--t-fast), color var(--t-fast); }
@@ -48,7 +52,8 @@ aside.desk .ways button[aria-pressed=true] { background: var(--pine-hover); colo
 main > aside.slim.desk { border: 0; gap: 16px; }
 .slim.desk .places button { width: 42px; height: 42px; padding: 0; justify-content: center; }
 .slim.desk .places + .places { padding-top: 14px; }
-.slim .toSupport { margin-top: auto; }
+.slim .toSupport, .slim .toPick { margin-top: auto; }
+.slim .toPick + .toSupport { margin-top: 0; }
 .slim .toSupport + .meButton .avatar { margin: 0; }
 .overlay aside.desk { width: min(290px, 86vw); }
 

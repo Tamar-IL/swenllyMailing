@@ -8,7 +8,12 @@ import { clean } from '../../app/src/data/email.ts'
 import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns.ts'
 import { may, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
 import * as account from './account.ts'
+import { mayRead } from '../../app/src/data/activity.ts'
+import { activity, namesOf } from './activity.ts'
+import { changeCorrection, corrections } from './corrections.ts'
+import { askExport, writeExport } from './export.ts'
 import { changeTeam, team } from './team.ts'
+import type { Made } from '../../app/src/data/types.ts'
 import type { Google } from './google.ts'
 import { report as alarm } from './monitor.ts'
 import { same, sha } from './safe.ts'
@@ -22,7 +27,7 @@ import { perform, Problem, state } from './people.ts'
 import type { Guard } from './rest.ts'
 import { askSupport } from './support.ts'
 
-export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; secret?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
+export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; secret?: string; founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 export { same }
 
@@ -61,10 +66,12 @@ export function serve(deps: Deps, config: Config) {
   /** New numbers for one campaign. Sent alone, so a long send does not make every open page load the whole list again and again. */
   const counted = ({ tenant, ...c }: Tally) => tell(tenant, 'campaign', c)
   const inside: Deps = { ...deps, changed }, base = config.publicUrl || 'http://localhost'
+  /** Exports on their way out. They stop when the session or the role behind them ends. */
+  const downloads = new Map<ServerResponse, account.Who>()
   /** Closes open pages. They connect again, and are asked who they are. */
-  const hang = (which: (w: account.Who) => boolean) => streams.forEach((s) => s.forEach((w, r, all) => { if (which(w)) { all.delete(r); r.end() } }))
+  const hang = (which: (w: account.Who) => boolean) => { streams.forEach((s) => s.forEach((w, r, all) => { if (which(w)) { all.delete(r); r.end() } })); downloads.forEach((w, r) => { if (which(w)) r.destroy() }) }
   /** A page stays connected only as long as its session lives: it may have ended elsewhere, run out, or been replaced. */
-  const sweep = async () => { const open = [...streams.values()].flatMap((s) => [...s.values()].map((w) => w.hash)); if (!open.length) return; const live = new Set(await account.living(db, open, now())); hang((w) => open.includes(w.hash) && !live.has(w.hash)) }
+  const sweep = async () => { const open = [...[...streams.values()].flatMap((s) => [...s.values()]), ...downloads.values()].map((w) => w.hash); if (!open.length) return; const live = new Set(await account.living(db, open, now())); hang((w) => open.includes(w.hash) && !live.has(w.hash)) }
   const beat = setInterval(() => { void sweep().catch((e) => alarm('streams', e)); streams.forEach((s) => s.forEach((_, r) => r.write(': \n\n'))); knocks.clear(); turns.clear(); used.forEach((t, k) => { if (Date.now() - t > 32 * 6e4) used.delete(k) }) }, 25_000); beat.unref()
 
   const reply = (req: IncomingMessage, res: ServerResponse, status: number, data: object) => {
@@ -77,6 +84,8 @@ export function serve(deps: Deps, config: Config) {
   const token = (req: IncomingMessage) => /(?:^|; )laiby=([\w-]{40,60})/.exec(req.headers.cookie ?? '')?.[1]
   const crumb = (req: IncomingMessage, name: string) => new RegExp(`(?:^|; )${name}=([\\w-]{40,60})`).exec(req.headers.cookie ?? '')?.[1]
   const turns = new Map<string, number>()
+  /** Permits to download everything: one use, two minutes, and only in the session that asked. */
+  const permits = new Map<string, { hash: string; until: number }>()
   /** Whoever asks, at whatever stage of signing in. */
   async function someone(req: IncomingMessage) {
     const w = await account.whoIs(db, token(req), now()); if (!w) throw new Problem('צריך להיכנס מחדש', 401)
@@ -195,6 +204,11 @@ export function serve(deps: Deps, config: Config) {
         else throw new Problem('פעולה לא מוכרת', 400)
         changed(tenant); return reply(req, res, 200, { ok: true })
       }
+      if (route === '/export') {
+        const w = await who(req); alone(w.tenant); await askExport(site, w, now()); config.kick?.(); changed(w.tenant)
+        const ticket = randomBytes(24).toString('base64url'); permits.forEach((p, k) => { if (p.until < Date.now()) permits.delete(k) }); permits.set(ticket, { hash: w.hash, until: Date.now() + 12e4 }); return reply(req, res, 200, { ticket })
+      }
+      if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
       if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email }, to: config.support ?? `support@${domain}` }, input, now())); config.kick?.(); return reply(req, res, 200, { ok: true }) }
       if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email } = await who(req, need); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
@@ -207,7 +221,11 @@ export function serve(deps: Deps, config: Config) {
       }
       if (route === '/account') return reply(req, res, 200, await account.account(site, await who(req), now()))
       if (route === '/team') return reply(req, res, 200, await team(site, await who(req)))
-      if (route === '/state') { const w = await who(req); return reply(req, res, 200, { ...(await db.tenant(w.tenant, (q) => state(q, w.tenant, domain))), owner: w.email, business: w.tenant, me: account.me(w), canConnect: !!config.carriers }) }
+      if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.trash].flatMap((x: Made) => [x.by, x.edited?.by]))
+        return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true } : {}) }, canConnect: !!config.carriers }) }
+      if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
+      if (route === '/corrections') return reply(req, res, 200, await corrections(db, await who(req), config.founder))
+      if (route === '/export') return await download(req, res)
       const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []
       if (kind) { const { tenant } = await who(req), found = await db.tenant<object | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, found) }
       if (route === '/events') {
@@ -218,6 +236,19 @@ export function serve(deps: Deps, config: Config) {
       }
     }
     throw new Problem('not found', 404)
+  }
+
+  const whose = (w: account.Who, ids: (string | undefined)[]) => db.system((q) => namesOf(q, w.tenant, ids.filter((x): x is string => !!x), mayRead(w.role)))
+  const alone = (tenant: string) => { if ([...downloads.values()].some((w) => w.tenant === tenant)) throw new Problem('הורדה אחת כבר בדרך. אפשר לנסות שוב כשהיא תסתיים', 409) }
+  async function download(req: IncomingMessage, res: ServerResponse) {
+    const w = await who(req), key = word(new URL(req.url!, 'http://x').searchParams.get('ticket')), p = permits.get(key); permits.delete(key)
+    if (!p || p.until < Date.now() || p.hash !== w.hash || w.role !== 'admin') throw new Problem('ההורדה כבר לא זמינה. אפשר לבקש אותה שוב', 403)
+    alone(w.tenant); downloads.set(res, w); res.on('close', () => downloads.delete(res))
+    const by = (await db.tenant(w.tenant, (q) => q('select distinct actor from audit'))).map((r) => r.actor as string), names = await whose(w, by), t = now()
+    const out = (b: Buffer) => (res.destroyed ? Promise.reject(new Error('gone')) : res.write(b) ? Promise.resolve() : new Promise<void>((ok, no) => { const f = () => { res.off('drain', f); res.off('close', f); if (res.destroyed) no(new Error('gone')); else ok() }; res.on('drain', f); res.on('close', f) }))
+    res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="laiby-${t.toISOString().slice(0, 10)}.zip"`, 'cache-control': 'no-store' })
+    // A broken download must look broken: the connection is cut, so the browser never keeps half a file as if it were whole.
+    try { await writeExport(site, w, names, out, t); res.end() } catch (e) { if (!res.destroyed) alarm('export', e); res.destroy() }
   }
 
   const root = resolve(config.app), gsi = (path: string) => (config.google ? ' https://accounts.google.com/gsi/' + path : '')

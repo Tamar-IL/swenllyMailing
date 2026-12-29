@@ -10,9 +10,9 @@ import { navigate, useRoute } from '../shell/router'
 import { Bars, Button, Calendar, Chip, closeDialog, confirmDialog, Count, Field, Fold, FoldAll, groupBy, Icon, IconButton, LaibyNote, openDialog, openMenu, openPop, closePop, Progress, Radio, SearchTool, Select, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, useFolds, type MenuItem, type Tone } from '../ui'
 import { BlockView } from '../workspace/Blocks'
 import { openBubble } from '../shell/Bubble'
-import { edit as editMail, removeDoc, useWorkspace, writeDoc } from '../workspace/store'
+import { binned, edit as editMail, removeDoc, useWorkspace, writeDoc } from '../workspace/store'
 import { MailArt, MailNow, Turn } from './MailArt'
-import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
 
 type View = 'all' | 'draft' | 'scheduled' | 'sent' | 'archive'
 const VIEWS: Record<View, string> = { all: 'הכול', draft: 'טיוטות', scheduled: 'מתוזמנים', sent: 'נשלחו', archive: 'ארכיון' }
@@ -34,12 +34,13 @@ const cancelPlan = (c: Campaign) => attempt({ do: 'unplan', id: c.id }, 'התז�
 const refresh = (c: Campaign) => withPictures(liveContent(c), c, (content) => attempt({ do: 'content', id: c.id, title: c.title, content }, 'הדיוור המתוזמן עודכן'), toast)
 const setArchived = (c: Campaign, on: boolean) => attempt({ do: 'archive', id: c.id, on }, on ? 'הועבר לארכיון' : 'הוחזר מהארכיון')
 function remove(c: Campaign) {
-  confirmDialog({ title: 'למחוק את הטיוטה?', text: `הטיוטה ״${c.title}״ והשיחה שיצרה אותה יימחקו מהמכשיר הזה.`, action: 'מחיקת הטיוטה', run: () => {
-    const doc = docOf(c), here = location.hash
-    if (current().campaigns.find((x) => x.id === c.id)?.status !== 'draft') return toast('מצב הדיוור השתנה, והפעולה לא בוצעה')
-    if (doc) { removeDoc(doc); if (location.hash !== here) location.hash = here }
-    act({ do: 'discard', id: c.id }, 'הטיוטה נמחקה'); navigate('campaigns')
-  } })
+  const doc = docOf(c), here = location.hash
+  if (current().campaigns.find((x) => x.id === c.id)?.status !== 'draft') return toast('מצב הדיוור השתנה, והפעולה לא בוצעה')
+  const gone = () => { act({ do: 'discard', id: c.id }); navigate('campaigns') }
+  // Written on another device: this browser holds nothing it could bring back, so it asks first.
+  if (!doc) return confirmDialog({ title: `למחוק את ״${c.title}״?`, text: 'הטיוטה נכתבה במכשיר אחר, ולכן אי אפשר לשחזר אותה מכאן.', action: 'מחיקת הטיוטה', run: () => { gone(); toast('הטיוטה נמחקה') } })
+  const back = removeDoc(doc); if (location.hash !== here) location.hash = here
+  gone(); toast(binned().some((x) => x.doc === doc) ? 'הטיוטה נמחקה' : 'הטיוטה נמחקה. היא גדולה מדי לסל המחזור', { label: 'ביטול', run: back })
 }
 const followUp = (c: Campaign) => openBubble(`לכתוב דיוור המשך ל״${c.title}״`)
 let docs = () => [] as { id: number; kind?: string; title: string }[]
@@ -237,6 +238,7 @@ function Detail({ c }: { c: Campaign }) {
         {c.status === 'sending' && <div className="sendingNow"><Progress value={r!.out ?? r!.delivered} max={r!.sent} label="התקדמות השליחה" /><small role="status">{ops.num(r!.out ?? r!.delivered)} מתוך {ops.num(r!.sent)} {r!.out == null ? 'נמסרו' : 'נשלחו'}{later && `. השליחה תימשך ב${ops.fullDate(later)}, ${ops.hour(later.toISOString())}`}</small></div>}
         {c.status === 'sent' && <Report c={c} db={db} />}
         {state === 'loading' ? <SkeletonRows rows={4} /> : state === 'error' ? <LoadError retry={retry} /> : <article className={connected ? 'mail asSent' : 'mail'} aria-label="תצוגת המייל">{list.map((b, i) => <BlockView key={i} b={b} n={-1} kind={undefined} />)}</article>}
+        <MadeBy of={c} />
       </div>
       {c.status === 'draft' && can('send') && <div className="bar"><Button onClick={() => plan(c)} icon="schedule">תזמון</Button><Button cls="dark" onClick={() => send(c)}>שליחה</Button></div>}
       {c.status === 'scheduled' && can('send') && <div className="bar"><Button onClick={() => cancelPlan(c)}>ביטול התזמון</Button><Button cls="dark" icon="schedule" onClick={() => plan(c)}>שינוי המועד</Button></div>}

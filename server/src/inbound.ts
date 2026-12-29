@@ -108,7 +108,8 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
   const id = sha((proof?.id ?? m.id) + audience)
 
   const outcome = await db.tenant(tenant, async (q): Promise<Outcome> => {
-    if (leaving && !(await q("select 1 from subscribers where email = $1 and status = 'active'", [m.from])).length) {
+    // Locked, so a restore that is happening right now is finished first and cannot win over this wish.
+    if (leaving && (await q('select status from subscribers where email = $1 for update', [m.from]))[0]?.status !== 'active') {
       // Already taken off by the owner: now it is the person's own wish too, and undo cannot bring them back.
       if (!m.automatic) await q("update subscribers set ended_by = 'person', ended_reason = 'ביקשו הסרה במייל' where email = $1 and status = 'removed' and ended_by = 'owner'", [m.from])
       return 'ignored'
@@ -157,5 +158,8 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
   await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])
+  // Deleted thirty days ago: gone for good. The row stays, because its address may be printed somewhere.
+  await q('update files set bytes = null, size = 0 where deleted_at < $1 and bytes is not null', [old(30)])
+  await q('with gone as (update groups set purged_at = $2 where deleted_at < $1 and purged_at is null returning tenant_id, id) delete from memberships m using gone where m.tenant_id = gone.tenant_id and m.group_id = gone.id', [old(30), now])
   await q('delete from sessions where expires_at < $1 or seen_at < $2', [now, old(1)]); await q('delete from invitations where expires_at < $1', [now]); await q('delete from browsers where at < $1', [old(400)]); await q('delete from login_codes where created_at < $1', [old(1)])
 })

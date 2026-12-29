@@ -33,16 +33,16 @@ export const may = (r: Rights | undefined, a: Ability) => !r || abilities(r).inc
 /** Whoever can reach the readers, or change who can, proves twice who they are. */
 export const needsSecond = (r: Rights) => r.role === 'admin' || r.role === 'manager' || abilities(r).some((a) => a === 'send' || a === 'domain' || a === 'import')
 
-const NEEDS: Record<Action['do'], Ability> = {
+export const NEEDS: Record<Action['do'], Ability> = {
   add: 'people', rename: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', admit: 'people', dismiss: 'people', import: 'import',
-  createGroup: 'groups', renameGroup: 'groups', deleteGroup: 'groups', restoreGroup: 'groups', join: 'groups', test: 'groups', renameFile: 'files', deleteFile: 'files',
+  createGroup: 'groups', renameGroup: 'groups', deleteGroup: 'groups', restoreGroup: 'groups', purgeGroup: 'groups', join: 'groups', test: 'groups', renameFile: 'files', deleteFile: 'files', restoreFile: 'files', purgeFile: 'files', recall: 'people', purgeHeld: 'people',
   try: 'write', discard: 'write', plan: 'send', send: 'send', content: 'send', unplan: 'send', archive: 'send',
 }
 /** Undefined for something that is not an action at all. */
 export const needs = (a: { do: string }): Ability | undefined => (Object.hasOwn(NEEDS, a.do) ? NEEDS[a.do as Action['do']] : undefined)
 export const REFUSED = 'אין לך הרשאה לפעולה הזאת. אפשר לבקש ממי שמנהלים את הצוות'
 
-export type Me = Rights & { id: string; name: string; email: string }
+export type Me = Rights & { id: string; name: string; email: string; /** Runs Laiby itself, and may note corrections. */ founder?: true }
 export type Member = Rights & { id: string; name: string; email: string; /** Whether a second step is set. */ second: boolean; seen?: string; since: string }
 export type Invitation = Rights & { id: string; email: string; at: string; until: string }
 export type Team = { members: Member[]; invitations: Invitation[]; /** Who gets the notices of the business. */ notices: string }
@@ -55,4 +55,6 @@ export function browserName(agent: string) {
   return on ? `${app} · ${on}` : app
 }
 /** MOCK. Who is looking, in the demo. */
-export const DEMO_ME: Me = { id: 'u1', name: 'תמר אביטן', email: 'tamar@example.com', role: 'admin' }
+export const DEMO_ME: Me = { id: 'u1', name: 'תמר אביטן', email: 'tamar@example.com', role: 'admin', founder: true }
+/** MOCK. The made-up team. */
+export const DEMO_NAMES: Record<string, string> = { u1: 'תמר אביטן', u2: 'אסתר רוזן', u3: 'נעמי ברקוביץ' }

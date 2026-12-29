@@ -3,7 +3,10 @@ import type { Block } from '../workspace/model'
 import type { OwnDomain } from './domain'
 import type { FileRequest, SharedFile } from './files'
 import type { Join } from './join'
+import type { Trashed } from './trash'
 
+/** Who added a record, and who changed it last. Ids; `Db.names` says whose. */
+export type Made = { by?: string; edited?: { at: string; by?: string } }
 /** active: receives mail. removed: asked to leave, or taken off by the owner. blocked: hard bounce or complaint. */
 export type SubscriberStatus = 'active' | 'removed' | 'blocked'
 export type Source = 'mail' | 'form' | 'import' | 'manual'
@@ -13,9 +16,9 @@ type Proof = { request: { at: string; text: string } }
 export type Consent = Proof & { past?: (Proof & { email: string })[] }
 export type Subscriber = {
   id: string; email: string; name: string; status: SubscriberStatus; groups: string[]; source: Source; joined: string
-  consent: Consent; ended?: { at: string; reason: string }
-}
-export type Group = { id: string; name: string; join: Join }
+  consent: Consent; ended?: { at: string; reason: string; /** The studio took them off; they did not ask to leave. */ mine?: true }
+} & Made
+export type Group = { id: string; name: string; join: Join } & Made
 /** `handle` is the studio's own part of every join address. `join` is the reply to its main address. */
 export type Studio = { name: string; handle: string; domain: string; join: Join; /** Our own domain, which always works, and the studio's, when there is one. */ home?: string; own?: OwnDomain; /** The signed-in owner's address. */ owner?: string }
 /** A mail to a join address that did not add anyone, because the sender could not be verified. The owner decides. */
@@ -33,8 +36,8 @@ export type Campaign = {
   to?: string[]
   /** The time that passed without a send, so the owner must choose a new one. */
   missed?: string
-}
-export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
+} & Made
+export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Deleted in the last 30 days. */ trash?: Trashed[]; names?: Record<string, string>; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
 
 /** The seam to the server. The demo ships MockRepository; production supplies one backed by the API. */
 export interface Repository { readonly mock: boolean; load(): Promise<Db>; save(db: Db): Promise<void>; reset(): void }

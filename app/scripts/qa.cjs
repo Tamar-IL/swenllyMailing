@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -37,7 +37,7 @@ test('groups: the reply is edited in place, with undo and a fixed way out', { ..
 test('groups: new, own address, taken address, delete and undo', { ...DESK, hash: 'groups' }, async (p) => {
   await p.getByRole('button', { name: 'קבוצה חדשה' }).click(); await p.keyboard.type('סדנת צילום'); await p.keyboard.press('Enter'); ok(await p.locator('dialog .error').isVisible(), 'duplicate name'); await p.locator('dialog input').fill('כנס חורף'); await p.keyboard.press('Enter'); await p.locator('.detail .addressLine').waitFor()
   await p.locator('.addressLine .inline').click(); await p.locator('.addressLine input').fill('sadna'); await p.keyboard.press('Enter'); ok(await p.locator('.addressLine .error').isVisible(), 'taken'); await p.locator('.addressLine input').fill('kenes'); await p.keyboard.press('Enter'); await soon(async () => (await p.locator('.joins .tr.selected').textContent()).includes('egoz.kenes@'), 'address in the list')
-  await p.getByLabel('מחיקת הקבוצה').click(); await p.locator('dialog .red').click(); await soon(async () => await p.locator('.joins .tr:not(.head)').count() === 5, 'deleted'); await p.locator('.toast button').click(); ok(await p.locator('.joins .tr:not(.head)').count() === 6, 'restored')
+  await p.getByLabel('מחיקת הקבוצה').click(); await soon(async () => await p.locator('.joins .tr:not(.head)').count() === 5, 'deleted'); await p.locator('.toast button').click(); ok(await p.locator('.joins .tr:not(.head)').count() === 6, 'restored')
 })
 test('groups: an unverified sender waits for one click', { ...DESK, hash: 'groups' }, async (p) => { await p.getByRole('button', { name: 'לבדיקה' }).click(); await p.locator('.heldList .line').click(); ok((await DB(p)).held.length === 0, 'handled'); ok(await p.getByText('אין פניות שמחכות').isVisible(), 'said so'); await p.keyboard.press('Escape'); ok((await p.locator('.joins .tr:not(.head)').first().textContent()).includes('1,249'), 'joined') })
 
@@ -51,7 +51,7 @@ test('search, filter, clear', { ...DESK, hash: 'subscribers' }, async (p) => {
 test('bulk group and undoable removal', { ...DESK, hash: 'subscribers' }, async (p) => {
   const boxes = p.locator('.tr:not(.head) input[type=checkbox]'); await boxes.nth(1).click(); await boxes.nth(5).click({ modifiers: ['Shift'] }); ok((await p.locator('.bulk b').textContent()).startsWith('5'), 'shift range ' + await p.locator('.bulk b').textContent())
   await p.locator('.bulk button', { hasText: 'קבוצות' }).click(); await p.locator('.picker input:not([type=checkbox])').fill('קבוצת ניסיון'); await p.keyboard.press('Enter'); ok(await p.locator('.picker .check').count() === 5, 'group created'); await p.keyboard.press('Escape')
-  await p.locator('.bulk button', { hasText: 'הסרה' }).click(); await p.locator('dialog .red').click(); ok((await p.locator('.views button').first().textContent()).includes('1,243'), 'removed'); await p.locator('.toast button').click(); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'undo')
+  await p.locator('.bulk button', { hasText: 'הסרה' }).click(); ok((await p.locator('.views button').first().textContent()).includes('1,243'), 'removed'); await p.locator('.toast button').click(); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'undo')
 })
 test('detail: inline edit, address change keeps the person active', { ...DESK, hash: 'subscribers' }, async (p) => {
   await p.locator('.rowMain').nth(2).click(); await p.locator('.who .inline').first().click(); await p.keyboard.type('שם חדש'); await p.keyboard.press('Enter'); ok((await p.locator('.who .inline').first().textContent()).includes('שם חדש'), 'name')
@@ -68,7 +68,7 @@ test('list keys and scrolling', { ...DESK, hash: 'subscribers' }, async (p) => {
   await p.getByLabel('כיווץ הכול').click(); ok(await p.locator('.rowMain').count() === 0, 'all closed'); await p.getByLabel('הרחבת הכול').click(); ok(await p.locator('.rowMain').count() === 80, 'first step'); await p.locator('.scroll').evaluate((e) => { e.scrollTop = e.scrollHeight }); await soon(async () => await p.locator('.rowMain').count() > 80, 'more rows')
 })
 test('state survives a reload; reset restores it', { ...DESK, hash: 'subscribers' }, async (p) => {
-  await p.locator('.rowMain').first().hover(); await p.locator('.tr .dots').first().click(); await p.getByRole('menuitem', { name: 'הסרה מהרשימה' }).click(); await p.locator('dialog .red').click(); await p.reload(); await p.waitForTimeout(600); ok((await p.locator('.views button').first().textContent()).includes('1,247'), 'kept')
+  await p.locator('.rowMain').first().hover(); await p.locator('.tr .dots').first().click(); await p.getByRole('menuitem', { name: 'הסרה מהרשימה' }).click(); await p.reload(); await p.waitForTimeout(600); ok((await p.locator('.views button').first().textContent()).includes('1,247'), 'kept')
   await p.locator('.demo').click(); await p.getByText('איפוס נתוני ההדגמה').click(); await p.locator('dialog .red').click(); await p.waitForTimeout(500); ok((await p.locator('.views button').first().textContent()).includes('1,248'), 'reset')
 })
 
@@ -111,7 +111,7 @@ test('duplicate, edit, delete, archive, search', { ...DESK, hash: 'campaigns' },
   await p.locator('.rowMain', { hasText: 'ניוזלטר נובמבר' }).click(); await p.getByLabel('העברה לארכיון').click(); ok((await p.locator('.views button').last().textContent()).includes('3'), 'archived')
   await p.getByLabel('שכפול').click(); ok(await p.locator('.mail').getByText('הרקע כבר אצלכם.').isVisible(), 'copy opens in the editor')
   await p.locator('.places button', { hasText: 'דיוורים' }).click(); await search(p, 'עותק'); ok(await p.locator('.rowMain').count() === 1, 'listed as draft')
-  await p.locator('.rowMain').click(); await p.getByLabel('מחיקת הטיוטה').click(); await p.locator('dialog .red').click(); ok(await p.getByText('לא נמצאו דיוורים').isVisible(), 'deleted')
+  await p.locator('.rowMain').click(); await p.getByLabel('מחיקת הטיוטה').click(); ok(await p.getByText('לא נמצאו דיוורים').isVisible(), 'deleted')
 })
 test('a link in a draft raises the filter warning', { ...DESK, hash: '' }, async (p) => {
   await p.evaluate(() => localStorage.setItem('laiby.workspace.v1', JSON.stringify([{ id: 0, day: 'היום', title: 'טיוטה עם קישור', versions: [['נושא', 'כותרת', 'טקסט', 'סיום']], msgs: ['א', 'ב'], blocks: [{ type: 'subject', text: 'נושא' }, { type: 'button', text: 'לאתר', url: 'https://example.com' }] }])))
@@ -132,7 +132,7 @@ test('import: interruption and reload', { ...DESK, hash: 'import?fail' }, async 
 })
 test('import: real files and paste', { ...DESK, hash: 'import' }, async (p) => {
   const file = (name, body) => p.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
-  await file('ריק.csv', ''); ok(await p.getByText('הקובץ ריק').isVisible(), 'empty'); await file('a.pdf', 'x'); ok(await p.locator('.dropError').isVisible(), 'type'); await file('רשימה.csv', 'שם;מייל\nדנה לוי;dana.levi@example.com\n'); ok(await p.locator('.columns > div').count() === 2, 'columns')
+  await file('ריק.csv', ''); await p.getByText('הקובץ ריק').waitFor(); await file('a.pdf', 'x'); await p.locator('.dropError', { hasNotText: 'הקובץ ריק' }).waitFor(); await file('רשימה.csv', 'שם;מייל\nדנה לוי;dana.levi@example.com\n'); await p.locator('.columns > div').first().waitFor(); ok(await p.locator('.columns > div').count() === 2, 'columns')
   await p.locator('.steps button').first().click(); await p.getByText('הדבקת רשימה').click(); await p.locator('.pasteBox').fill('דנה <dana2@example.com>\nשרה <sara2@example.com>'); await p.getByText('בדיקת הרשימה').click(); await p.locator('.stepBar .dark').click(); ok(await p.getByText('הרשימה מוכנה').isVisible(), 'ready')
 })
 
@@ -163,7 +163,7 @@ test('review: a scheduled mail protects its conversation and content', { ...DESK
 })
 test('review: undo during an import keeps the imported people', { ...DESK, hash: 'import' }, async (p) => {
   await sample(p); await p.locator('.note .link').click(); await p.locator('.stepBar .dark').click(); await p.getByRole('radio').nth(1).check(); await p.getByRole('checkbox').check(); await p.locator('.select').click(); await p.getByRole('option', { name: 'סדנת צילום' }).click(); await p.locator('.stepBar .dark').click()
-  await p.locator('.places button', { hasText: 'מנויים' }).click(); await p.locator('.rowMain').nth(2).click(); await p.locator('.detail').getByLabel('הסרה מהרשימה').click(); await p.locator('dialog .red').click(); await p.waitForTimeout(3000); await p.locator('.toast button').click(); await p.waitForTimeout(2500)
+  await p.locator('.places button', { hasText: 'מנויים' }).click(); await p.locator('.rowMain').nth(2).click(); await p.locator('.detail').getByLabel('הסרה מהרשימה').click(); await p.waitForTimeout(3000); await p.locator('.toast button').click(); await p.waitForTimeout(2500)
   const d = await DB(p); ok(d.subscribers.filter((s) => s.status === 'active').length === 1428, 'undone, and the imported people stayed'); ok(d.subscribers.filter((s) => s.source === 'import' && s.id.startsWith('i')).length === 180, 'imported ' + d.subscribers.filter((s) => s.id.startsWith('i')).length)
 })
 test('review: deleting a group leaves the audience unset, with undo', { ...DESK, hash: 'subscribers' }, async (p) => {
@@ -177,7 +177,7 @@ test('review: focus returns to the row; Back closes a dialog', { ...DESK, hash: 
 /* Two ways to work */
 test('the menus differ, and the switch keeps the open mail', { ...DESK, hash: '' }, async (p) => {
   ok(await p.locator('.hist').count() > 3 && !(await p.locator('.places, .laiby').count()), 'with Laiby: conversations'); await p.locator('.hist button', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.ways button').nth(1).click(); await p.locator('.writing .mail').waitFor()
-  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 8 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
+  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 9 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
   await p.locator('.ways button').first().click(); await p.locator('.chat .messages').waitFor(); ok(await p.locator('.art .mail').getByText('נעים להכיר.').isVisible() && !(await p.locator('.laiby').count()), 'and back')
   await p.goto(base + '/#/home'); for (const [t, sel] of [['דיוורים', '.mails'], ['מנויים', '.trend'], ['קבוצות', '.joins'], ['תבניות', '.choices'], ['ייבוא רשימה', '.dropzone, .drop'], ['סקירה', '.overview']]) { const b = p.locator('.places button', { hasText: t }); await b.click(); await p.locator(sel).first().waitFor({ timeout: 4000 }); ok(await b.getAttribute('aria-current') === 'page', t) }
 })
@@ -188,6 +188,11 @@ test('the switch: icons with names, in the wide and the narrow menu', { ...DESK,
 test('a message to support: from the menu and from Laiby, honest in the demo, words kept', { ...DESK, hash: 'home' }, async (p) => {
   await p.locator('.toSupport').click(); ok(await p.locator('dialog').getByText('זו הדגמה').isVisible() && await p.locator('dialog .dark').isDisabled(), 'does not pretend to send'); await p.locator('dialog textarea').fill('הייבוא נעצר'); await p.keyboard.press('Escape')
   await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך פונים לתמיכה?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').click(); ok(await p.locator('dialog textarea').inputValue() === 'הייבוא נעצר', 'kept')
+})
+test('tickets: read, answer, honest in the demo, close and undo', { ...DESK, hash: 'home' }, async (p) => {
+  const item = p.locator('.places button', { hasText: 'פניות לתמיכה' }); ok(await item.locator('.waits').textContent() === '2', 'the menu says how many wait'); await item.click(); await p.locator('.rowMain', { hasText: 'הייבוא נעצר' }).click(); const d = p.locator('.detail')
+  await d.getByText('240 כתובות').waitFor(); await d.locator('.bar .dark').click(); ok(await d.locator('.answer .error').isVisible(), 'empty'); await d.locator('textarea').fill('תודה, זה תוקן'); await p.locator('.rowMain', { hasText: 'חיבור דומיין' }).click(); await d.getByText('לא ניתן לאמת').waitFor(); await p.locator('.rowMain', { hasText: 'הייבוא נעצר' }).click(); await d.getByText('240 כתובות').waitFor(); ok(await d.locator('textarea').inputValue() === 'תודה, זה תוקן', 'words kept')
+  await d.locator('.bar .dark').click(); await p.locator('.toast', { hasText: 'לא נשלח מייל' }).waitFor(); ok(await d.locator('.ours').count() === 1 && await item.locator('.waits').textContent() === '1', 'answered'); await p.locator('.rowMain').first().click(); await d.getByLabel('סגירת הפנייה').click(); await p.getByText('אין פניות שממתינות').waitFor(); await p.locator('.toast button').click(); await p.locator('.rowMain', { hasText: 'חיבור דומיין' }).waitFor()
 })
 /* People and permissions */
 const openMe = async (p, item) => { await p.locator('.desk .meButton').click(); await p.getByRole('menuitem', { name: item }).click() }
@@ -255,6 +260,46 @@ test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, asyn
   await p.locator('.composer textarea').fill('איפה קונים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.message.assistant').getByText('Cloudflare').first().waitFor()
   await p.goto(base + '/#/campaigns'); await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך מחברים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').last().click(); await p.locator('.domainPage').waitFor()
 })
+
+/* What is kept: the log, the trash, the export and the corrections */
+const menuTo = async (p, name) => { await p.locator('.meButton').click(); await p.getByRole('menuitem', { name, exact: true }).click() }
+test('activity: what I just did is on top, by tab, by person, and opens', { ...DESK, hash: 'groups/g2' }, async (p) => {
+  await p.locator('.who .inline').click(); await p.locator('.who input').fill('קורסים'); await p.keyboard.press('Enter'); ok(await p.locator('.madeBy').textContent().then((t) => t.includes('עדכון אחרון: היום')), 'marked'); await menuTo(p, 'יומן פעילות')
+  const first = p.locator('.logList li').first(); await first.getByText('סדנת צילום ← קורסים').waitFor(); ok((await first.locator('.logWho').textContent()) === 'תמר אביטן', 'who')
+  await p.getByRole('button', { name: 'צוות וכניסות' }).click(); await p.locator('.logList').getByText('הזמנה לצוות').waitFor(); ok(!(await p.locator('.logList').getByText('קורסים').count()), 'only the team'); await p.getByRole('button', { name: 'הכול', exact: true }).click()
+  await p.getByLabel('סינון לפי אדם').click(); await p.getByRole('menuitem', { name: 'נעמי ברקוביץ' }).click(); await p.locator('.listTools .chip').waitFor(); ok((await p.locator('.logWho').allTextContents()).every((t) => t === 'נעמי ברקוביץ'), 'one person'); await p.getByLabel('ביטול הסינון').click()
+  await p.locator('.logList .link', { hasText: 'קורסים' }).first().click(); await p.locator('.detail').waitFor(); ok(p.url().includes('groups/g2'), 'opens')
+})
+test('activity: a manager sees no sign-ins, others see nothing', { ...DESK, hash: 'activity?as=manager' }, async (p) => {
+  await p.locator('.logList').first().waitFor(); ok(!(await p.getByRole('button', { name: 'צוות וכניסות' }).count()) && !(await p.getByText('כניסה', { exact: true }).count()), 'hidden'); await p.goto(base + '/#/activity?as=staff'); await p.reload(); await p.getByText('היומן פתוח למנהלים').waitFor(); await p.locator('.meButton').click(); ok(!(await p.getByRole('menuitem', { name: 'יומן פעילות' }).count()) && !(await p.getByRole('menuitem', { name: 'ייצוא כל הנתונים' }).count()), 'not in the menu')
+})
+test('trash: a group, a file, people and a draft all come back', { ...DESK, hash: 'groups/g1' }, async (p) => {
+  const was = await DB(p).catch(() => null); await p.getByLabel('מחיקת הקבוצה').click(); await p.goto(base + '/#/files/f1'); await p.getByLabel('מחיקת הקובץ').click(); await p.goto(base + '/#/campaigns'); await p.locator('.rowMain', { hasText: 'השקת סדנת' }).click(); await p.getByLabel('מחיקת הטיוטה').click(); await p.goto(base + '/#/trash'); await p.reload()
+  for (const t of ['לקוחות הסטודיו', 'מחירון 2027', '2 מנויים שהוסרו', 'השקת סדנת צילום']) { await p.getByLabel('שחזור ' + t).click(); await soon(async () => !(await p.getByLabel('שחזור ' + t).count()), t) }
+  const db = await DB(p); ok(db.groups.some((g) => g.id === 'g1') && db.subscribers.filter((s) => s.groups.includes('g1') && s.status === 'active').length >= 518 && db.files.some((f) => f.id === 'f1') && !db.subscribers.some((s) => s.ended?.mine), 'all back'); await p.goto(base + '/#/campaigns'); await p.locator('.rowMain', { hasText: 'השקת סדנת' }).waitFor()
+})
+test('trash: a draft returns with its own audience', { ...DESK, hash: 'campaigns' }, async (p) => {
+  const set = () => p.evaluate(() => { const k = 'laiby.demo.v2', d = JSON.parse(localStorage.getItem(k)); d.campaigns.find((c) => c.docId === 0).audience = 'g3'; localStorage.setItem(k, JSON.stringify(d)) }), who = async () => (await DB(p)).campaigns.filter((c) => c.docId === 0).map((c) => c.audience).join()
+  await soon(async () => await p.evaluate(() => !!localStorage.getItem('laiby.demo.v2')), 'saved'); await set(); await p.reload(); await p.locator('.rowMain', { hasText: 'השקת סדנת' }).click(); await p.getByLabel('מחיקת הטיוטה').click(); await p.locator('.toast button').click(); await soon(async () => await who() === 'g3', 'undo ' + await who())
+  await p.locator('.rowMain', { hasText: 'השקת סדנת' }).click(); await p.getByLabel('מחיקת הטיוטה').click(); await soon(async () => await who() === '', 'deleted'); await p.goto(base + '/#/trash'); await p.reload(); await p.getByLabel('שחזור השקת סדנת צילום').click(); await soon(async () => await who() === 'g3', 'trash ' + await who())
+})
+test('corrections: a new note after a reload joins the others', { ...DESK, hash: 'groups' }, async (p) => {
+  for (const t of ['ראשון', 'שני']) { await p.reload(); await p.getByLabel('תיקון במסך הזה').click(); await p.getByRole('button', { name: 'כל המסך' }).click(); await p.locator('dialog textarea').fill(t); await p.locator('dialog .dark').click(); await p.locator('.toast', { hasText: 'נשמר' }).waitFor() }
+  await p.goto(base + '/#/corrections'); await p.locator('.fixList').waitFor(); ok(await p.locator('.fixList > li').count() === 2, 'both')
+})
+test('trash: for good asks once, and a viewer cannot restore', { ...DESK, hash: 'trash' }, async (p) => {
+  await p.getByLabel('אפשרויות לערב פתיחה').click(); await p.getByRole('menuitem', { name: 'מחיקה לצמיתות' }).click(); await p.locator('dialog .red').click(); await soon(async () => !(await p.getByText('ערב פתיחה').count()), 'gone'); await p.goto(base + '/#/trash?as=viewer'); await p.reload(); await p.locator('.bin .tr').nth(1).waitFor(); ok(!(await p.getByRole('button', { name: /שחזור/ }).count()), 'no restore')
+})
+test('subscribers: one the studio removed returns from the panel', { ...DESK, hash: 'subscribers/s1' }, async (p) => { await p.locator('.detail').getByLabel('הסרה מהרשימה').click(); await p.getByRole('button', { name: 'החזרה לרשימה' }).click(); await p.locator('.who .is-live').waitFor() })
+test('corrections: point, write, copy for Claude, done', { ...DESK, hash: 'groups/g2' }, async (p) => {
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']); await p.getByLabel('תיקון במסך הזה').click(); await p.getByLabel('מחיקת הקבוצה').click(); ok(await p.locator('dialog').getByText('מחיקת הקבוצה').isVisible(), 'the button, not its icon'); ok((await DB(p).catch(() => null))?.groups?.length !== 3, 'nothing was deleted')
+  await p.locator('dialog .dark').click(); ok(await p.locator('dialog .error').isVisible(), 'empty'); await p.locator('dialog textarea').fill('הסמל קטן מדי'); await p.locator('dialog .dark').click(); await p.locator('.toast button').click(); await p.locator('.fixList').getByText('הסמל קטן מדי').waitFor()
+  await p.getByRole('button', { name: 'העתקה ל־Claude' }).click(); const t = await p.evaluate(() => navigator.clipboard.readText()); ok(t.includes('> הסמל קטן מדי') && t.includes('#/groups/g2') && t.includes('Selector'), t); await p.locator('.fixList input').click(); await p.getByText('אין תיקונים פתוחים').waitFor()
+})
+test('corrections: words of people are not copied, Escape leaves, nothing happens below', { ...DESK, hash: 'subscribers' }, async (p) => {
+  await p.getByLabel('תיקון במסך הזה').click(); await p.keyboard.press('Escape'); ok(!(await p.locator('.pickBar').count()), 'left'); await p.getByLabel('תיקון במסך הזה').click(); await p.locator('.rowMain').first().click(); await p.locator('dialog').getByText('בלי התוכן שכתוב בו').waitFor(); ok(!p.url().includes('subscribers/'), 'no navigation')
+})
+test('export: the demo says there is nothing to download', { ...DESK, hash: 'home' }, async (p) => { await menuTo(p, 'ייצוא כל הנתונים'); await p.locator('dialog').getByText('זו הדגמה').waitFor(); ok(await p.locator('dialog .dark').isDisabled(), 'off') })
 
 /* Phone, by touch */
 test('phone: panel opens over the list, back returns', { ...PHONE, hash: 'subscribers' }, async (p) => { await p.locator('.rowMain').nth(1).tap(); await soon(async () => await p.locator('.detail').isVisible() && !(await p.locator('.page').isVisible()), 'panel'); await p.goBack(); await soon(() => p.locator('.page').isVisible(), 'browser back'); await p.getByLabel('תפריט').tap(); await p.locator('.overlay button', { hasText: 'דיוורים' }).tap(); await soon(async () => await p.locator('.mails').isVisible() && !(await p.locator('.overlay').count()), 'menu') })

@@ -2,7 +2,10 @@
     opened from anywhere else, the app runs as a demo in the browser. */
 import type { Action } from './actions'
 import type { Block } from '../workspace/block'
+import type { Ticket, TicketChange, TicketLine } from './tickets'
 import type { Account, Me, Team } from './roles'
+import type { Log } from './activity'
+import type { Correction, CorrectionChange } from './corrections'
 import type { TeamChange } from './team'
 import type { Campaign, Db } from './types'
 
@@ -20,7 +23,7 @@ async function call<T>(path: string, body?: unknown | Blob, again = false): Prom
   if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה', data.code)
   return data
 }
-export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect'> & { owner: string; me: Me; business: string }
+export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect' | 'trash' | 'names'> & { owner: string; me: Me; business: string }
 export type Entry = { stage: 'out' | 'second' | 'setup' | 'ready'; email?: string; google?: string; nonce?: string; ways?: Ways }
 export type Ways = { app: boolean; passkey: boolean }
 export type AccountChange = { do: 'name'; name: string } | { do: 'end' | 'dropPasskey'; id: string } | { do: 'others' | 'dropApp' | 'recovery' | 'unlinkGoogle' } | { do: 'switch' | 'join' | 'decline'; tenant: string }
@@ -43,12 +46,17 @@ export const api = {
   account: () => call<Account>('/account'),
   change: (c: AccountChange) => call<Codes>('/auth/change', c),
   team: { read: () => call<Team>('/team'), change: (c: TeamChange) => call('/team', c) },
+  activity: (ask: Record<string, string>) => call<Log>('/activity?' + new URLSearchParams(ask)),
+  /** Asks for a permit, then the browser itself downloads the file. */
+  export: async () => { const { ticket } = await call<{ ticket: string }>('/export', {}); const a = document.createElement('a'); a.href = `${API}/export?ticket=${ticket}`; a.download = ''; a.click() },
+  corrections: { read: () => call<Correction[]>('/corrections'), change: (c: CorrectionChange) => call('/corrections', c) },
   leave: () => call('/auth/leave', {}),
   content: async (id: string) => (await call<{ content: Block[] }>('/campaigns/' + id)).content,
   mailsTo: async (person: string) => (await call<{ mails: string[] }>('/people/' + person)).mails,
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
+  tickets: { read: () => call<Ticket[]>('/tickets'), lines: (id: string) => call<TicketLine[]>('/tickets?id=' + encodeURIComponent(id)), change: (c: TicketChange) => call('/tickets', c) },
   support: (m: { id: string; text: string; page: string }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
       then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */

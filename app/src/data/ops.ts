@@ -1,4 +1,5 @@
 /** Domain rules as pure functions: (db, input) => new db. The safety rules of PRD section 9 live here and in import.ts. */
+import { bin, keepsFrom } from './trash'
 import type { Block } from '../workspace/model'
 import { clean, addressError, suggestion } from './email'
 import { instant, slotError, wall } from './calendar'
@@ -36,13 +37,15 @@ export function changeAddress(db: Db, id: string, raw: string): { db: Db } | { e
 }
 export const setGroup = (db: Db, ids: Iterable<string>, group: string, on: boolean) => patch(db, ids, (s) => (s.groups.includes(group) === on ? s : { ...s, groups: on ? [...s.groups, group] : s.groups.filter((g) => g !== group) }))
 /** Leaving is always allowed; rejoining needs a new request from the subscriber, so there is no inverse operation. */
-export const removeSubscribers = (db: Db, ids: Iterable<string>) => patch(db, ids, (s) => (s.status === 'active' ? { ...s, status: 'removed', ended: { at: iso(), reason: 'הוסרו על ידי הסטודיו' } } : s))
+export const removeSubscribers = (db: Db, ids: Iterable<string>, at = iso()) => patch(db, ids, (s) => (s.status === 'active' ? { ...s, status: 'removed', ended: { at, reason: 'הוסרו על ידי הסטודיו', mine: true } } : s))
+/** Undoes the studio's own removal, for thirty days. Whoever asked to leave stays out. */
+export const restoreSubscribers = (db: Db, ids: Iterable<string>, from = keepsFrom().toISOString()) => patch(db, ids, ({ ended, ...s }) => (s.status === 'removed' && ended?.mine && ended.at > from ? { ...s, status: 'active' } : { ...s, ...(ended ? { ended } : {}) }))
 export const slugs = (db: Db, except?: string) => db.groups.filter((g) => g.id !== except).map((g) => g.join.slug)
 export const createGroup = (db: Db, name: string, id = uid('g'), slug = freeSlug(slugs(db))) => ({ id, db: { ...db, groups: [...db.groups, { id, name: name.trim(), join: defaultJoin(db.studio.name, name.trim(), slug) }] } })
 export const renameGroup = (db: Db, id: string, name: string): Db => ({ ...db, groups: db.groups.map((g) => (g.id === id ? { ...g, name } : g)) })
 /** Deleting a group keeps its people. A scheduled campaign aimed at it returns to draft instead of widening to everyone. */
 export const deleteGroup = (db: Db, id: string): Db => ({ // mail already sent keeps the name of its audience
-  ...db,
+  ...bin(db, { kind: 'group', id, title: groupName(db, id), size: recipients(db, id).length, was: { group: db.groups.find((g) => g.id === id), members: db.subscribers.filter((s) => s.groups.includes(id)).map((s) => s.id) } }),
   groups: db.groups.filter((g) => g.id !== id), subscribers: db.subscribers.map((s) => (s.groups.includes(id) ? { ...s, groups: s.groups.filter((g) => g !== id) } : s)),
   campaigns: db.campaigns.map((c) => (c.audience !== id ? c : c.status === 'sent' || c.status === 'sending' ? { ...c, audienceName: groupName(db, id) } : { ...c, audience: '', status: 'draft', at: undefined, content: undefined })),
 })
@@ -63,7 +66,7 @@ export function joinByMail(db: Db, m: { email: string; name: string; group: stri
 }
 /** The owner accepts a mail whose sender could not be verified, or drops it. */
 export const admit = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h ? { ...joinByMail(db, h).db, held: db.held.filter((x) => x.id !== id) } : db }
-export const dismissHeld = (db: Db, id: string): Db => ({ ...db, held: db.held.filter((x) => x.id !== id) })
+export const dismissHeld = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h ? { ...bin(db, { kind: 'held', id, title: h.name || h.email, was: { held: h } }), held: db.held.filter((x) => x.id !== id) } : db }
 export const joinedIn = (db: Db, group: string, days: number, now = Date.now()) => { const from = new Date(now - days * 864e5).toISOString(); return recipients(db, group).filter((s) => s.joined > from).length }
 
 /** Active people at the end of each of the last months, for the growth line. */

@@ -4,10 +4,11 @@ import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
 import * as ops from '../data/ops'
+import { daysLeft } from '../data/trash'
 import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
-import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
-import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
+import { Button, Checkbox, Chip, closeDialog, closePop, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
+import { ListFrame, LoadError, MadeBy, More, PanelHead, rowKeys } from './frame'
 
 const TONE: Record<SubscriberStatus, Tone> = { active: 'live', removed: 'off', blocked: 'bad' }
 export const STATUS: Record<SubscriberStatus, string> = { active: 'פעיל', removed: 'הוסר', blocked: 'חסום' }
@@ -61,7 +62,8 @@ const addMenu = (el: HTMLElement) => openMenu(el, [{ icon: 'person', label: 'כ�
 
 const removeOne = (chosen: string[], done?: () => void) => {
   const set = new Set(chosen), ids = current().subscribers.filter((s) => set.has(s.id) && s.status === 'active').map((s) => s.id), n = ids.length
-  confirmDialog({ title: n === 1 ? 'להסיר את המנוי?' : `להסיר ${people(n)}?`, text: n === 1 ? 'לא יישלחו עוד דיוורים לכתובת הזאת. כדי לחזור, הנמען יצטרך לכתוב שוב לכתובת ההצטרפות.' : 'לא יישלחו אליהם עוד דיוורים. כדי לחזור, הנמענים יצטרכו לכתוב שוב לכתובת ההצטרפות.', action: 'הסרה', run: () => { act({ do: 'remove', ids }, n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.() } })
+  // Reversible at once and for thirty days, so there is nothing to ask first.
+  act({ do: 'remove', ids }, n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.()
 }
 function rowMenu(s: Subscriber, el: HTMLElement) {
   const can = s.status === 'active' && allowed('people')
@@ -169,11 +171,6 @@ function Growth({ db }: { db: Db }) {
   return <section className="growth" aria-label="גדילת הרשימה"><div><b className="big28"><Count n={now} /></b><span>מנויים פעילים</span><small>{month === 0 ? 'בלי שינוי החודש' : <><bdi dir="ltr">{(month > 0 ? '+' : '−') + ops.num(Math.abs(month))}</bdi> מתחילת החודש</>}</small></div><Trend name="מנויים פעילים בכל חודש" points={points} show={ops.num} /></section>
 }
 const Face = ({ s }: { s: Subscriber }) => <span className="avatar" aria-hidden="true">{s.name ? ops.initials(s.name) : s.email[0].toUpperCase()}</span>
-function More({ onSeen }: { onSeen: () => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => { const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) onSeen() }, { rootMargin: '500px' }); o.observe(ref.current!); return () => o.disconnect() }, [])
-  return <div ref={ref} style={{ height: 1 }} />
-}
 
 /** The mails this person got. With a server the send log answers, once per opened panel. */
 function useMails(db: Db, s: Subscriber) {
@@ -209,9 +206,10 @@ function Detail({ s }: { s: Subscriber }) {
             <li className="done"><span>{SOURCES[s.source]}</span><small>{s.source === 'mail' ? `״${s.consent.request.text}״` : s.consent.request.text}</small><time dateTime={s.consent.request.at}>{ops.when(s.consent.request.at, true)}</time></li>
             {s.ended && <li className="ended"><span>{STATUS[s.status]}</span><small>{s.ended.reason}</small><time dateTime={s.ended.at}>{ops.when(s.ended.at, true)}</time></li>}
           </ol>
-          {s.status === 'removed' && <p className="quiet">רק מייל חדש מהנמען לכתובת ההצטרפות יחזיר אותו לרשימה.</p>}
+          {s.status === 'removed' && (s.ended?.mine && allowed('people') && daysLeft(s.ended.at) > 0 ? <Button cls="line" icon="undo" onClick={() => act({ do: 'restore', ids: [s.id] }, 'המנוי חזר לרשימה', true)}>החזרה לרשימה</Button> : <p className="quiet">רק מייל חדש מהנמען לכתובת ההצטרפות יחזיר אותו לרשימה.</p>)}
         </Fold>
         <Fold label="דיוורים שנשלחו" count={mails.length || undefined} {...fold('mails')}>{mails.length ? <ul className="plain">{(all ? mails : mails.slice(0, 5)).map((c) => <li key={c.id}><button type="button" onClick={() => navigate('campaigns/' + c.id)}><span>{c.title}</span><small>{ops.when(c.at!)}</small></button></li>)}</ul> : <p className="quiet">עוד לא נשלח דיוור מאז ההצטרפות.</p>}{mails.length > 5 && !all && <Button cls="link" onClick={() => setAll(true)}>הצגת כל {mails.length} הדיוורים</Button>}</Fold>
+        <MadeBy of={s} />
       </div>
     </section>
   )

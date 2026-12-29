@@ -172,6 +172,14 @@ describe('results', () => {
     assert.deepEqual(a.results, { sent: 5, out: 5, delivered: 3, bounced: 1, replies: 1, removed: b.results!.removed ? 0 : 1, complaints: 1 }); assert.equal(a.results!.removed + b.results!.removed, 1)
     const status = Object.fromEntries((await view()).subscribers.map((s) => [s.id, s.status])); assert.deepEqual(status, { s0: 'active', s1: 'active', s2: 'blocked', s3: 'blocked', s4: 'removed' })
   })
+  it('whoever leaves or complains after the studio removed them cannot be restored', async () => {
+    await people(4); await act(send()); await work(); const key = Object.fromEntries((await rows()).map((r) => [r.subscriber_id, r.key])), now = later(WED, 5), all = ['s0', 's1', 's2', 's3']
+    await act({ do: 'remove', ids: all }, now); for (const [i, kind] of (['left', 'spam', 'bounce'] as const).entries()) await report(k.db, { id: '', key: key['s' + i], email: `p${i}@post.example`, kind }, later(WED, 6))
+    await act({ do: 'restore', ids: all }, later(WED, 7)); assert.deepEqual(Object.fromEntries((await view()).subscribers.map((s) => [s.id, s.status])), { s0: 'removed', s1: 'blocked', s2: 'blocked', s3: 'active' })
+  })
+  it('a wish to leave that was stored before this rule counts too', async () => {
+    await people(1); await act(send()); await work(); await act({ do: 'remove', ids: ['s0'] }, later(WED, 5)); await k.db.system((q) => q('update deliveries set left_at = $1', [later(WED, 6)])); await act({ do: 'restore', ids: ['s0'] }, later(WED, 7)); assert.equal((await view()).subscribers[0].status, 'removed')
+  })
   it('a report about an old address does not block the new one', async () => {
     await people(1); await act(send()); await work(); const [d] = await rows(); await act({ do: 'address', id: 's0', email: 'new@post.example' })
     await report(k.db, { id: '', key: d.key, email: 'p0@post.example', kind: 'bounce' }, WED); assert.equal((await view()).subscribers[0].status, 'active')

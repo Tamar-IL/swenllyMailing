@@ -1,7 +1,9 @@
 /** Files people get by mail: attached to the mail itself, or by a button that opens a ready mail and brings the file back as the answer. Pure, and shared with the server. */
 
+import type { Made } from './types'
+
 /** `code` is a random part of the address. It alone says which file is meant; the subject is there for people. */
-export type SharedFile = { id: string; title: string; name: string; size: number; code: string; updated: string; /** How many people received it, counted by the server. */ got?: number }
+export type SharedFile = { id: string; title: string; name: string; size: number; code: string; updated: string; /** How many people received it, counted by the server. */ got?: number } & Made
 /** One request. `asked`: not on the list, so the person was asked to answer once. */
 export type FileRequest = { id: string; file: string; email: string; name: string; at: string; outcome: 'sent' | 'asked' | 'refused' | 'failed'; reason?: string }
 

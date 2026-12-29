@@ -1,0 +1,159 @@
+/** What is kept: the activity log, who changed what, the trash, the export and the corrections. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as path } from 'node:path'
+import { after, afterEach, beforeEach, describe, it } from 'node:test'
+import type { Action } from '../../app/src/data/actions.ts'
+import type { Entry } from '../../app/src/data/activity.ts'
+import { cell } from '../src/export.ts'
+import { serve } from '../src/http.ts'
+import { receive, tidy } from '../src/inbound.ts'
+import { flush } from '../src/mail.ts'
+import { createStudio } from '../src/people.ts'
+import { safeName, zip } from '../src/zip.ts'
+import { DOMAIN, join, letter, setup, signedIn, userOf } from './kit.ts'
+
+const OWNER = 'owner@studio.example', DAY = 864e5
+let k: Awaited<ReturnType<typeof setup>>, web: ReturnType<typeof serve>, url = '', clock: Date, admin = ''
+beforeEach(async () => {
+  k = await setup(); clock = new Date()
+  web = serve({ ...k.deps, now: () => clock }, { mailgunKey: 'mg', brevoHook: '', publicUrl: 'http://localhost', app: '.', founder: OWNER })
+  await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok)); url = `http://127.0.0.1:${(web.server.address() as { port: number }).port}/api`; admin = await signedIn(k)
+})
+afterEach(() => web.close()); after(() => k.db.close())
+const post = (p: string, data: unknown, cookie = admin) => fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(data) }), get = (p: string, cookie = admin) => fetch(url + p, { headers: { cookie } })
+const json = async (r: Response) => (await r.json()) as any
+const act = async (a: Action, cookie = admin) => { const r = await post('/act', a, cookie); return r.status === 200 ? undefined : (await json(r)).error as string }
+const state = async () => json(await get('/state')), log = async (ask = '', cookie = admin): Promise<Entry[]> => (await json(await get('/activity' + ask, cookie))).items
+const add = (id: string, more: object = {}) => act({ do: 'add', id, email: id + '@post.example', name: id, groups: [], ...more } as Action)
+/** Time passes for the session too, so it stays signed in. */
+const later = async (days: number) => { clock = new Date(clock.getTime() + days * DAY); admin = await signedIn(k, OWNER, k.tenant, clock) }
+const put = (id: string, name: string, bytes = '%PDF') => fetch(`${url}/files?id=${id}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: admin }, body: bytes })
+
+describe('the activity log', () => {
+  it('tells who did what, with today’s names and what it was before', async () => {
+    await add('s1'); await act({ do: 'rename', id: 's1', name: 'דבורה' }); await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await act({ do: 'group', ids: ['s1'], group: 'g1', on: false }); await act({ do: 'renameGroup', id: 'g1', name: 'קורסים' })
+    const [e, off, , ren, first] = await log(), me = await userOf(k)
+    assert.deepEqual([e.do, e.on, e.to, e.facts.was, e.facts.now, e.by], ['renameGroup', 'קורסים', 'groups/g1', 'סדנאות', 'קורסים', me])
+    assert.deepEqual([off.do, off.on, off.to, off.facts.group], ['group.off', 'דבורה', 'subscribers/s1', 'קורסים']); assert.deepEqual([ren.facts.was, ren.facts.now], ['s1', 'דבורה']); assert.equal(first.do, 'add')
+    assert.equal((await json(await get('/activity'))).names[me], OWNER)
+  })
+  it('a manager never sees sign-ins and changes to the team; staff see nothing', async () => {
+    const m = await userOf(k); await join(k, 'm@studio.example', 'manager'); await join(k, 's@studio.example', 'staff'); const boss = await signedIn(k, 'm@studio.example'), staff = await signedIn(k, 's@studio.example')
+    await add('s1'); await k.db.system((q) => q("insert into audit (tenant_id, actor, action, detail) values ($1, $2, 'second.wrong', '{}'), ($1, $2, 'something.new', '{\"secret\": \"x\"}')", [k.tenant, m]))
+    assert.deepEqual((await log('', boss)).map((e) => e.do), ['add']); assert.deepEqual((await log()).map((e) => e.do), ['something.new', 'second.wrong', 'add'])
+    assert.doesNotMatch(JSON.stringify(await log()), /secret/); assert.deepEqual((await log('?kind=other')).map((e) => e.do), ['something.new'])
+    assert.equal((await get('/activity?kind=team', boss)).status, 403); assert.equal((await get('/activity', staff)).status, 403); assert.deepEqual((await log('?kind=team')).map((e) => e.do), ['second.wrong'])
+  })
+  it('comes in pages, can be read for one person, and only for one business', async () => {
+    await k.db.system(async (q) => { await q("insert into audit (tenant_id, actor, action, detail) select $1, case when n % 2 = 0 then 'mail' else 'system' end, 'joined', '{\"sender\": \"a@post.example\"}' from generate_series(1, 130) n", [k.tenant]); const other = await createStudio(q, { name: 'אחר', handle: 'acher', owner: 'o@acher.example' }); await q("insert into audit (tenant_id, actor, action) values ($1, 'mail', 'joined')", [other]) })
+    const seen: string[] = []; let more = true, before = ''
+    while (more) { const r = await json(await get('/activity?before=' + before)); seen.push(...r.items.map((e: Entry) => e.id)); more = r.more; before = seen.at(-1)! }
+    assert.equal(seen.length, 130); assert.equal(new Set(seen).size, 130); assert.equal((await log('?by=mail')).length, 60); assert.ok((await log('?by=mail')).every((e) => e.by === 'mail')); assert.equal((await log("?by=x' or 1=1")).length, 0)
+  })
+})
+
+describe('who added and who changed', () => {
+  it('is written for every kind of record, and a mail from outside changes nothing', async () => {
+    const me = await userOf(k); await join(k, 'm@studio.example', 'manager'); const boss = await signedIn(k, 'm@studio.example'), id = await userOf(k, 'm@studio.example')
+    await add('s1'); await act({ do: 'rename', id: 's1', name: 'דבורה' }, boss); await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await act({ do: 'join', group: 'g1', set: { subject: 'ברוכים הבאים' } }, boss); await put('file-1', 'a.pdf')
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter())
+    const s = await state(), one = s.subscribers.find((x: any) => x.id === 's1'), mailed = s.subscribers.find((x: any) => x.source === 'mail')
+    assert.deepEqual([one.by, one.edited.by, s.groups[0].by, s.groups[0].edited.by, s.files[0].by, s.files[0].edited], [me, id, me, id, me, undefined]); assert.deepEqual([mailed.by, mailed.edited], [undefined, undefined]); assert.equal(s.names[id], 'm@studio.example')
+  })
+  it('staff learn only the names that stand on what they see, and no address', async () => {
+    await join(k, 'v@studio.example', 'viewer'); await add('s1'); const v = await signedIn(k, 'v@studio.example'), names = async () => (await json(await get('/state', v))).names; assert.deepEqual(await names(), {}); await k.db.system((q) => q("update users set name = 'תמר' where email = $1", [OWNER])); assert.deepEqual(Object.values(await names()), ['תמר'])
+  })
+  it('names somebody who left, but never somebody from another business', async () => {
+    await join(k, 'm@studio.example', 'manager'); const id = await userOf(k, 'm@studio.example'); await add('s1'); await act({ do: 'rename', id: 's1', name: 'א' }, await signedIn(k, 'm@studio.example')); await k.db.system(async (q) => { await q('delete from members where user_id = $1', [id]); await createStudio(q, { name: 'אחר', handle: 'acher', owner: 'o@acher.example' }) })
+    const { names } = await state(); assert.equal(names[id], 'm@studio.example'); assert.ok(!Object.values(names).includes('o@acher.example'))
+  })
+})
+
+describe('the trash', () => {
+  it('a group comes back with its people and its address, under a free name', async () => {
+    await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await add('s1', { groups: ['g1'] }); await act({ do: 'deleteGroup', id: 'g1' }); await later(29)
+    const [t] = (await state()).trash; assert.deepEqual([t.kind, t.title, t.size, t.by], ['group', 'סדנאות', 1, await userOf(k)])
+    await act({ do: 'createGroup', id: 'g2', name: 'סדנאות', slug: 'sadna2' }); assert.equal(await act({ do: 'restoreGroup', id: 'g1' }), undefined)
+    const s = await state(); assert.deepEqual(s.groups.map((g: any) => g.name).sort(), ['סדנאות', 'סדנאות 2']); assert.deepEqual(s.subscribers[0].groups, ['g1']); assert.equal(s.trash.length, 0)
+  })
+  it('after thirty days, or after deleting for good, nothing comes back', async () => {
+    for (const g of ['g1', 'g2']) { await act({ do: 'createGroup', id: g, name: g, slug: g }); await act({ do: 'deleteGroup', id: g }) }
+    await put('file-1', 'a.pdf'); await act({ do: 'deleteFile', id: 'file-1' }); await act({ do: 'purgeGroup', id: 'g2' }); assert.match((await act({ do: 'restoreGroup', id: 'g2' }))!, /אי אפשר/)
+    await later(31); assert.equal((await state()).trash.length, 0); assert.match((await act({ do: 'restoreGroup', id: 'g1' }))!, /אי אפשר/); assert.match((await act({ do: 'restoreFile', id: 'file-1' }))!, /אי אפשר/)
+    await tidy(k.db, clock); assert.equal((await k.db.system((q) => q('select 1 from files where bytes is not null'))).length, 0); assert.equal((await k.db.system((q) => q('select 1 from groups where purged_at is null'))).length, 0)
+  })
+  it('deleting for good never touches what is not in the trash', async () => {
+    await act({ do: 'createGroup', id: 'g1', name: 'א', slug: 'g1' }); await add('s1', { groups: ['g1'] }); await put('file-1', 'a.pdf'); await act({ do: 'purgeGroup', id: 'g1' }); await act({ do: 'purgeFile', id: 'file-1' })
+    const s = await state(); assert.equal(s.groups.length, 1); assert.deepEqual(s.subscribers[0].groups, ['g1']); assert.ok((await k.db.system((q) => q('select bytes from files')))[0].bytes)
+  })
+  it('a mail that was turned down can be brought back, and then approved', async () => {
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ sign: false })); const h = (await state()).held[0]; await act({ do: 'dismiss', id: h.id })
+    const s = await state(); assert.equal(s.held.length, 0); assert.deepEqual([s.trash[0].kind, s.trash[0].id], ['held', h.id]); assert.equal(await act({ do: 'recall', id: h.id }), undefined); assert.equal((await state()).held.length, 1)
+    await act({ do: 'admit', id: h.id }); assert.match((await act({ do: 'recall', id: h.id }))!, /אי אפשר/); assert.equal((await log()).at(0)!.facts.sender, 'miriam@post.example')
+  })
+  it('whoever asked to leave is never brought back, even after the studio removed them first', async () => {
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter()); const { id } = (await state()).subscribers[0]; await act({ do: 'remove', ids: [id] }); assert.equal((await state()).subscribers[0].ended.mine, true)
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ text: 'הסרה' })); await act({ do: 'restore', ids: [id] }); const s = (await state()).subscribers[0]; assert.deepEqual([s.status, s.ended.mine], ['removed', undefined])
+  })
+  it('a request that came back from the trash does not outweigh a later wish to leave', async () => {
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ sign: false })); const h = (await state()).held[0]; await act({ do: 'dismiss', id: h.id }); clock = new Date(Date.now() + 1000)
+    await k.db.system((q) => q("insert into subscribers (tenant_id, id, email, status, source, joined_at, ended_at, ended_by) values ($1, 'x', 'miriam@post.example', 'removed', 'mail', now(), now() + interval '1 second', 'person')", [k.tenant])); await act({ do: 'recall', id: h.id })
+    assert.match((await act({ do: 'admit', id: h.id }))!, /מייל חדש/); await k.db.system((q) => q("update subscribers set status = 'blocked', ended_by = 'provider', ended_at = now() - interval '9 days'")); assert.match((await act({ do: 'admit', id: h.id }))!, /מייל חדש/); assert.equal((await state()).subscribers[0].status, 'blocked')
+  })
+  it('each role restores only what it may delete', async () => {
+    await act({ do: 'createGroup', id: 'g1', name: 'א', slug: 'g1' }); await act({ do: 'deleteGroup', id: 'g1' }); await join(k, 'v@studio.example', 'viewer'); const v = await signedIn(k, 'v@studio.example')
+    for (const a of ['restoreGroup', 'purgeGroup', 'restoreFile', 'purgeFile', 'recall', 'purgeHeld'] as const) assert.equal((await post('/act', { do: a, id: 'g1' }, v)).status, 403, a)
+  })
+})
+
+describe('the export', () => {
+  const ask = async (cookie = admin) => { const r = await post('/export', {}, cookie); return { status: r.status, ...(await json(r)) } as { status: number; ticket: string; code?: string; error?: string } }
+  const unpack = (b: Buffer) => { const dir = mkdtempSync(path(tmpdir(), 'laiby-')); try { writeFileSync(path(dir, 'x.zip'), b); return JSON.parse(execFileSync('python3', ['-I', '-c', 'import zipfile,sys,json\nz=zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nprint(json.dumps({n:z.read(n).decode("utf-8","replace") for n in z.namelist()}))', path(dir, 'x.zip')], { maxBuffer: 1e8 }).toString()) as Record<string, string> } finally { rmSync(dir, { recursive: true }) } }
+  it('holds everything of this business and nothing of another', async () => {
+    await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await add('s1', { name: '=HYPERLINK("http://x")', groups: ['g1'] }); await put('file-1', 'מחירון.pdf', '%PDF original'); await act({ do: 'import', people: Array.from({ length: 1500 }, (_, i) => ({ id: 'n' + i, email: `n${i}@post.example`, name: '' })), group: '', source: 'לקוחות', at: '' })
+    await k.db.system(async (q) => { const other = await createStudio(q, { name: 'אחר', handle: 'acher', owner: 'o@acher.example' }); await q("insert into subscribers (tenant_id, id, email, status, source, joined_at) values ($1, 'z', 'foreign@post.example', 'active', 'mail', now())", [other]) })
+    const { ticket } = await ask(), r = await get('/export?ticket=' + ticket); assert.equal(r.headers.get('content-type'), 'application/zip')
+    const all = unpack(Buffer.from(await r.arrayBuffer())), people = all['טבלאות/מנויים.csv']
+    assert.ok(people.startsWith('\ufeff')); assert.equal(people.trim().split('\r\n').length, 1502); assert.match(people, /"'=HYPERLINK\(""http:\/\/x""\)",s1@post\.example,פעיל,ידני,סדנאות/)
+    assert.equal(all['קבצים/מחירון.pdf'], '%PDF original'); assert.match(all['קראו אותי.txt'], /מנויים: 1,501/); assert.match(all['טבלאות/יומן פעילות.csv'], /ייבוא רשימה/); assert.match(all['טבלאות/צוות.csv'], /owner@studio\.example,ניהול מלא/)
+    assert.doesNotMatch(JSON.stringify(all), /foreign@|acher/)
+  })
+  it('is for full managers, after a recent second step, a few times an hour, and the other managers hear of it', async () => {
+    await join(k, 'm@studio.example', 'manager'); assert.equal((await ask(await signedIn(k, 'm@studio.example'))).status, 403)
+    await join(k, 'two@studio.example', 'admin'); clock = new Date(clock.getTime() + 31 * 6e4); assert.equal((await ask()).code, 'again'); clock = new Date()
+    for (let i = 0; i < 5; i++) assert.equal((await ask()).status, 200)
+    assert.equal((await ask()).status, 429); await flush(k.db, k.provider); assert.ok(k.sent.length && k.sent.every((m) => m.to === 'two@studio.example' && /יוצאו/.test(m.subject))); assert.equal((await log())[0].do, 'export')
+  })
+  it('the permit works once, soon, and only where it was asked for', async () => {
+    const elsewhere = await signedIn(k), a = await ask(); assert.equal((await get('/export?ticket=' + a.ticket, elsewhere)).status, 403); assert.equal((await get('/export?ticket=' + a.ticket)).status, 403, 'a wrong try spends it')
+    const b = await ask(), r = await get('/export?ticket=' + b.ticket); assert.equal(r.status, 200); await r.arrayBuffer(); assert.equal((await get('/export?ticket=' + b.ticket)).status, 403); assert.equal((await get('/export')).status, 403)
+  })
+  it('one at a time, and it stops when the person is taken off the team', async () => {
+    await join(k, 'two@studio.example', 'admin'); const two = await signedIn(k, 'two@studio.example'), id = await userOf(k, 'two@studio.example')
+    for (let i = 0; i < 8; i++) assert.equal((await fetch(`${url}/files?id=big-${i}&name=b${i}.zip`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: admin }, body: randomBytes(3_900_000) })).status, 200)
+    const a = await ask(two), r = await get('/export?ticket=' + a.ticket, two); assert.equal(r.status, 200); assert.equal((await ask()).status, 409) // nobody reads yet, so it waits half way
+    assert.equal((await post('/team', { do: 'remove', user: id })).status, 200); await assert.rejects(r.arrayBuffer()); assert.equal((await ask()).status, 200)
+  })
+  it('cells and file names cannot do harm', async () => {
+    assert.deepEqual(['=1+1', '+972', '-x', '@a', '\t=1', 'א,ב', 'שלום', 5, null].map(cell), ["'=1+1", "'+972", "'-x", "'@a", "'\t=1", '"א,ב"', 'שלום', '5', '']); assert.equal(safeName('../../etc/passwd'), 'etc passwd'); assert.equal(safeName('...'), 'ללא שם')
+    const out: Buffer[] = [], z = zip(async (b) => { out.push(b) }, new Date()); await z.add('a/א.txt', ['one']); await z.add('a/א.txt', ['two', Buffer.alloc(3e5, 'x')]); await z.end(); const all = unpack(Buffer.concat(out)); assert.deepEqual(Object.keys(all), ['a/א.txt', 'a/א 2.txt']); assert.equal(all['a/א 2.txt'].length, 300_003)
+    const cut = zip(async () => { throw new Error('gone') }, new Date()); await assert.rejects(cut.add('a', [Buffer.alloc(1e6)]), /gone/)
+  })
+})
+
+describe('corrections', () => {
+  const note = { do: 'add', id: 'c1', page: 'groups/g1', place: { path: 'main > .bar', label: 'שמירה', evil: 'x' }, note: ' הכפתור קרוב מדי ' }
+  it('belong to the founder alone', async () => {
+    assert.equal((await post('/corrections', note)).status, 200); await post('/corrections', note); const [c, ...rest] = await json(await get('/corrections')); assert.equal(rest.length, 0); assert.deepEqual([c.note, c.place], ['הכפתור קרוב מדי', { path: 'main > .bar', label: 'שמירה' }]); assert.equal((await state()).me.founder, true)
+    await join(k, 'two@studio.example', 'admin'); const two = await signedIn(k, 'two@studio.example'); assert.equal((await get('/corrections', two)).status, 404); assert.equal((await post('/corrections', { do: 'delete', id: 'c1' }, two)).status, 404); assert.equal((await json(await get('/state', two))).me.founder, undefined)
+    await assert.rejects(k.db.tenant(k.tenant, (q) => q('select * from corrections')), /permission denied/)
+  })
+  it('are closed, opened and deleted; an empty one is refused', async () => {
+    await post('/corrections', note); await post('/corrections', { do: 'done', id: 'c1', on: true }); assert.ok((await json(await get('/corrections')))[0].done); await post('/corrections', { do: 'done', id: 'c1', on: false }); assert.equal((await json(await get('/corrections')))[0].done, undefined)
+    await post('/corrections', { do: 'delete', id: 'c1' }); assert.deepEqual(await json(await get('/corrections')), []); for (const bad of [{ ...note, note: ' ' }, { ...note, id: '../x' }, { do: 'x', id: 'c1' }]) assert.equal((await post('/corrections', bad)).status, 400)
+  })
+})

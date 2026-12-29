@@ -1,17 +1,21 @@
 /** Workspace state and commands. The behaviour is ported one-to-one from the approved prototype;
     the agent itself is scripted (see SAMPLES) and nothing leaves the browser. */
 import { spaced } from '../data/space'
+import { keepsFrom } from '../data/trash'
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
 import { cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
 import { connected } from '../data/api'
 import { answer, recordsText, topicOf } from '../data/ask'
-import { db } from '../data/db'
+import { commit, db } from '../data/db'
+import type { Campaign } from '../data/types'
 import * as dialogs from './dialogs'
 
 type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
-const KEY = spaced('laiby.workspace.v1'), FAV = spaced('laiby.favorites.v1')
+/** A deleted conversation waits here for thirty days, in this browser like the rest of it. */
+export type Binned = { doc: Doc; at: string; /** The mail it was: its audience, and the time it missed. */ mail?: Campaign }
+const KEY = spaced('laiby.workspace.v1'), BIN = spaced('laiby.bin.v1'), BIN_MAX = 1_500_000, FAV = spaced('laiby.favorites.v1')
 
 /** Share of the split pane given to the panel, per screen family. */
 export const SPLIT = { workspace: 53, detail: 38, mail: 47 }
@@ -27,7 +31,8 @@ const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage
 ws.data = read<Doc[]>(KEY) ?? (connected ? [] : SAMPLES).map((s, i) => makeDoc(s, i, ['היום', 'היום', 'אתמול', 'אתמול', 'השבוע', 'השבוע'][i]))
 // A number is never used again, even after its conversation was deleted: a sent mail may still point to it.
 const used = [...(read<{ docId?: number }[]>('laiby.mails.v1') ?? []), ...(read<{ campaigns?: { docId?: number }[] }>('laiby.demo.v2')?.campaigns ?? [])].map((c) => c.docId ?? 0)
-ws.seq = Math.max(9, ...ws.data.map((d) => d.id), ...used) + 1
+let bin = (read<Binned[]>(BIN) ?? []).filter((x) => Date.parse(x.at) > keepsFrom().getTime())
+ws.seq = Math.max(9, ...ws.data.map((d) => d.id), ...bin.map((x) => x.doc.id), ...used) + 1
 ws.savedItems = read<Favorite[]>(FAV) ?? []
 
 const listeners = new Set<() => void>()
@@ -47,7 +52,11 @@ const snapshot = () => structuredClone(blocks())
 export const editing = () => !!ws.current && ws.ed === ws.current.id
 
 export function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(ws.data)); ws.storageOK = true; ws.savedOnce = true } catch { ws.storageOK = false }
+  for (;;) {
+    try { localStorage.setItem(KEY, JSON.stringify(ws.data)); ws.storageOK = true; ws.savedOnce = true; return } catch { ws.storageOK = false }
+    if (!bin.length) return // work in progress comes before what was deleted: the oldest of it makes room
+    setBin(bin.slice(0, -1))
+  }
 }
 export function writeVersion(list: Block[], title: string, old: Block[]) {
   const c = ws.current!, n = c.versions.length + 1
@@ -429,12 +438,27 @@ export function copyFavorite(i: number, hands = false) {
   ws.data.unshift(d); save(); if (hands) { writeDoc(d.id); return edit() } openChat(d.id)
   if (innerWidth <= 850) { ws.view = true; emit() }
 }
+export const binned = () => bin
+/** The newest stay when the device has no room for all of them. */
+function setBin(list: Binned[]) {
+  let size = 0; bin = list.filter((x, i) => i < 60 && (size += JSON.stringify(x).length) < BIN_MAX)
+  for (;;) { try { localStorage.setItem(BIN, JSON.stringify(bin)); break } catch { if (!bin.length) break; bin = bin.slice(0, -1) } }
+}
+/** A mail comes back with its own audience. One whose group is gone has none, and never widens to everyone. */
+function revive(mail?: Campaign) {
+  const now = db(); if (!mail || now.campaigns.some((c) => c.docId === mail.docId)) return
+  const { stored: _, ...c } = mail; commit({ ...now, campaigns: [{ ...c, audience: c.audience === 'all' || now.groups.some((g) => g.id === c.audience) ? c.audience : '' }, ...now.campaigns] })
+}
+const bringBack = (x: Binned, at: number) => { if (ws.data.some((d) => d.id === x.doc.id)) return; ws.data.splice(Math.min(at, ws.data.length), 0, x.doc); revive(x.mail); save(); purgeDoc(x.doc.id) }
+export function purgeDoc(id: number) { setBin(bin.filter((x) => x.doc.id !== id)); emit() }
+export function restoreDoc(id: number) { const x = bin.find((b) => b.doc.id === id); if (x) { x.doc.day = 'היום'; bringBack(x, 0) } }
 export function removeDoc(d: Doc) {
-  const at = ws.data.indexOf(d)
+  const at = ws.data.indexOf(d), mail = db().campaigns.find((c) => c.docId === d.id && c.status === 'draft'), kept: Binned = { doc: d, at: new Date().toISOString(), ...(mail ? { mail } : {}) }
+  setBin([kept, ...bin.filter((x) => x.doc.id !== d.id)])
   ws.data = ws.data.filter((x) => x !== d)
   if (d === ws.current) openChat(undefined, location.hash.replace(/^#\/?/, '')); else { save(); emit() }
   save()
-  return () => { ws.data.splice(Math.min(at, ws.data.length), 0, d); save(); emit() }
+  return () => bringBack(kept, at)
 }
 
 /* Keyboard: undo and redo work in the editor and across versions. */

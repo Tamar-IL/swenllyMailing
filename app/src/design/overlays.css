@@ -63,3 +63,11 @@ dialog.finder::backdrop { background: var(--scrim-light); backdrop-filter: blur(
   #hits button > small { display: none; }
   .selection { max-width: 96vw; }
 }
+
+/* Choosing a place for a correction */
+.pickFrame { position: fixed; z-index: var(--z-toast); border: 2px solid var(--focus-ring); border-radius: var(--r-field); background: var(--fill-hover); pointer-events: none; }
+.pickBar { position: fixed; z-index: var(--z-toast); inset-block-end: 24px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); padding-block: 8px; padding-inline: 20px 8px; border-radius: var(--r-pop); background: var(--pine); color: var(--text-inverse); font-size: var(--text-14); box-shadow: var(--e-float); animation: rise var(--t-fast) both; }
+.pickBar span { margin-inline-end: 8px; }
+.pickBar button { color: var(--mint); white-space: nowrap; }
+.pickBar button:hover { background: var(--fill-inverse); }
+body:has(.pickBar) { cursor: crosshair; }

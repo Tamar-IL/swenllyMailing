@@ -122,10 +122,10 @@ describe('leaving', () => {
     assert.equal(await mail(), 'returned'); const back = (await person())!; assert.equal(back.status, 'active'); assert.equal(back.consent.past!.length, 1)
   })
   it('a thank-you after leaving is not a request to come back', async () => { await mail(); await mail({ text: 'הסרה' }); assert.equal(await mail({ text: 'תודה', head: ['In-Reply-To: <a@laiby.example>'] }), 'forwarded'); assert.equal((await person())!.status, 'removed') })
-  it('the owner can undo their own removal, for an hour', async () => {
+  it('the owner can undo their own removal, for thirty days', async () => {
     await mail(); const { id } = (await person())!
     await act({ do: 'remove', ids: [id] }); await act({ do: 'restore', ids: [id] }); assert.equal((await person())!.status, 'active')
-    await act({ do: 'remove', ids: [id] }); await act({ do: 'restore', ids: [id] }, new Date(Date.now() + 2 * 36e5)); assert.equal((await person())!.status, 'removed')
+    await act({ do: 'remove', ids: [id] }); await act({ do: 'restore', ids: [id] }, new Date(Date.now() + 31 * 864e5)); assert.equal((await person())!.status, 'removed')
   })
 })
 

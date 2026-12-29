@@ -12,7 +12,7 @@ belong to the Caddy of whatsapp-web-client. It opens no port of its own, and doe
 | `https://laiby.app` | The site |
 | `<studio>@laiby.app`, `<studio>.<group>@laiby.app` | Joining. **The address is the sign-up form**, so it is as short as possible |
 | `laiby@laiby.app` | Sign-in codes |
-| `info@`, `support@`, `postmaster@`, `abuse@` | Reserved: no studio can take them. Laiby passes them on to `SUPPORT_EMAIL`, your own mailbox, up to 30 an hour |
+| `info@`, `support@`, `postmaster@`, `abuse@` | Reserved: no studio can take them. Mail to them becomes a ticket on the screen "פניות לתמיכה", which only you see. Nothing is passed on to your own mailbox |
 
 Mail to all of `laiby.app` goes to Amazon, so do not also connect a Zoho or Google mailbox to this domain.
 Do not change the mail domain after the first address is printed: the old addresses would stop working.
@@ -37,7 +37,7 @@ The key can neither send as `mg.swenlly.com`, the older system's domain, nor cha
 git clone -b claude/quirky-heisenberg-s8ggaz https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
 cd /opt/laiby/deploy
 ./make-secrets.sh
-nano laiby.env              # AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and SUPPORT_EMAIL. Never in a chat
+nano laiby.env              # AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and FOUNDER_EMAIL (the address you sign in with). Never in a chat
 docker compose build
 docker compose run --rm laiby-web node src/amazon-setup.ts   # prepares Amazon and prints the DNS records of step 3
 RELEASE=$(git rev-parse --short HEAD) docker compose up -d

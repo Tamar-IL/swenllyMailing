@@ -74,7 +74,7 @@ describe('sending through Amazon', () => {
     await k.db.tenant(k.tenant, (q) => q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) values ($1, 's1', 'miriam@post.example', '', 'active', 'mail', $2)", [k.tenant, WED]))
     await k.db.tenant(k.tenant, (q) => perform(q, { tenant: k.tenant, domain: DOMAIN, now: WED }, { do: 'send', id: 'c-1', title: 'x', audience: 'all', content: [{ type: 'subject', text: 'נושא' }, { type: 'text', text: 'שלום' }] }))
     let t = WED, sends = 0; answer = () => { sends++; throw new Error('timeout') }; const site = { domain: DOMAIN, base: '' }, send = sender(A, DOMAIN, now); await sendSome(k.db, site, send, () => t); assert.equal(sends, 1)
-    const [d] = await k.db.system((q) => q('select key from deliveries')); const on = { deps: k.deps, desk: '', heard: () => {} }
+    const [d] = await k.db.system((q) => q('select key from deliveries')); const on = { deps: k.deps, heard: () => {} }
     answer = (c) => (c.url.href === CERT ? new Response(pem) : undefined); assert.equal(await mailbox(A).hear(notice(event('Send', d.key)), on), true)
     answer = () => { sends++; return json(200, { MessageId: 'again' }) }; t = new Date(WED.getTime() + 6e5); while (await sendSome(k.db, site, send, () => t) === 'more'); assert.equal(sends, 1)
     assert.deepEqual(await k.db.system((q) => q('select status, provider_id from deliveries')), [{ status: 'sent', provider_id: '<m1@eu-north-1.amazonses.com>' }])
@@ -111,7 +111,7 @@ describe('mail that arrives through Amazon', () => {
       if (c.method === 'DELETE') { store.delete(name); return new Response(null, { status: 204 }) }
       const b = store.get(name); return b ? new Response(new Uint8Array(b)) : new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 })
     }
-    web = serve({ ...k.deps }, { amazon: mailbox(A), mailgunKey: '', brevoHook: '', publicUrl: 'http://localhost', app: '/tmp', support: 'me@home.example' }); await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok)); url = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`
+    web = serve({ ...k.deps }, { amazon: mailbox(A), mailgunKey: '', brevoHook: '', publicUrl: 'http://localhost', app: '/tmp' }); await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok)); url = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`
   })
   afterEach(() => web.close())
   it('joins a person, deletes the stored mail, and a second notice does nothing', async () => {
@@ -123,19 +123,20 @@ describe('mail that arrives through Amazon', () => {
     for (const a of [{ type: 'S3', bucketName: 'other', objectKey: 'in/abcdefghij1' }, { type: 'S3', bucketName: 'laiby-mail-123456789012', objectKey: 'in/../../secret-thing' }]) await hook(notice(arrived('x', ['egoz@' + DOMAIN], { action: a }))); assert.equal(calls.filter((c) => c.url.hostname.includes('s3')).length, 0)
   })
   it('mail whose notice never came is found later, by the address Amazon wrote on it', async () => {
-    const mime = await letter(), on: Listener = { deps: k.deps, desk: '', heard: () => {} }; store.set('in/abcdefghij2', Buffer.concat([Buffer.from(`Return-Path: <miriam@post.example>\r\nReceived: from mx.post.example (mx.post.example [1.2.3.4])\r\n by inbound-smtp.eu-north-1.amazonaws.com with SMTP id abc\r\n for egoz@${DOMAIN};\r\n Wed, 30 Dec 2026 08:00:00 +0000 (UTC)\r\n`), mime]))
+    const mime = await letter(), on: Listener = { deps: k.deps, heard: () => {} }; store.set('in/abcdefghij2', Buffer.concat([Buffer.from(`Return-Path: <miriam@post.example>\r\nReceived: from mx.post.example (mx.post.example [1.2.3.4])\r\n by inbound-smtp.eu-north-1.amazonaws.com with SMTP id abc\r\n for egoz@${DOMAIN};\r\n Wed, 30 Dec 2026 08:00:00 +0000 (UTC)\r\n`), mime]))
     old = new Date().toISOString(); await mailbox(A).sweep(on); assert.equal(store.size, 1, 'its notice may still be on the way'); old = new Date(Date.now() - 36e5).toISOString(); await mailbox(A).sweep(on); assert.deepEqual(await people(), ['miriam@post.example']); assert.equal(store.size, 0)
   })
   it('a virus is found without the notice too', async () => {
-    store.set('in/abcdefghij4', Buffer.concat([Buffer.from('X-SES-Spam-Verdict: PASS\r\nX-SES-Virus-Verdict: FAIL\r\n'), await letter()])); await mailbox(A).sweep({ deps: k.deps, desk: '', heard: () => {} }); assert.deepEqual(await people(), []); assert.equal(store.size, 0)
+    store.set('in/abcdefghij4', Buffer.concat([Buffer.from('X-SES-Spam-Verdict: PASS\r\nX-SES-Virus-Verdict: FAIL\r\n'), await letter()])); await mailbox(A).sweep({ deps: k.deps, heard: () => {} }); assert.deepEqual(await people(), []); assert.equal(store.size, 0)
   })
   it('a fault keeps the mail, and Amazon is told to try again', async () => {
     store.set('in/abcdefghij3', await letter()); const was = answer; answer = (c) => (c.url.hostname.includes('.s3.') ? new Response('', { status: 503 }) : was(c)); assert.equal((await hook(notice(arrived('abcdefghij3', ['egoz@' + DOMAIN])))).status, 500); assert.equal(store.size, 1)
   })
-  it('mail to support@ goes to the people who run Laiby, up to a limit', async () => {
-    for (let i = 0; i < 32; i++) { store.set('in/abcdefghi' + (10 + i), await letter({ to: 'support@' + DOMAIN, subject: 'עזרה', text: 'לא מצליח' })); await hook(notice(arrived('abcdefghi' + (10 + i), ['support@' + DOMAIN]))) }
-    const out = await k.db.system((q) => q("select mail from outbox where kind = 'desk'")); assert.equal(out.length, 30); assert.equal(store.size, 2, 'the rest waits for room')
-    store.set('in/abcdefghi10', await letter({ to: 'support@' + DOMAIN, subject: 'עזרה' })); await hook(notice(arrived('abcdefghi10', ['support@' + DOMAIN]))); assert.equal(store.size, 2, 'passed on once, and only once'); assert.equal(out[0].mail.to, 'me@home.example'); assert.equal(out[0].mail.replyTo.email, 'miriam@post.example'); assert.ok(out[0].mail.text.includes('לא מצליח')); assert.deepEqual(await people(), [])
+  it('mail to support@ becomes a ticket, and past the limit it waits in the store', async () => {
+    const one = async (i: number, from = 'miriam@post.example') => { store.set('in/abcdefghi' + (10 + i), await letter({ from, to: 'support@' + DOMAIN, subject: 'עזרה', text: 'לא מצליח' })); await hook(notice(arrived('abcdefghi' + (10 + i), ['support@' + DOMAIN]))) }
+    for (let i = 0; i < 22; i++) await one(i)
+    const count = async () => (await k.db.system((q) => q('select count(*)::int as n from tickets')))[0].n; assert.equal(await count(), 20); assert.equal(store.size, 2, 'the rest waits for room')
+    await one(0); assert.equal(store.size, 2); assert.equal(await count(), 20, 'taken in once, and only once'); assert.equal((await k.db.system((q) => q('select 1 from outbox'))).length, 0, 'nothing is mailed'); assert.deepEqual(await people(), [])
   })
   it('the first connection is confirmed only at Amazon’s own address', async () => {
     const c = (SubscribeURL: string) => notice('confirm', { Type: 'SubscriptionConfirmation', Token: 't', SubscribeURL }), good = 'https://sns.eu-north-1.amazonaws.com/?Action=ConfirmSubscription&Token=t'

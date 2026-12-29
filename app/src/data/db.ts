@@ -7,6 +7,8 @@ import { joinByMail, mergeDrafts } from './ops'
 import { DEMO_ME, may, needs, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
 import { seed, STUDIO } from './seed'
 import { enterSpace, spaced } from './space'
+import { JOURNAL, record } from './journal'
+import { stamped } from './made'
 import type { Campaign, Db, Repository } from './types'
 import { revert } from './undo'
 import { brand } from '../workspace/model'
@@ -27,7 +29,7 @@ export const mockRepository: Repository = {
     return seed()
   },
   async save(db) { if (flag() !== 'empty') localStorage.setItem(KEY, JSON.stringify(db)) },
-  reset() { localStorage.removeItem(KEY) },
+  reset() { localStorage.removeItem(KEY); localStorage.removeItem(JOURNAL) },
 }
 /** Everything comes from the server except drafts: a draft is a conversation in this browser until it is scheduled or sent.
     What is kept here is which conversation each mail came from. */
@@ -115,10 +117,11 @@ export function send(a: Action): Promise<boolean> {
 /** Applies an action here and on the server. Returns the reason when the rules refuse it. */
 export function act(a: Action, message?: string, undo = false): string | undefined {
   const need = needs(a); if (need && !can(need)) { toast(REFUSED); return REFUSED }
-  const before = store.db, next = apply(before, a)
-  if ('error' in next) return next.error
+  const before = store.db, done = apply(before, a)
+  if ('error' in done) return done.error
+  const next = stamped(before, done, me()?.id, !/Group$/.test(a.do)); if (!connected) record(before, next, a)
   const back = undo ? inverse(before, a) : []
-  commit(next, message, undo, () => back.forEach((b) => void send(b)))
+  commit(next, message, undo, () => back.forEach((b) => { if (!connected) record(next, before, b); void send(b) }))
   void send(a)
 }
 /** DEMO only: a mail arrives at a join address, exactly as the server would handle it. */

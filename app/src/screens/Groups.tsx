@@ -9,7 +9,7 @@ import { navigate, useRoute } from '../shell/router'
 import { Button, closeDialog, confirmDialog, copyString, Count, Field, Fold, Icon, IconButton, InlineEdit, LaibyNote, openDialog, SkeletonRows, Tabs } from '../ui'
 import { Turn } from './MailArt'
 import { showGroup } from './Subscribers'
-import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
+import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
 
 const people = (n: number) => (n === 1 ? 'מנוי אחד' : `${ops.num(n)} מנויים`)
 const kept: { panel: Record<string, boolean>; recent: boolean } = { panel: {}, recent: true }
@@ -44,7 +44,10 @@ function NewGroup() {
 const createGroup = () => openDialog({ title: 'קבוצה חדשה', body: <NewGroup /> })
 function removeGroup(g: Group) {
   const planned = current().campaigns.filter((c) => c.audience === g.id && c.status === 'scheduled').length
-  confirmDialog({ title: `למחוק את ״${g.name}״?`, text: `המנויים יישארו ברשימה. מי שישלחו מייל לכתובת הקבוצה יצטרפו לרשימה הכללית.${planned ? ` ${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `${planned} דיוורים מתוזמנים יחזרו`} לטיוטה בלי קהל.` : ''}`, action: 'מחיקת הקבוצה', run: () => { act({ do: 'deleteGroup', id: g.id }, 'הקבוצה נמחקה', true); navigate('groups') } })
+  const run = () => { act({ do: 'deleteGroup', id: g.id }, 'הקבוצה נמחקה', true); navigate('groups') }
+  // It comes back with one click for thirty days, so it is asked only when mail that was already scheduled would stop.
+  if (!planned) return run()
+  confirmDialog({ title: `למחוק את ״${g.name}״?`, text: `המנויים יישארו ברשימה. מי שישלחו מייל לכתובת הקבוצה יצטרפו לרשימה הכללית.${planned ? ` ${planned === 1 ? 'דיוור מתוזמן אחד יחזור' : `${planned} דיוורים מתוזמנים יחזרו`} לטיוטה בלי קהל.` : ''}`, action: 'מחיקת הקבוצה', run })
 }
 
 /* Mail whose sender could not be verified */
@@ -53,7 +56,7 @@ function HeldList() {
   if (!db.held.length) return <><p>אין פניות שמחכות להחלטה.</p><Button cls="dark" onClick={closeDialog}>סגירה</Button></>
   return <><p>אפשר לצרף רק את מי שמוכר לך. מי שלא יצורפו לא יקבלו דבר.</p><div className="heldList">{db.held.map((h) => (
     <div key={h.id}><div className="grow"><b>{h.name || <bdi dir="ltr">{h.email}</bdi>}</b>{h.name && <small><bdi dir="ltr">{h.email}</bdi></small>}<p>״{h.text}״</p><small>{ops.groupName(db, h.group)} · {ops.when(h.at)} · {h.reason}</small></div>
-      <div className="row"><Button cls="line" onClick={() => act({ do: 'admit', id: h.id }, 'נוסף לרשימה')}>צירוף</Button><IconButton icon="trash" label={`מחיקת הפנייה של ${h.name || h.email}`} onClick={() => act({ do: 'dismiss', id: h.id })} /></div></div>
+      <div className="row"><Button cls="line" onClick={() => act({ do: 'admit', id: h.id }, 'נוסף לרשימה')}>צירוף</Button><IconButton icon="trash" label={`מחיקת הפנייה של ${h.name || h.email}`} onClick={() => act({ do: 'dismiss', id: h.id }, 'הפנייה נמחקה', true)} /></div></div>
   ))}</div></>
 }
 const openHeld = () => openDialog({ title: 'פניות שלא אומתו', body: <HeldList /> })
@@ -112,6 +115,7 @@ function Detail({ id, db }: { id: string; db: Db }) {
           <p className="quiet">{group ? 'מייל לכתובת הזאת מצרף לקבוצה וגם לרשימה הכללית.' : 'מייל לכתובת הזאת מצרף לרשימה, בלי קבוצה.'}</p>
         </section>
         <section><Reply id={id} db={db} join={join} address={address} /></section>
+        {group && <MadeBy of={group} />}
       </div>
       {mine && <div className="bar">{connected ? <Button cls="dark" icon="mail" onClick={() => act({ do: 'test', group: id }, 'מייל ניסיון נשלח אליך')}>שליחת ניסיון אליי</Button> : <Button cls="dark" icon="envelope" onClick={() => tryJoin(id)}>הדמיית הצטרפות</Button>}</div>}
     </section>

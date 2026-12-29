@@ -12,12 +12,17 @@ import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, to
 import { addressOf } from '../data/join'
 import { copyString } from '../ui/overlay'
 import { Bubble } from './Bubble'
+import { openExport } from './Export'
+import { startPick } from './Pick'
+import { mayRead } from '../data/activity'
 import { openSupport } from './Support'
 import { byLaiby, navigate, useRoute } from './router'
 
 type Place = { to: string; label: string; icon: IconName; also?: string }
 const MAIN: Place[] = [{ to: 'home', label: 'סקירה', icon: 'reports' }, { to: 'campaigns', label: 'דיוורים', icon: 'mail', also: 'write' }, { to: 'subscribers', label: 'מנויים', icon: 'contacts' }, { to: 'groups', label: 'קבוצות', icon: 'tag' }]
 const TOOLS: Place[] = [{ to: 'templates', label: 'תבניות', icon: 'template' }, { to: 'files', label: 'קבצים', icon: 'attachment' }, { to: 'import', label: 'ייבוא רשימה', icon: 'import' }, { to: 'domain', label: 'דומיין', icon: 'link' }]
+/** For whoever runs Laiby itself. */
+const RUN: Place[] = [{ to: 'tickets', label: 'פניות לתמיכה', icon: 'chats' }]
 /** Where the owner last worked alone, so switching back returns there. */
 let lastPlace = 'home'
 export const REFERENCE = location.hash.includes('reference') // hides the added links, for overlay comparison with the prototype
@@ -68,9 +73,10 @@ function Ways() {
     </div>
   )
 }
+const told = (to: string) => (to === 'tickets' && me()?.tickets ? `, ${me()!.tickets === 1 ? 'אחת ממתינה' : `${me()!.tickets} ממתינות`}` : '')
 const Places = ({ list, compact }: { list: Place[]; compact?: boolean }) => {
   const { path } = useRoute()
-  return list.filter((n) => (n.to !== 'import' && n.to !== 'domain') || can(n.to)).map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={path === n.to || path === n.also ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
+  return list.filter((n) => (n.to !== 'import' && n.to !== 'domain') || can(n.to)).map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label + told(n.to) : undefined} tip={compact ? n.label : undefined} aria-current={path === n.to || path === n.also ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}{!!told(n.to) && <small className="waits" aria-label={compact ? undefined : told(n.to)} aria-hidden={compact || undefined}>{me()!.tickets}</small>}</Button>)
 }
 /** The menu's first row: fold, name, and at the far end the switch between the two ways to work. */
 const Head = () => <div className="bar head1"><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /><Logo /><Ways /></div>
@@ -101,12 +107,13 @@ function Desk() {
       <Head />
       <nav className="places" aria-label="ראשי"><Places list={MAIN} /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} /></nav>
+      {me()?.founder && <nav className="places" aria-label="ניהול Laiby"><Places list={RUN} /></nav>}
       {!!db.studio.handle && <button type="button" className="joinTag" aria-label={`העתקת כתובת ההצטרפות ${address}`} data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small><bdi dir="ltr">{address}</bdi><Icon name="copy" /></button>}
       <Profile />
     </aside>
   )
 }
-const Help = () => <IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} />
+const Help = () => <>{me()?.founder && <IconButton icon="pick" label="תיקון במסך הזה" cls="toPick" onClick={startPick} />}<IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} /></>
 function Profile() {
   const { db } = useData(), who = me()
   if (REFERENCE) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
@@ -123,6 +130,10 @@ async function myMenu(el: HTMLElement) {
     { icon: 'lock', label: 'החשבון שלי', run: () => go('account') },
     ...(mine?.invited ?? []).map((i) => ({ icon: 'envelope' as const, label: `הזמנה מ${i.name}`, run: () => go('account') })),
     ...(me()?.role === 'admin' ? [{ icon: 'team' as const, label: 'צוות והרשאות', run: () => go('team') }] : []),
+    ...(mayRead(me()?.role) ? [{ icon: 'clock' as const, label: 'יומן פעילות', run: () => go('activity') }] : []),
+    { icon: 'trash', label: 'סל מחזור', run: () => go('trash') },
+    ...(me()?.role === 'admin' ? [{ icon: 'import' as const, label: 'ייצוא כל הנתונים', run: openExport }] : []),
+    ...(me()?.founder ? [{ icon: 'pick' as const, label: 'תיקונים', run: () => go('corrections') }] : []),
     ...(places.length > 1 ? [null, ...places.map((p) => ({ label: p.name, checked: p.id === place(), run: () => void api.change({ do: 'switch', tenant: p.id }).then(() => { navigate('home'); void load() }, (e: Error) => toast(e.message)) }))] : []),
     null,
     { icon: 'leave', label: 'יציאה', run: () => { if (connected) void api.leave().finally(() => location.reload()); else toast('זו הדגמה, ולכן אין ממה לצאת') } },
@@ -137,6 +148,7 @@ function SlimSidebar() {
       <Ways />
       <nav className="places" aria-label="ראשי"><Places list={MAIN} compact /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} compact /></nav>
+      {me()?.founder && <nav className="places" aria-label="ניהול Laiby"><Places list={RUN} compact /></nav>}
       <Help />
       <MeSlim />
     </aside>

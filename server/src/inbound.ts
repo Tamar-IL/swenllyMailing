@@ -19,7 +19,7 @@ export const REASONS = { sender: 'לא ניתן לאמת שהמייל נשלח �
 const LIMIT = { sender: 5, unverified: 200, tenant: 300, forward: 500 }
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex').slice(0, 40)
-type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; answers?: string; doubled: boolean }
+type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; answers?: string; doubled: boolean; /** Names of what was attached. The files themselves are not read. */ files: string[] }
 const SINGLE = ['from', 'to', 'cc', 'subject', 'message-id', 'date', 'content-type']
 export async function read(mime: Buffer): Promise<Letter | undefined> {
   const m = await PostalMime.parse(mime), head = (k: string) => m.headers.filter((h) => h.key === k).map((h) => h.value.toLowerCase())
@@ -27,10 +27,11 @@ export async function read(mime: Buffer): Promise<Letter | undefined> {
   if (head('from').length !== 1 || head('from')[0].length > 1000 || !m.from?.address || addressParser(head('from')[0]).filter((a) => a.address || a.group).length !== 1 || addressParser(head('from')[0])[0].group) return
   const from = clean(m.from.address)
   if (addressError(from)) return
-  const plain = (m.text ?? words(m.html ?? '')).slice(0, 50_000), list = (l: typeof m.to) => (l ?? []).slice(0, 200).flatMap((a) => ('address' in a && a.address ? [a.address] : ((a as { group?: { address?: string }[] }).group ?? []).map((x) => x.address ?? ''))).map((a) => a.toLowerCase())
+  // The database cannot hold a NUL, and a mail that cannot be stored would come back forever.
+  const bare = (s: string) => s.replace(/\u0000/g, ''), plain = bare(m.text ?? words(m.html ?? '')).slice(0, 50_000), list = (l: typeof m.to) => (l ?? []).slice(0, 200).flatMap((a) => ('address' in a && a.address ? [a.address] : ((a as { group?: { address?: string }[] }).group ?? []).map((x) => x.address ?? ''))).map((a) => a.toLowerCase())
   const auto = head('auto-submitted')[0], automatic = (!!auto && !auto.startsWith('no')) || head('precedence').some((v) => /bulk|junk|list|auto_reply/.test(v)) || head('x-autoreply').length > 0 || head('x-autorespond').length > 0 || head('list-id').length > 0 || head('content-type').some((v) => v.startsWith('multipart/report')) || /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([+._-].*)?@/.test(from)
-  return { from, name: safeName((m.from.name ?? '').slice(0, 200)), subject: (m.subject ?? '').slice(0, 500), text: plain, messageId: /^<[^<>\s]{3,250}>$/.test(m.messageId ?? '') ? m.messageId : undefined, id: 'u' + sha(m.messageId ? from + m.messageId : mime),
-    to: list(m.to), cc: list(m.cc), automatic, answers: /<[^<>\s]{3,250}>/.exec(m.inReplyTo ?? '')?.[0], answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1) }
+  return { from, name: safeName(bare(m.from.name ?? '').slice(0, 200)), subject: bare(m.subject ?? '').slice(0, 500), text: plain, messageId: /^<[^<>\s]{3,250}>$/.test(m.messageId ?? '') ? m.messageId : undefined, id: 'u' + sha(m.messageId ? from + m.messageId : mime),
+    to: list(m.to), cc: list(m.cc), automatic, answers: /<[^<>\s]{3,250}>/.exec(m.inReplyTo ?? '')?.[0], answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1), files: m.attachments.slice(0, 20).map((a) => bare(a.filename ?? '').slice(0, 120) || 'קובץ ללא שם') }
 }
 
 /** What a passing signature proves: who wrote it, when, which lines it covers, and a fingerprint nobody can change. */
@@ -71,7 +72,7 @@ export async function join(q: Q, d: { tenant: string; domain: string; now: Date 
 const audit = (q: Q, tenant: string, action: string, detail: object, at: Date) => q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'mail', $3, $4)", [tenant, at, action, JSON.stringify(detail)])
 
 /** Whether a signed mail was meant for this address, and is new. A copy of an old mail, or of one sent to someone else, proves nothing. */
-function weigh(m: Letter, proof: Proof | undefined, at: string, now: Date) {
+export function weigh(m: Letter, proof: Proof | undefined, at: string, now: Date) {
   const age = proof ? now.getTime() - proof.at : NaN, fresh = (hours: number) => age > -36e5 && age < hours * 36e5
   // Our address must be in a line the signature covers. Outlook does not sign the recipients, so there the mail must also be very recent.
   return { fresh, addressed: !!proof && ((m.to.includes(at) && proof.covers('to')) || (m.cc.includes(at) && proof.covers('cc'))), near: !!proof && !proof.covers('to') && fresh(1) && [...m.to, ...m.cc].includes(at) }
@@ -108,7 +109,8 @@ export async function receive(deps: Deps, recipient: string, mime: Buffer): Prom
   const id = sha((proof?.id ?? m.id) + audience)
 
   const outcome = await db.tenant(tenant, async (q): Promise<Outcome> => {
-    if (leaving && !(await q("select 1 from subscribers where email = $1 and status = 'active'", [m.from])).length) {
+    // Locked, so a restore that is happening right now is finished first and cannot win over this wish.
+    if (leaving && (await q('select status from subscribers where email = $1 for update', [m.from]))[0]?.status !== 'active') {
       // Already taken off by the owner: now it is the person's own wish too, and undo cannot bring them back.
       if (!m.automatic) await q("update subscribers set ended_by = 'person', ended_reason = 'ביקשו הסרה במייל' where email = $1 and status = 'removed' and ended_by = 'owner'", [m.from])
       return 'ignored'
@@ -155,7 +157,11 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("update inbound set body = null, name = '' where at < $1 and body is not null", [old(30)])
   await q("update inbound set outcome = 'expired' where at < $1 and outcome = 'held'", [old(30)])
   await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
+  await q("delete from tickets where status = 'spam' and updated_at < $1", [old(30)])
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
   await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])
+  // Deleted thirty days ago: gone for good. The row stays, because its address may be printed somewhere.
+  await q('update files set bytes = null, size = 0 where deleted_at < $1 and bytes is not null', [old(30)])
+  await q('with gone as (update groups set purged_at = $2 where deleted_at < $1 and purged_at is null returning tenant_id, id) delete from memberships m using gone where m.tenant_id = gone.tenant_id and m.group_id = gone.id', [old(30), now])
   await q('delete from sessions where expires_at < $1 or seen_at < $2', [now, old(1)]); await q('delete from invitations where expires_at < $1', [now]); await q('delete from browsers where at < $1', [old(400)]); await q('delete from login_codes where created_at < $1', [old(1)])
 })

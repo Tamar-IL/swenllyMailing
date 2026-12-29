@@ -6,7 +6,8 @@ import { report, type Report } from './campaigns.ts'
 import { ask, AwsError, bucketOf, form, INBOX, RULE, SET, ses, storeOf, topicOf, type Account } from './aws.ts'
 import { look, type Carriers } from './domains.ts'
 import { read, receive, type Deps, type Resolver } from './inbound.ts'
-import { Busy, enqueue, OFFLINE, Refused, toOwner, Unready, Unsure, type Mail, type Provider } from './mail.ts'
+import { arrive, isDesk } from './tickets.ts'
+import { Busy, OFFLINE, Refused, Unready, Unsure, type Mail, type Provider } from './mail.ts'
 
 /* Sending */
 /** The mail as it travels. Every part a person wrote is encoded, so no line of theirs can become a header. */
@@ -84,30 +85,13 @@ export function reportsOf(e: Record<string, any>, region: string): Report[] {
 
 /* Mail that arrives */
 const KEY = /^in\/[\w-]{10,200}$/, BIG = 30 * 2 ** 20
-/** Addresses of ours that people write to about Laiby itself. They reach the people who run it. */
-export const DESK = ['info', 'support', 'postmaster', 'abuse', 'security', 'hostmaster', 'webmaster']
 export type Post = { /** Deals with one notice. False when Amazon did not sign it. */ hear(body: Buffer, on: Listener): Promise<boolean>; /** Takes in what was left in the store, in case its notice never came. */ sweep(on: Listener): Promise<void> }
-export type Listener = { deps: Deps; /** The mailbox behind info@ and support@. */ desk: string; heard: (tenant?: string) => void }
+export type Listener = { deps: Deps; heard: (tenant?: string) => void; /** A question reached the tickets. */ asked?: () => void }
 
 export function mailbox(a: Account, know = reader(a), get: (url: string) => Promise<string> = page): Post {
   let busy = 0; const held = new Map<string, number>(), line: (() => void)[] = []
   /** A few at a time: each mail is held in memory while it is read. */
   const turn = async <T>(f: () => Promise<T>): Promise<T> => { if (busy >= 3) await new Promise<void>((r) => line.push(r)); else busy++; try { return await f() } finally { const next = line.shift(); if (next) next(); else busy-- } }
-  /** False when there is no room now: the mail then stays in the store. */
-  async function desk(mime: Buffer, at: string, key: string, on: Listener): Promise<boolean> {
-    const m = await read(mime), now = on.deps.now?.() ?? new Date(), home = on.deps.domain
-    if (!m || m.from.endsWith('@' + home)) return true
-    const room = await on.deps.db.system(async (q) => {
-      await q("select pg_advisory_xact_lock(hashtext('desk'))")
-      if ((await q("select 1 from outbox where kind = 'desk' and mail->>'key' = $1", [key])).length) return true // passed on already
-      const [n] = await q("select count(*)::int as n from outbox where kind = 'desk' and created_at > $1", [new Date(now.getTime() - 36e5)])
-      if (n.n >= 30) return false
-      await enqueue(q, null, 'desk', { ...toOwner({ name: 'Laiby', email: `laiby@${home}` }, on.desk, `${at}: ${m.subject}`, `${m.text}\n\n---\nנשלח אל ${at} מאת ${m.from}. לא נבדק מי באמת שלח. קבצים מצורפים, אם היו, לא הועברו.`, { name: m.name, email: m.from }), key }, now)
-      return true
-    })
-    on.heard()
-    return room
-  }
   const take = (key: string, to: string[] | undefined, on: Listener, drop = false) => turn(async () => {
     const url = storeOf(a) + key
     let r: Response
@@ -120,8 +104,8 @@ export function mailbox(a: Account, know = reader(a), get: (url: string) => Prom
       // The first lines are Amazon's own, and name the address the mail was sent to.
       const top = /^Received:[^\n]*(?:\r?\n[ \t][^\n]*)*/im.exec(first)?.[0] ?? '', named = /\sfor\s+<?([^\s<>;]+@[^\s<>;]+)>?\s*;/i.exec(top)?.[1]
       const letter = to ?? named ? undefined : await read(mime), all = [...new Set((to ?? (named ? [named] : [...(letter?.to ?? []), ...(letter?.cc ?? [])])).map((x) => x.toLowerCase()))].slice(0, 20)
-      const ours = all.filter((at) => { const [local, host] = at.split('@'); return host === on.deps.domain && DESK.includes(local) })
-      if (ours.length && !(await desk(mime, ours.join(', '), key.slice(INBOX.length), on))) { if (held.size > 5000) held.clear(); held.set(key, Date.now() + 18e5); return }
+      const ours = all.filter((at) => isDesk(at, on.deps.domain))
+      if (ours.length) { if (await arrive(on.deps.db, on.deps.domain, mime, ours, key.slice(INBOX.length), on.deps.now?.() ?? new Date(), on.deps.resolver)) on.asked?.(); else { if (held.size > 5000) held.clear(); held.set(key, Date.now() + 18e5); return } }
       for (const at of all) if (!ours.includes(at)) await receive(on.deps, at, mime)
     }
     await ask(a, 's3', { method: 'DELETE', url }); held.delete(key)

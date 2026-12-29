@@ -9,18 +9,18 @@ Checked on 2026-12-29 by reading the code and running the tests. The standard is
 | 2 | Sentry, uptime, alerts | Built, not live | Sentry on both sides with addresses and text removed; the screens report through our own server. `GET /health` names what works, 503 when something does not. Every job reports a sign of life | Needs a Sentry DSN and a monitor on `/health`. Source maps are not uploaded. No performance tracing |
 | 3 | No messages on Shabbat or Yom Tov | Done, one gap | Mail to many stops from 14:00 on the eve until 8:00 after. Every other mail asks Hebcal in that window, and waits on any doubt. Our calendar agreed with Hebcal's on every day of 2026–2046 | Holding and releasing are not written to the activity log. Outside the window Hebcal is not asked, on purpose: its faults must not stop ordinary days |
 | 4 | Airtable-style data screens | Part | Subscribers: group, filter, sort, search, edit in place, select many. Campaigns: tabs, search, calendar | Saved views, choosing columns, several sort levels, AND/OR filters, own fields, pictures on a record, duplicate, CSV export |
-| 5 | Created and edited by; activity log | Part | An `audit` table records every action of the owner and every incoming mail | The screen for it. `created_by` and `updated_by` on every table |
+| 5 | Created and edited by; activity log | Done | A log by day, with tabs and a filter by person, open to managers. Who added and who last changed each person, group, file and mail, written by the database itself | What happened before 2026-12-29 has no name beside it. Holding a mail for Shabbat is not in the log |
 | 6 | Dashboard with quick actions | Done | Overview: next mail, growth, reply rates, what needs attention, recent mails, new mail | — |
-| 7 | "Send to Claude" corrections, without an API | No | — | Button on every screen, `corrections` table, copy for Claude. Visible to the founder only |
+| 7 | "Send to Claude" corrections, without an API | Done | Point at any element, write, and copy the open list for Claude. Only for the person in `FOUNDER_EMAIL`; the content of what was pointed at is not copied | The AI workspace in reference mode has no button, on purpose |
 | 8 | Roles, permissions, invitations | Done | Four roles, and exact abilities for one person; invite only; every role tested against every ability on the server; removal closes open pages at once; changes are recorded and told to the other full managers | A draft stays in the browser of whoever wrote it, so staff cannot yet hand a draft to a manager to send |
-| 9 | Trash with 30-day restore | Part | Undo after every removal; people removed from a list stay under "הוסרו" | A trash screen. A deleted group can come back for one hour only; a deleted draft or file cannot |
-| 10 | Backups and full export | Part | `deploy/backup.sh`: daily copy, checked, kept 14 days; a restore was tried | Copies away from the server, encryption, 30 days, export of all data from the screen |
+| 9 | Trash with 30-day restore | Done | One screen for groups, files, people the studio removed, dismissed requests and drafts. Whoever asked to leave, complained or was blocked never appears and cannot be restored | Drafts and their trash stay in the browser that wrote them |
+| 10 | Backups and full export | Part | Export of everything in one ZIP (tables for Excel, mails, files) after a fresh second step. `deploy/backup.sh`: daily copy, checked, kept 14 days; a restore was tried | Copies away from the server, encryption, 30 days |
 | 11 | Full security | Part | See below | See below |
 | 12 | Accessibility and privacy, Israel | Part | Keyboard, focus, labels, contrast, reduced motion, Hebrew RTL; consent record; the way out in every mail | An automatic axe check, an accessibility statement, a privacy policy, deleting a person's data on request. The texts need a lawyer |
 | 13 | Hebrew dates | Part | In the scheduling calendar | Beside the other dates; names of festivals |
 | 14 | Notifications in the app | No | Live arrivals; "needs attention" on the overview | Bell, unread count, settings |
 | 15 | Warning when scheduling for Shabbat or Yom Tov | Done | Such a time cannot be chosen, and the reason is shown. This is stricter than a warning | — |
-| 16 | A message to support | Done | From both menus and from Laiby. Kept in the database, mailed to `SUPPORT_EMAIL`, and an answer goes to the owner | Not tried with a live mail account |
+| 16 | A message to support | Done | From both menus, from Laiby and by mail to `support@`. All become tickets on a screen for `FOUNDER_EMAIL` only; the answer leaves by mail and a reply joins the ticket. Nothing reaches the founder's own mailbox | Not tried with a live mail account |
 
 ## Security in detail
 
@@ -42,5 +42,5 @@ A text search found no Sentry and no Hebcal there either. It was not run or test
 ## Order proposed
 
 1. **Before the first customer:** ~~Google sign-in, users and roles, two-step sign-in, Sentry and uptime~~ (built 2026-12-29), copies away from the server.
-2. **Next:** activity log screen with created and edited by, 30-day trash, full export, corrections to Claude.
+2. ~~Activity log with created and edited by, 30-day trash, full export, corrections to Claude~~ (built 2026-12-29).
 3. **Then:** the rest of the data screens, Hebrew dates everywhere, notifications, accessibility statement and privacy policy.

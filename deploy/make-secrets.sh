@@ -17,12 +17,12 @@ AMAZON_KEY_ID=
 AMAZON_SECRET=
 # The 12 digits of the account, without hyphens.
 AMAZON_ACCOUNT=
-# Your own mailbox, not at laiby.app. Mail to info@ and support@ is passed on to it.
-SUPPORT_EMAIL=
+# The address you sign in with, not at laiby.app. Only you see the tickets, which hold every question to support@.
+FOUNDER_EMAIL=
 AMAZON_REGION=eu-north-1
 # Optional: "Sign in with Google". A client ID is public, not a secret. See README.md, step 6.
 GOOGLE_CLIENT_ID=
 # Optional: where errors are reported. See README.md, step 6.
 SENTRY_DSN=
 EOF
-echo "Ready. Now fill AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT and SUPPORT_EMAIL in $(pwd)/laiby.env"
+echo "Ready. Now fill AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT and FOUNDER_EMAIL in $(pwd)/laiby.env"

@@ -2,6 +2,7 @@
     with a server it is also sent there, where the same rules are checked again before anything is stored. */
 import * as ops from './ops'
 import type { Join } from './join'
+import { bin, purge, unbin } from './trash'
 import type { Block } from '../workspace/block'
 import type { Campaign, Db } from './types'
 
@@ -27,9 +28,10 @@ export type Action =
   | { do: 'admit' | 'dismiss'; id: string }
   | { do: 'import'; people: { id: string; email: string; name: string }[]; group: string; source: string; at: string }
   | { do: 'renameFile'; id: string; title: string }
-  | { do: 'deleteFile'; id: string }
+  | { do: 'deleteFile' | 'restoreFile' | 'recall' | 'purgeFile' | 'purgeGroup' | 'purgeHeld'; id: string }
   | { do: 'test'; group: string }
 
+const deleteFile = (db: Db, id: string): Db => { const f = db.files.find((x) => x.id === id); return f ? { ...bin(db, { kind: 'file', id, title: f.title, size: f.size, was: { file: f } }), files: db.files.filter((x) => x.id !== id) } : db }
 /** The rules answer with the same data when a mail has moved on since the screen was drawn. */
 const moved = (db: Db, next: Db) => (next === db ? { error: 'מצב הדיוור השתנה, והפעולה לא בוצעה' } : next)
 export function apply(db: Db, a: Action): Db | { error: string } {
@@ -45,7 +47,14 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'join': return ops.setJoin(db, a.group, a.set)
     case 'admit': return ops.admit(db, a.id)
     case 'renameFile': return { ...db, files: db.files.map((f) => (f.id === a.id ? { ...f, title: a.title } : f)) }
-    case 'deleteFile': { const c = db.campaigns.find((x) => (x.status === 'scheduled' || x.status === 'sending') && x.content?.some((b) => b.type === 'file' && b.file === a.id)); return c ? { error: `הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח` } : { ...db, files: db.files.filter((f) => f.id !== a.id) } }
+    case 'deleteFile': { const c = db.campaigns.find((x) => (x.status === 'scheduled' || x.status === 'sending') && x.content?.some((b) => b.type === 'file' && b.file === a.id)); return c ? { error: `הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח` } : deleteFile(db, a.id) }
+    case 'restore': return ops.restoreSubscribers(db, a.ids)
+    case 'restoreGroup': return unbin(db, 'group', a.id)
+    case 'restoreFile': return unbin(db, 'file', a.id)
+    case 'recall': return unbin(db, 'held', a.id)
+    case 'purgeGroup': return purge(db, 'group', a.id)
+    case 'purgeFile': return purge(db, 'file', a.id)
+    case 'purgeHeld': return purge(db, 'held', a.id)
     case 'dismiss': return ops.dismissHeld(db, a.id)
     case 'plan': { const bad = ops.sendError(db, a.audience, a.content, new Date(a.at)); return bad ? { error: bad } : moved(db, ops.schedule(db, a.id, new Date(a.at), a.audience, a.content)) }
     case 'send': { const bad = ops.sendError(db, a.audience, a.content); return bad ? { error: bad } : moved(db, ops.beginSend(db, a.id, a.audience, a.content)) }
@@ -68,6 +77,9 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'remove': { const set = new Set(a.ids); return [{ do: 'restore', ids: db.subscribers.filter((x) => set.has(x.id) && x.status === 'active').map((x) => x.id) }] }
     case 'renameGroup': return g ? [{ ...a, name: g.name }] : []
     case 'renameFile': { const f = db.files.find((x) => x.id === a.id); return f ? [{ ...a, title: f.title }] : [] }
+    case 'restore': return [{ do: 'remove', ids: a.ids }]
+    case 'deleteFile': return [{ do: 'restoreFile', id: a.id }]
+    case 'dismiss': return [{ do: 'recall', id: a.id }]
     case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }, ...db.campaigns.filter((x) => x.audience === a.id).flatMap(again)]
     case 'join': { const was = ops.joinOf(db, a.group); return was ? [{ ...a, set: Object.fromEntries(Object.keys(a.set).map((k) => [k, was[k as keyof Join]])) }] : [] }
     case 'plan': return c?.status === 'scheduled' ? again(c) : [{ do: 'unplan', id: a.id }]

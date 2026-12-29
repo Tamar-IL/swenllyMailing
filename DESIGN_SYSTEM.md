@@ -53,11 +53,11 @@ All tokens live in `app/src/design/tokens.css`, the only file allowed to hold ra
 sidebar 226 (215–390, or 60 slim) | list or conversation | detail or mail canvas
 ```
 
-**Two ways to work, two side menus.** A switch at the top of both moves between them, and an open mail stays open.
+**Two ways to work, two side menus.** The first row of both is fold, logo, and at the far end a switch of two icons (two bubbles: with Laiby, angle brackets: alone). The chosen half is lighter and fills the full height of the switch. An open mail stays open on the other side. Its names are in the tooltips.
 
 | | With Laiby (`#/`) | Alone (every other address) |
 |---|---|---|
-| Side menu | Light: new conversation, favourites, conversation history | Pine (`.desk`): overview, campaigns, subscribers, groups; then templates and import; the joining address at the end |
+| Side menu | Light: new conversation, favourites, conversation history | Pine (`.desk`): overview, campaigns, subscribers, groups; then templates, files, import and domain; the joining address at the end. The person's row at the end of both opens account, team, another business and sign-out |
 | A mail | Conversation beside the mail | The same editor across the screen (`#/write/<id>`), with planning and sending in its header |
 | Laiby | The whole workspace | A bubble, closed until asked |
 
@@ -92,8 +92,7 @@ From `design/brand`, made smaller in `app/src/assets`. One material and one elem
 
 | Asset | Where |
 |---|---|
-| `pine-cotton` | The pine menu, pine panels, the bubble |
-| `engraved-loop` (mint line, 17%) | The foot of the pine menu |
+| `pine-cotton` | The pine menu (the texture alone, with no line drawing on it), pine panels, the bubble |
 | `return` | The bubble's header |
 | `orbit` (pine line, 10%) | Behind Laiby's greeting in the bubble |
 | `mint-layers` | The panel above the templates |
@@ -189,6 +188,7 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
 | Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |
 | Files by mail: upload, the button, who received | | Without a server: only the file's name is kept, and nobody receives it | Yes, through `server/`. The mail providers have not been tried live |
+| The team and the account | | Without a server: four invented people; changes stay until the page closes | Yes, through `server/`. Google sign-in needs a client ID and was not tried live |
 | A studio's own domain | | Without a server: invented records, and every check succeeds | Yes, through `server/`, when it has a Mailgun API key. Not tried live |
 | Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving: yes, through `server/` |
 

@@ -3,6 +3,7 @@
     not on the list first answers once, everything is limited, and every decision is written down. */
 import { createHash, randomBytes } from 'node:crypto'
 import { cleanName, cleanTitle, fileAddress, fileError, MAIL_MAX, titleOf, type FileRequest, type SharedFile } from '../../app/src/data/files.ts'
+import { REFUSED } from '../../app/src/data/roles.ts'
 import { MAILBOXES } from '../../app/src/data/domain.ts'
 import { subjectIn } from '../../app/src/data/campaign.ts'
 import type { Block } from '../../app/src/workspace/block.ts'
@@ -21,17 +22,18 @@ const audit = (q: Q, tenant: string, actor: string, action: string, detail: obje
 
 /* The owner's side */
 /** Stores a file, or a new version of one: the address stays, so mail that was already sent leads to the new version. */
-export async function storeFile(q: Q, tenant: string, f: { id: string; name: string; bytes: Buffer }, now: Date): Promise<{ id: string }> {
+export async function storeFile(q: Q, tenant: string, f: { id: string; name: string; bytes: Buffer }, now: Date, by = 'owner', replace = true): Promise<{ id: string }> {
   const name = cleanName(f.name), bad = fileError(name, f.bytes.length)
   if (!/^[\w-]{4,60}$/.test(f.id)) throw new Problem('מזהה לא תקין', 400)
   if (bad) throw new Problem(bad)
   await q('select pg_advisory_xact_lock(hashtext($1))', ['files ' + tenant]) // two uploads at once must not both take the last room
   const [old] = await q('select deleted_at from files where id = $1', [f.id]), [all] = await q('select count(*)::int as n, coalesce(sum(size), 0)::float8 as used from files where deleted_at is null and id <> $1', [f.id])
   if (old?.deleted_at) throw new Problem('הקובץ נמחק. אפשר להעלות אותו כקובץ חדש')
+  if (old && !replace) throw new Problem(REFUSED, 403)
   if (all.n >= MANY || all.used + f.bytes.length > ROOM) throw new Problem('אין מקום לקבצים נוספים. אפשר למחוק קבצים ישנים', 413)
   if (old) await q('update files set name = $2, size = $3, bytes = $4, updated_at = $5 where id = $1', [f.id, name, f.bytes.length, f.bytes, now])
   else await q('insert into files (tenant_id, id, code, title, name, size, bytes, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $8)', [tenant, f.id, code(16), titleOf(name), name, f.bytes.length, f.bytes, now])
-  await audit(q, tenant, 'owner', old ? 'replaceFile' : 'addFile', { id: f.id, name, size: f.bytes.length }, now)
+  await audit(q, tenant, by, old ? 'replaceFile' : 'addFile', { id: f.id, name, size: f.bytes.length }, now)
   return { id: f.id }
 }
 export async function renameFile(q: Q, id: string, raw: string) {

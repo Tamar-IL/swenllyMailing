@@ -2,31 +2,63 @@
     opened from anywhere else, the app runs as a demo in the browser. */
 import type { Action } from './actions'
 import type { Block } from '../workspace/block'
+import type { Account, Me, Team } from './roles'
+import type { TeamChange } from './team'
 import type { Campaign, Db } from './types'
 
-export const API = document.querySelector<HTMLMetaElement>('meta[name=laiby-api]')?.content ?? ''
+export const API = globalThis.document?.querySelector<HTMLMetaElement>('meta[name=laiby-api]')?.content ?? ''
 export const connected = !!API
-export class ApiError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status } }
+export class ApiError extends Error { status: number; code?: string; constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code } }
+/** Asks for the second step once more, before something sensitive. The screen sets it; true means it was done. */
+export const proof: { ask?: () => Promise<boolean> } = {}
 
-async function call<T>(path: string, body?: unknown | Blob): Promise<T> {
+async function call<T>(path: string, body?: unknown | Blob, again = false): Promise<T> {
   let r: Response
   try { r = await fetch(API + path, body === undefined ? { headers: { accept: 'application/json' } } : { method: 'POST', headers: { 'content-type': body instanceof Blob ? body.type : 'application/json' }, body: body instanceof Blob ? body : JSON.stringify(body) }) } catch { throw new ApiError(0, 'אין חיבור לשרת. השינוי לא נשמר') }
-  const data = await r.json().catch(() => ({})) as T & { error?: string }
-  if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה')
+  const data = await r.json().catch(() => ({})) as T & { error?: string; code?: string }
+  if (data.code === 'again' && !r.ok && !again && proof.ask && (await proof.ask())) return call<T>(path, body, true)
+  if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה', data.code)
   return data
 }
-export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect'> & { owner: string }
+export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect'> & { owner: string; me: Me; business: string }
+export type Entry = { stage: 'out' | 'second' | 'setup' | 'ready'; email?: string; google?: string; nonce?: string; ways?: Ways }
+export type Ways = { app: boolean; passkey: boolean }
+export type AccountChange = { do: 'name'; name: string } | { do: 'end' | 'dropPasskey'; id: string } | { do: 'others' | 'dropApp' | 'recovery' | 'unlinkGoogle' } | { do: 'switch' | 'join' | 'decline'; tenant: string }
+type Codes = { codes?: string[] }
+/** A passkey: the browser asks for the finger, the face or the device's code, and signs the server's question. */
+const passkey = async (ask: string, answer: string) => {
+  const lib = await import('@simplewebauthn/browser'), optionsJSON = await call<any>(ask, {}) // eslint-disable-line
+  let signed: unknown
+  try { signed = ask.endsWith('/new') ? await lib.startRegistration({ optionsJSON }) : await lib.startAuthentication({ optionsJSON }) } catch (e) { throw new ApiError(0, (e as Error).name === 'InvalidStateError' ? 'המכשיר הזה כבר שמור' : 'האימות לא הושלם. אפשר לנסות שוב') }
+  return call<Codes>(answer, { answer: signed })
+}
 export const api = {
   state: () => call<People>('/state'),
   act: (a: Action) => call<{ ok: true }>('/act', a),
   start: (email: string) => call('/auth/start', { email }),
   verify: (email: string, code: string) => call('/auth/verify', { email, code }),
+  me: () => call<Entry>('/auth/me'),
+  google: (credential: string, link = false) => call('/auth/google', { credential, link }),
+  second: { code: (code: string) => call('/auth/second', { code }), passkey: () => passkey('/auth/passkey/ask', '/auth/passkey'), addPasskey: () => passkey('/auth/passkey/new', '/auth/passkey/add'), startApp: () => call<{ key: string; uri: string }>('/auth/app/start', {}), addApp: (code: string) => call<Codes>('/auth/app', { code }) },
+  account: () => call<Account>('/account'),
+  change: (c: AccountChange) => call<Codes>('/auth/change', c),
+  team: { read: () => call<Team>('/team'), change: (c: TeamChange) => call('/team', c) },
   leave: () => call('/auth/leave', {}),
   content: async (id: string) => (await call<{ content: Block[] }>('/campaigns/' + id)).content,
   mailsTo: async (person: string) => (await call<{ mails: string[] }>('/people/' + person)).mails,
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
-  /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself. */
-  listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) { const e = new EventSource(API + '/events'); e.addEventListener('change', onChange); e.addEventListener('hello', onChange); e.addEventListener('campaign', (m) => onCount(JSON.parse((m as MessageEvent<string>).data))); return () => e.close() },
+  support: (m: { id: string; text: string; page: string }) => call('/support', m),
+  /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
+      then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */
+  listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) {
+    let e: EventSource, timer = 0
+    const open = () => {
+      e = new EventSource(API + '/events'); e.addEventListener('change', onChange); e.addEventListener('hello', onChange); e.addEventListener('campaign', (m) => onCount(JSON.parse((m as MessageEvent<string>).data)))
+      e.addEventListener('error', () => { if (e.readyState === EventSource.CLOSED) { onChange(); timer = window.setTimeout(open, 5000) } })
+    }
+    open()
+    return () => { clearTimeout(timer); e.close() }
+  },
 }

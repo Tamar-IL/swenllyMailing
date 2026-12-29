@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { act, arrived, db as current, load, newId, useData } from '../data/db'
+import { act, arrived, can as allowed, db as current, load, newId, useData } from '../data/db'
 import { api, connected } from '../data/api'
 import { addressOf, freeSlug } from '../data/join'
 import { addressError, clean, suggestion } from '../data/email'
@@ -57,14 +57,14 @@ function AddOne() {
     </form>
   )
 }
-const addMenu = (el: HTMLElement) => openMenu(el, [{ icon: 'person', label: 'כתובת אחת', run: () => openDialog({ title: 'הוספת מנוי', body: <AddOne /> }) }, { icon: 'import', label: 'ייבוא רשימה', run: () => navigate('import') }])
+const addMenu = (el: HTMLElement) => openMenu(el, [{ icon: 'person', label: 'כתובת אחת', run: () => openDialog({ title: 'הוספת מנוי', body: <AddOne /> }) }, ...(allowed('import') ? [{ icon: 'import' as const, label: 'ייבוא רשימה', run: () => navigate('import') }] : [])])
 
 const removeOne = (chosen: string[], done?: () => void) => {
   const set = new Set(chosen), ids = current().subscribers.filter((s) => set.has(s.id) && s.status === 'active').map((s) => s.id), n = ids.length
   confirmDialog({ title: n === 1 ? 'להסיר את המנוי?' : `להסיר ${people(n)}?`, text: n === 1 ? 'לא יישלחו עוד דיוורים לכתובת הזאת. כדי לחזור, הנמען יצטרך לכתוב שוב לכתובת ההצטרפות.' : 'לא יישלחו אליהם עוד דיוורים. כדי לחזור, הנמענים יצטרכו לכתוב שוב לכתובת ההצטרפות.', action: 'הסרה', run: () => { act({ do: 'remove', ids }, n === 1 ? 'המנוי הוסר' : `${people(n)} הוסרו`, true); done?.() } })
 }
 function rowMenu(s: Subscriber, el: HTMLElement) {
-  const can = s.status === 'active'
+  const can = s.status === 'active' && allowed('people')
   openMenu(el, [
     { icon: 'person', label: 'פרטי המנוי', run: () => navigate('subscribers/' + s.id) },
     { icon: 'copy', label: 'העתקת הכתובת', run: () => void copyString(s.email) },
@@ -111,12 +111,12 @@ export function Subscribers() {
   let body
   if (status === 'error') body = <LoadError retry={load} />
   else if (!ready) body = <SkeletonRows rows={12} />
-  else if (none) body = <StateMessage icon="contacts" title="עדיין אין מנויים" action={<div className="row"><Button cls="dark" icon="import" onClick={() => navigate('import')}>ייבוא רשימה</Button><Button cls="line" onClick={() => openDialog({ title: 'הוספת מנוי', body: <AddOne /> })}>הוספת כתובת</Button></div>}>מי ששולחים מייל לכתובת <bdi dir="ltr">{addressOf(db.studio, '')}</bdi> מצטרפים מיד. אפשר גם להתחיל מרשימה קיימת.</StateMessage>
+  else if (none) body = <StateMessage icon="contacts" title="עדיין אין מנויים" action={(allowed('people') || allowed('import')) && <div className="row">{allowed('import') && <Button cls="dark" icon="import" onClick={() => navigate('import')}>ייבוא רשימה</Button>}{allowed('people') && <Button cls="line" onClick={() => openDialog({ title: 'הוספת מנוי', body: <AddOne /> })}>הוספת כתובת</Button>}</div>}>מי ששולחים מייל לכתובת <bdi dir="ltr">{addressOf(db.studio, '')}</bdi> מצטרפים מיד.{allowed('import') && ' אפשר גם להתחיל מרשימה קיימת.'}</StateMessage>
   else body = (
     <div className={'table people' + (filter.view === 'active' && !onlyTypos ? ' oneState' : '')} onKeyDown={rowKeys}>
       {shown.map((g) => { const n = g.ids.filter((x) => chosen.has(x)).length; return (
         <Fold key={g.key} label={g.label} count={g.total} open={folds.isOpen(g.key)} onToggle={() => { last.current = -1; folds.toggle(g.key) }}>
-          <div role="table" aria-label={`מנויים: ${g.label}`} aria-rowcount={g.total + 1}>
+          <div role="table" data-fixed={allowed('people') ? undefined : ''} aria-label={`מנויים: ${g.label}`} aria-rowcount={g.total + 1}>
             <div className="tr head" role="row"><span role="columnheader" className="cCheck"><Checkbox label={`בחירת כל המנויים: ${g.label}`} checked={n === g.total} mixed={n > 0 && n < g.total} onChange={(on) => pickAll(g.ids, on)} /></span><span role="columnheader" className="cName">שם</span><span role="columnheader" className="cMail">כתובת</span><span role="columnheader" className="cGroups">קבוצות</span><span role="columnheader" className="cDate">הצטרפות</span><span role="columnheader" className="cStatus">מצב</span><span role="columnheader" className="cDots"><span className="visuallyHidden">פעולות</span></span></div>
             {g.rows.map((s, i) => (
             <div key={s.id} className={'tr' + (s.id === id ? ' selected' : '') + (chosen.has(s.id) ? ' chosen' : '') + (arrived(s.id) ? ' arrived' : '')} role="row" onClick={(e) => { if (!(e.target as Element).closest('button,label,input')) navigate('subscribers/' + s.id) }}>
@@ -138,7 +138,7 @@ export function Subscribers() {
   )
 
   return (
-    <ListFrame title="מנויים" onClose={() => navigate('subscribers')} actions={!none && <Button cls="dark" icon="plus" aria-haspopup="menu" disabled={!ready} onClick={(e) => addMenu(e.currentTarget)}><span className="wideLabel">הוספה</span></Button>}
+    <ListFrame title="מנויים" onClose={() => navigate('subscribers')} actions={!none && allowed('people') && <Button cls="dark" icon="plus" aria-haspopup="menu" disabled={!ready} onClick={(e) => addMenu(e.currentTarget)}><span className="wideLabel">הוספה</span></Button>}
       detail={open && <Detail key={open.id} s={open} />}>
       {!none && status !== 'error' && <>
         <div className="toolbar"><Tabs label="מצב המנויים" value={onlyTypos ? '' : filter.view} onChange={(v) => { setOnly(false); set({ view: v as ops.SubscriberView }) }} items={Object.entries(VIEWS).map(([value, label]) => ({ value, label, count: ready ? counts[value] : undefined }))} /></div>
@@ -156,7 +156,7 @@ export function Subscribers() {
           </>}</div>
       </>}
       <div className="scroll" ref={scroller} data-scroll="" key={status}>
-        {ready && !!typos.length && !noted && !onlyTypos && <LaibyNote action="לבדיקה" onAction={() => { setOnly(true); setChosen(new Set()) }} onDismiss={() => { kept.noted = true; setNoted(true) }}>{typos.length === 1 ? 'בכתובת אחת' : `ב־${typos.length} כתובות`} יש כנראה שגיאת הקלדה, ולכן דיוורים לא יגיעו {typos.length === 1 ? 'אליה' : 'אליהן'}.</LaibyNote>}
+        {ready && allowed('people') && !!typos.length && !noted && !onlyTypos && <LaibyNote action="לבדיקה" onAction={() => { setOnly(true); setChosen(new Set()) }} onDismiss={() => { kept.noted = true; setNoted(true) }}>{typos.length === 1 ? 'בכתובת אחת' : `ב־${typos.length} כתובות`} יש כנראה שגיאת הקלדה, ולכן דיוורים לא יגיעו {typos.length === 1 ? 'אליה' : 'אליהן'}.</LaibyNote>}
         {ready && !none && filter.view === 'active' && !narrowed && db.subscribers.length > 20 && <Growth db={db} />}
         {body}
       </div>
@@ -182,7 +182,7 @@ function useMails(db: Db, s: Subscriber) {
   return connected ? ids.flatMap((id) => db.campaigns.find((c) => c.id === id) ?? []) : ops.deliveries(db, s)
 }
 function Detail({ s }: { s: Subscriber }) {
-  const { db } = useData(), can = s.status === 'active', hint = s.status === 'active' ? suggestion(s.email) : undefined, mails = useMails(db, s), [all, setAll] = useState(false), [, redraw] = useState(0), close = () => navigate('subscribers')
+  const { db } = useData(), can = s.status === 'active' && allowed('people'), hint = can ? suggestion(s.email) : undefined, mails = useMails(db, s), [all, setAll] = useState(false), [, redraw] = useState(0), close = () => navigate('subscribers')
   const fold = (key: string) => ({ plain: true, open: kept.panel[key] ?? true, onToggle: () => { kept.panel[key] = !(kept.panel[key] ?? true); redraw((n) => n + 1) } })
   const address = (v: string) => {
     if (clean(v) === s.email) return
@@ -196,11 +196,12 @@ function Detail({ s }: { s: Subscriber }) {
       <div className="detailBody" data-scroll="">
         <div className="who">
           <Face s={s} />
-          <InlineEdit cls="big" value={s.name} label="שם" placeholder="ללא שם" onSave={(v) => act({ do: 'rename', id: s.id, name: v }, 'השם עודכן', true)} />
+          <InlineEdit cls="big" fixed={!allowed('people')} value={s.name} label="שם" placeholder="ללא שם" onSave={(v) => act({ do: 'rename', id: s.id, name: v }, 'השם עודכן', true)} />
           {can ? <InlineEdit value={s.email} label="כתובת" ltr validate={check} onSave={address} /> : <bdi dir="ltr" className="plainMail">{s.email}</bdi>}
           <Status tone={TONE[s.status]}>{STATUS[s.status]}</Status>
         </div>
         {hint && <LaibyNote action="תיקון" onAction={() => address(hint)}>הכוונה כנראה ל־<bdi dir="ltr">{hint}</bdi></LaibyNote>}
+        {!can && s.status === 'active' && !!s.groups.length && <Fold label="קבוצות" count={s.groups.length} {...fold('groups')}><div className="chips">{s.groups.map((g) => <Chip key={g}>{ops.groupName(db, g)}</Chip>)}</div></Fold>}
         {can && <Fold label="קבוצות" count={s.groups.length || undefined} {...fold('groups')}><div className="chips">{s.groups.map((g) => <Chip key={g} label={`הסרה מ${ops.groupName(db, g)}`} onRemove={() => act({ do: 'group', ids: [s.id], group: g, on: false }, 'הוסר מהקבוצה', true)}>{ops.groupName(db, g)}</Chip>)}<Button icon="plus" cls="chipAdd" aria-haspopup="true" onClick={(e) => pickGroups(e.currentTarget, [s.id])}>{s.groups.length ? 'עריכה' : 'הוספה לקבוצה'}</Button></div></Fold>}
         <Fold label="ההצטרפות" {...fold('consent')}>
           <ol className="trail">

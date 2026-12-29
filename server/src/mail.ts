@@ -33,7 +33,7 @@ export const toRequester = (m: { studio: string; address: string; replyTo?: stri
 }
 export const toOwner = (from: Mail['from'], to: string, subject: string, text: string, replyTo?: Mail['replyTo']): Mail => ({ from, to, replyTo, subject: oneLine(subject).slice(0, 200), text, html: page(text, ''), headers: { 'Auto-Submitted': 'auto-generated' } })
 
-export const enqueue = async (q: Q, tenant: string | null, kind: string, mail: Mail, now: Date, subscriber?: string): Promise<string> => (await q('insert into outbox (tenant_id, subscriber_id, kind, mail, next_at) values ($1, $2, $3, $4, $5) returning id', [tenant, subscriber ?? null, kind, JSON.stringify(mail), now]))[0].id
+export const enqueue = async (q: Q, tenant: string | null, kind: string, mail: Mail, now: Date, subscriber?: string): Promise<string> => (await q('insert into outbox (tenant_id, subscriber_id, kind, mail, next_at, created_at) values ($1, $2, $3, $4, $5, $5) returning id', [tenant, subscriber ?? null, kind, JSON.stringify(mail), now]))[0].id
 
 /** The files of a mail with their bytes, or nothing when one of them is gone. */
 export async function attach(files: { id: string; name: string }[], read: (id: string) => Promise<string | undefined>): Promise<{ name: string; content: string }[] | undefined> {

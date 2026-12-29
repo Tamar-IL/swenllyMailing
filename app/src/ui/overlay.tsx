@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { Button, Icon, IconButton } from './core'
 import type { IconName } from './icons'
 
-type DialogSpec = { title?: ReactNode; label?: string; cls?: string; body: ReactNode; bare?: boolean }
+type DialogSpec = { title?: ReactNode; label?: string; cls?: string; body: ReactNode; bare?: boolean; /** Called when it goes away, for whatever reason. */ gone?: () => void }
 type PopSpec = { anchor: Element | Range; body: ReactNode; cls: string; owner?: HTMLElement; focus?: boolean }
 type ToastSpec = { text: string; action?: { label: string; run: () => void } }
 
@@ -19,13 +19,13 @@ let returnFocus: HTMLElement | null = null
 export function openDialog(spec: DialogSpec) {
   if (!state.dialog) returnFocus = state.pop?.owner ?? (document.activeElement as HTMLElement | null)
   closePop()
-  state.dialog = null; emit()
+  const last = state.dialog; state.dialog = null; emit(); last?.gone?.()
   state.dialog = spec; emit()
   dialogListeners.forEach((f) => f())
 }
 export function closeDialog() {
   if (!state.dialog) return
-  state.dialog = null; emit()
+  const last = state.dialog; state.dialog = null; emit(); last.gone?.()
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
   returnFocus = null
 }

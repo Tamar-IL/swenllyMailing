@@ -1,5 +1,6 @@
 /** Workspace state and commands. The behaviour is ported one-to-one from the approved prototype;
     the agent itself is scripted (see SAMPLES) and nothing leaves the browser. */
+import { spaced } from '../data/space'
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
@@ -10,7 +11,7 @@ import { db } from '../data/db'
 import * as dialogs from './dialogs'
 
 type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
-const KEY = 'laiby.workspace.v1', FAV = 'laiby.favorites.v1'
+const KEY = spaced('laiby.workspace.v1'), FAV = spaced('laiby.favorites.v1')
 
 /** Share of the split pane given to the panel, per screen family. */
 export const SPLIT = { workspace: 53, detail: 38, mail: 47 }

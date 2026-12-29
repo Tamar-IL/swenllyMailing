@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { contentOf, copyToDraft, docOf, hasEdits, liveContent, reopen, subjectOf, useContent, wholeContent, withPictures } from '../data/content'
 import type { Action } from '../data/actions'
 import { connected } from '../data/api'
-import { act, commit, db as current, load, send as tell, useData } from '../data/db'
+import { act, can, commit, db as current, load, send as tell, useData } from '../data/db'
 import * as ops from '../data/ops'
 import { runSender } from '../data/sender'
 import type { Campaign, Db } from '../data/types'
@@ -45,9 +45,9 @@ const followUp = (c: Campaign) => openBubble(`לכתוב דיוור המשך ל�
 let docs = () => [] as { id: number; kind?: string; title: string }[]
 
 function rowMenu(c: Campaign, el: HTMLElement) {
-  const items: MenuItem[] = c.status === 'draft' ? [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, { icon: 'schedule', label: 'תזמון', run: () => plan(c) }]
-    : c.status === 'scheduled' ? [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
-      : c.status === 'sent' ? [{ icon: 'bubble', label: 'דיוור המשך', run: () => followUp(c) }, { icon: 'archive', label: c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון', run: () => setArchived(c, !c.archived) }] : []
+  const items: MenuItem[] = c.status === 'draft' ? [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, ...(can('send') ? [{ icon: 'schedule' as const, label: 'תזמון', run: () => plan(c) }] : [])]
+    : c.status === 'scheduled' ? !can('send') ? [] : [{ icon: 'draft', label: 'עריכה', run: () => edit(c) }, { icon: 'schedule', label: 'שינוי המועד', run: () => plan(c) }, { icon: 'undo', label: 'ביטול התזמון', run: () => cancelPlan(c) }]
+      : c.status === 'sent' ? [{ icon: 'bubble', label: 'דיוור המשך', run: () => followUp(c) }, ...(can('send') ? [{ icon: 'archive' as const, label: c.archived ? 'החזרה מהארכיון' : 'העברה לארכיון', run: () => setArchived(c, !c.archived) }] : [])] : []
   openMenu(el, [...items, ...(c.status === 'sending' ? [] : [{ icon: 'copy' as const, label: 'שכפול', run: () => duplicate(c) }]), ...(c.status === 'draft' ? [null, { icon: 'trash' as const, label: 'מחיקה', danger: true, run: () => remove(c) }] : [])])
 }
 
@@ -140,7 +140,7 @@ export function Campaigns() {
   const filterPop = (el: HTMLElement) => (el.getAttribute('aria-expanded') === 'true' ? closePop() : openPop({ anchor: el, owner: el, cls: 'pickerPop', focus: true, body: <AudienceFilter db={db} value={audience} onChange={(v) => { kept.audience = v; setA(v) }} /> }))
   const sortMenu = (el: HTMLElement) => openMenu(el, ([['date', 'לפי מועד'], ['name', 'לפי שם']] as const).map(([k, label]) => ({ label, checked: order === k, run: () => { kept.order = k; setO(k) } })))
   const clear = () => { kept.q = kept.audience = ''; setQ(''); setA('') }
-  const none = ready && !db.campaigns.length, create = <Button cls="dark" icon="plus" onClick={() => navigate('templates')}><span className="wideLabel">דיוור חדש</span></Button>
+  const none = ready && !db.campaigns.length, create = can('write') && <Button cls="dark" icon="plus" onClick={() => navigate('templates')}><span className="wideLabel">דיוור חדש</span></Button>
 
   const next = view === 'all' && !narrowed && ready ? nextOf(db) : undefined
 
@@ -232,14 +232,14 @@ function Detail({ c }: { c: Campaign }) {
           {!r && <><dt>סינון</dt><dd>{warnings.length ? 'נמצא תוכן שעלול להיחסם' : 'אין קישורים חיצוניים או תמונות כבדות'}</dd></>}
         </dl>
         {c.missed && <div className="warnings"><Icon name="alert" /><div><b>הדיוור לא נשלח במועד</b><p>הוא היה מתוזמן ל{ops.fullDate(new Date(c.missed))}, {ops.hour(c.missed)}. אפשר לבחור מועד חדש.</p></div></div>}
-        {hasEdits(c) && <LaibyNote action="עדכון הדיוור" onAction={() => refresh(c)}>בשיחה יש שינויים שעוד לא נכנסו לדיוור המתוזמן.</LaibyNote>}
+        {can('send') && hasEdits(c) && <LaibyNote action="עדכון הדיוור" onAction={() => refresh(c)}>בשיחה יש שינויים שעוד לא נכנסו לדיוור המתוזמן.</LaibyNote>}
         {!r && !!warnings.length && <Warnings list={warnings} />}
         {c.status === 'sending' && <div className="sendingNow"><Progress value={r!.out ?? r!.delivered} max={r!.sent} label="התקדמות השליחה" /><small role="status">{ops.num(r!.out ?? r!.delivered)} מתוך {ops.num(r!.sent)} {r!.out == null ? 'נמסרו' : 'נשלחו'}{later && `. השליחה תימשך ב${ops.fullDate(later)}, ${ops.hour(later.toISOString())}`}</small></div>}
         {c.status === 'sent' && <Report c={c} db={db} />}
         {state === 'loading' ? <SkeletonRows rows={4} /> : state === 'error' ? <LoadError retry={retry} /> : <article className={connected ? 'mail asSent' : 'mail'} aria-label="תצוגת המייל">{list.map((b, i) => <BlockView key={i} b={b} n={-1} kind={undefined} />)}</article>}
       </div>
-      {c.status === 'draft' && <div className="bar"><Button onClick={() => plan(c)} icon="schedule">תזמון</Button><Button cls="dark" onClick={() => send(c)}>שליחה</Button></div>}
-      {c.status === 'scheduled' && <div className="bar"><Button onClick={() => cancelPlan(c)}>ביטול התזמון</Button><Button cls="dark" icon="schedule" onClick={() => plan(c)}>שינוי המועד</Button></div>}
+      {c.status === 'draft' && can('send') && <div className="bar"><Button onClick={() => plan(c)} icon="schedule">תזמון</Button><Button cls="dark" onClick={() => send(c)}>שליחה</Button></div>}
+      {c.status === 'scheduled' && can('send') && <div className="bar"><Button onClick={() => cancelPlan(c)}>ביטול התזמון</Button><Button cls="dark" icon="schedule" onClick={() => plan(c)}>שינוי המועד</Button></div>}
     </section>
   )
 }

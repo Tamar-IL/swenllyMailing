@@ -14,18 +14,23 @@ Open http://localhost:8787 and sign in with the owner's address. Without provide
 
 ## Settings
 
-Environment variables, or a `.env` file here (never committed). With `NODE_ENV=production` the server refuses to start when one of the first seven is missing or cannot work, and lists every problem. To put it on a server, see `deploy/README.md`.
+Environment variables, or a `.env` file here (never committed). With `NODE_ENV=production` the server refuses to start when a setting not marked optional is missing or cannot work, and lists every problem. To put it on a server, see `deploy/README.md`.
 
 | Name | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
 | `MAILGUN_API_KEY`, `MAILGUN_REGION` | Optional. Let studios connect their own domain. Region `eu` (default) or `us` |
 | `MAIL_DOMAIN` | The domain of all join addresses: `laiby.app` |
+| `SUPPORT_EMAIL` | Optional. Where messages to support go. Without it: `support@<MAIL_DOMAIN>` |
 | `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
 | `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
 | `BREVO_KEY` | Brevo API key, for sending |
 | `BREVO_HOOK_TOKEN` | A long random word (24 characters or more) that Brevo sends back with delivery reports |
 | `PROXIES` | How many proxies stand in front of the server, usually `1`. A wrong number lets one visitor use up everyone's sign-in tries |
+| `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database |
+| `GOOGLE_CLIENT_ID` | Optional. Opens "Sign in with Google" and One Tap |
+| `SENTRY_DSN` | Optional. Errors of the server and the screens, and a sign of life from every job |
+| `RELEASE` | Optional. The version shown by `/health` and written on error reports |
 | `PORT` | Default 8787 |
 
 ## Connecting the mail
@@ -35,6 +40,16 @@ Not yet tried with live accounts.
 1. **Receiving (Mailgun):** point the domain's MX records to Mailgun. Create a route that matches every recipient at the domain and forwards to `<PUBLIC_URL>/hooks/mail/mime`. The address must end in `mime`, so that the raw message arrives and its signature can be checked.
 2. **Sending (Brevo):** verify the same domain, with its SPF, DKIM and DMARC records. Add a webhook for delivered, soft and hard bounces, invalid addresses, blocked, errors and complaints to `<PUBLIC_URL>/hooks/brevo`, with bearer token `BREVO_HOOK_TOKEN`. Without the reports, sent mail stays "בדרך" on the screen.
 3. Run **one** server process: live updates and the sign-in limit are kept in its memory. The mail queue itself is safe with several.
+
+## People and permissions
+
+- A person comes in with a mailed code or with Google. Only someone who is in a business, or was invited, gets a code. An invitation needs no secret link: holding the invited mailbox is the proof.
+- Four roles, and a personal choice of abilities for each person. One table, `app/src/data/roles.ts`, serves the screens and the server. The server reads the role again on **every** request, and refuses what it does not know.
+- Whoever manages, sends, imports or connects a domain needs a second step: a passkey, or an authenticator app. Nothing opens before it. Changes to the team and to the account's protection ask for it again after 30 minutes.
+- A session ends after 12 quiet hours or after 7 days, and at once when a person is removed or signs out everywhere.
+- `src/account.ts` is the person, `src/team.ts` the business's team, `src/second.ts` the codes, `src/google.ts` Google's token, `src/monitor.ts` the reports.
+
+A browser test of all of it: `node scripts/e2e-team.cjs`.
 
 ## What happens to a mail
 

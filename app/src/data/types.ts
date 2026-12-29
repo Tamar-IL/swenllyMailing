@@ -1,3 +1,4 @@
+import type { Me } from './roles'
 import type { Block } from '../workspace/model'
 import type { OwnDomain } from './domain'
 import type { FileRequest, SharedFile } from './files'
@@ -33,7 +34,7 @@ export type Campaign = {
   /** The time that passed without a send, so the owner must choose a new one. */
   missed?: string
 }
-export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Whether this server can connect a domain. */ canConnect?: boolean }
+export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
 
 /** The seam to the server. The demo ships MockRepository; production supplies one backed by the API. */
 export interface Repository { readonly mock: boolean; load(): Promise<Db>; save(db: Db): Promise<void>; reset(): void }

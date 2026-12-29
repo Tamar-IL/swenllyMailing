@@ -96,11 +96,12 @@ export type Tone = 'live' | 'wait' | 'off' | 'bad' | 'busy'
 export const Status = ({ tone, children }: { tone: Tone; children: ReactNode }) => <span className={'status is-' + tone}><i aria-hidden="true" />{children}</span>
 export const Chip = ({ children, onRemove, label }: { children: ReactNode; onRemove?: () => void; label?: string }) => <span className="chip">{children}{onRemove && <IconButton icon="x" label={label ?? 'הסרה'} onClick={onRemove} />}</span>
 
-export function InlineEdit({ value, onSave, label, placeholder, ltr, validate, cls = '' }: { value: string; onSave: (v: string) => void; label: string; placeholder?: string; ltr?: boolean; validate?: (v: string) => string | undefined; cls?: string }) {
+export function InlineEdit({ value, onSave, label, placeholder, ltr, validate, cls = '', fixed }: { value: string; /** Shown, not editable. */ fixed?: boolean; onSave: (v: string) => void; label: string; placeholder?: string; ltr?: boolean; validate?: (v: string) => string | undefined; cls?: string }) {
   const [draft, setDraft] = useState<string | null>(null), [error, setError] = useState<string>(), ref = useRef<HTMLInputElement>(null), trigger = useRef<HTMLButtonElement>(null), back = useRef(false)
   const open = draft != null
   useLayoutEffect(() => { if (open) { ref.current!.focus(); ref.current!.select() } else if (back.current) { back.current = false; trigger.current?.focus() } }, [open])
   const commit = () => { if (draft == null) return; const v = draft.trim(), bad = validate?.(v); if (bad) { setError(bad); return ref.current?.focus() } setDraft(null); setError(undefined); if (v !== value) onSave(v) }
+  if (fixed) return <span className={'inline fixed ' + cls}><span dir={ltr && value ? 'ltr' : undefined} className={value ? undefined : 'placeholder'}>{value || placeholder}</span></span>
   if (!open) return <button type="button" ref={trigger} className={'inline ' + cls} aria-label={`עריכת ${label}`} data-tip={`עריכת ${label}`} onClick={() => setDraft(value)}><span dir={ltr && value ? 'ltr' : undefined} className={value ? undefined : 'placeholder'}>{value || placeholder}</span><Icon name="pencil" /></button>
   return <span className={'inlineBox ' + cls}><input ref={ref} value={draft} aria-label={label} aria-invalid={!!error} dir={ltr ? 'ltr' : undefined} onChange={(e) => { setDraft(e.target.value); setError(undefined) }} onBlur={commit}
     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); back.current = true; commit() } if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); back.current = true; setDraft(null); setError(undefined) } }} />{error && <small className="error" role="alert">{error}</small>}</span>

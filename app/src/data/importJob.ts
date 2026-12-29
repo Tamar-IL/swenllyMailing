@@ -1,5 +1,6 @@
 /** The import in progress. It lives outside the screen, so leaving and returning finds it where it was,
     and a running import survives a reload: every batch is recorded and importing a row twice is harmless. */
+import { spaced } from './space'
 import { useSyncExternalStore } from 'react'
 import { connected } from './api'
 import { commit, db, newId, send } from './db'
@@ -9,7 +10,7 @@ import type { Sheet } from './parse'
 export type Step = 'file' | 'columns' | 'review' | 'confirm' | 'run'
 export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; known: number; skipped: Row[]; dropped?: boolean }
 export type Job = { step: Step; sheet?: Sheet; header: boolean; roles: Role[]; fixes: Record<number, string | null>; kept: number[]; group: string; origin: string; note: string; agreed: boolean; run?: Run }
-const KEY = 'laiby.import.v2'
+const KEY = spaced('laiby.import.v2')
 const fresh = (): Job => ({ step: 'file', header: true, roles: [], fixes: {}, kept: [], group: '', origin: '', note: '', agreed: false })
 const restore = (): Job => {
   try { const run = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Run | null; if (run) return { ...fresh(), step: 'run', run: { ...run, state: run.state === 'running' ? 'paused' : run.state } } } catch { /* nothing to restore */ }

@@ -1,0 +1,46 @@
+# Laiby against the founder's system standard
+
+Checked on 2026-12-29 by reading the code and running the tests. The standard is the founder's `system-build-standards` skill, plus "a message to support".
+**Done** = built and tested here. **Part** = something is missing, named in the row. **No** = not built.
+
+| # | Requirement | State | What exists | What is missing |
+|---|---|---|---|---|
+| 1 | Google sign-in and One Tap | Built, not live | The button and One Tap; the server checks signature, audience, issuer, time, verified address and a question tied to the browser. The mailed code stays, for filtered connections | Needs a Google client ID, then a try with real Google |
+| 2 | Sentry, uptime, alerts | Built, not live | Sentry on both sides with addresses and text removed; the screens report through our own server. `GET /health` names what works, 503 when something does not. Every job reports a sign of life | Needs a Sentry DSN and a monitor on `/health`. Source maps are not uploaded. No performance tracing |
+| 3 | No messages on Shabbat or Yom Tov | Done, one gap | Mail to many stops from 14:00 on the eve until 8:00 after. Every other mail asks Hebcal in that window, and waits on any doubt. Our calendar agreed with Hebcal's on every day of 2026–2046 | Holding and releasing are not written to the activity log. Outside the window Hebcal is not asked, on purpose: its faults must not stop ordinary days |
+| 4 | Airtable-style data screens | Part | Subscribers: group, filter, sort, search, edit in place, select many. Campaigns: tabs, search, calendar | Saved views, choosing columns, several sort levels, AND/OR filters, own fields, pictures on a record, duplicate, CSV export |
+| 5 | Created and edited by; activity log | Part | An `audit` table records every action of the owner and every incoming mail | The screen for it. `created_by` and `updated_by` on every table |
+| 6 | Dashboard with quick actions | Done | Overview: next mail, growth, reply rates, what needs attention, recent mails, new mail | — |
+| 7 | "Send to Claude" corrections, without an API | No | — | Button on every screen, `corrections` table, copy for Claude. Visible to the founder only |
+| 8 | Roles, permissions, invitations | Done | Four roles, and exact abilities for one person; invite only; every role tested against every ability on the server; removal closes open pages at once; changes are recorded and told to the other full managers | A draft stays in the browser of whoever wrote it, so staff cannot yet hand a draft to a manager to send |
+| 9 | Trash with 30-day restore | Part | Undo after every removal; people removed from a list stay under "הוסרו" | A trash screen. A deleted group can come back for one hour only; a deleted draft or file cannot |
+| 10 | Backups and full export | Part | `deploy/backup.sh`: daily copy, checked, kept 14 days; a restore was tried | Copies away from the server, encryption, 30 days, export of all data from the screen |
+| 11 | Full security | Part | See below | See below |
+| 12 | Accessibility and privacy, Israel | Part | Keyboard, focus, labels, contrast, reduced motion, Hebrew RTL; consent record; the way out in every mail | An automatic axe check, an accessibility statement, a privacy policy, deleting a person's data on request. The texts need a lawyer |
+| 13 | Hebrew dates | Part | In the scheduling calendar | Beside the other dates; names of festivals |
+| 14 | Notifications in the app | No | Live arrivals; "needs attention" on the overview | Bell, unread count, settings |
+| 15 | Warning when scheduling for Shabbat or Yom Tov | Done | Such a time cannot be chosen, and the reason is shown. This is stricter than a warning | — |
+| 16 | A message to support | Done | From both menus and from Laiby. Kept in the database, mailed to `SUPPORT_EMAIL`, and an answer goes to the owner | Not tried with a live mail account |
+
+## Security in detail
+
+**Exists:** hashed session tokens in an `HttpOnly` cookie, codes limited by address and by visitor, origin check on every change, row-level security, parameterised queries,
+input checked on the server, content security policy, HSTS, signed incoming hooks, secrets only in the environment, no known faults in the packages (`npm audit`, both sides).
+
+**Added since:** a second step (passkey or authenticator app, ten recovery codes) that managers and senders cannot skip, asked again after 30 minutes for changes to the team or the account; a list of open sessions and "sign out everywhere"; notice of a sign-in from a new browser; a limit of requests for each person.
+
+**Differs from the standard on purpose:** a quiet session ends after 12 hours, not 30 minutes: a studio's page stays open all day to show who joined. What is sensitive asks again after 30 minutes.
+
+**Missing:** a firewall in front;
+automatic scans for faults and secrets; a scan of uploaded files; a written plan for an incident; an outside security test.
+
+## Another build in this repository
+
+The branch `claude/sleepy-goldberg-v918p9` holds an older and larger build. By its own notes it has team invitations, viewer and bookkeeper roles, exports, alerts, automations, forms and an AI assistant.
+A text search found no Sentry and no Hebcal there either. It was not run or tested for this check. The founder chose the present build on 2026-12-27; parts of the other may be worth bringing over.
+
+## Order proposed
+
+1. **Before the first customer:** ~~Google sign-in, users and roles, two-step sign-in, Sentry and uptime~~ (built 2026-12-29), copies away from the server.
+2. **Next:** activity log screen with created and edited by, 30-day trash, full export, corrections to Claude.
+3. **Then:** the rest of the data screens, Hebrew dates everywhere, notifications, accessibility statement and privacy policy.

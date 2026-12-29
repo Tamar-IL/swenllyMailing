@@ -4,12 +4,14 @@ import { toast } from '../ui/overlay'
 import { apply, inverse, type Action } from './actions'
 import { api, ApiError, connected } from './api'
 import { joinByMail, mergeDrafts } from './ops'
+import { DEMO_ME, may, needs, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
 import { seed, STUDIO } from './seed'
+import { enterSpace, spaced } from './space'
 import type { Campaign, Db, Repository } from './types'
 import { revert } from './undo'
 import { brand } from '../workspace/model'
 
-const KEY = 'laiby.demo.v2', MAILS = 'laiby.mails.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const KEY = 'laiby.demo.v2', MAILS = spaced('laiby.mails.v1'), wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
 const EMPTY: Db = { studio: STUDIO, held: [], subscribers: [], groups: [], campaigns: [], files: [], requests: [] }
 
@@ -29,10 +31,14 @@ export const mockRepository: Repository = {
 }
 /** Everything comes from the server except drafts: a draft is a conversation in this browser until it is scheduled or sent.
     What is kept here is which conversation each mail came from. */
+let spot = ''
+/** The business on the screen. */
+export const place = () => spot
 export const apiRepository: Repository = {
   mock: false,
   async load() {
-    const { owner, campaigns: there, ...people } = await api.state()
+    const { owner, business, campaigns: there, ...people } = await api.state(); spot = business
+    if (enterSpace(people.me.id + '.' + business)) { location.reload(); await new Promise(() => {}) }
     brand.name = people.studio.name; brand.mark = '　' + people.studio.name
     let here: Campaign[] = []
     try { here = JSON.parse(localStorage.getItem(MAILS) ?? '[]') as Campaign[] } catch { /* start without drafts */ }
@@ -62,6 +68,14 @@ function noteArrivals(before: Db, next: Db) {
 }
 
 let run = 0, warned = false
+/** Signed out, or the second step is still missing. The sign-in screen takes it from there. */
+export const away = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.code === 'second' || e.code === 'setup')
+export const signOut = () => set({ ...store, status: 'signedOut' })
+/** In the demo `?as=viewer|staff|manager` shows the screens as that role, for review. */
+const playing = connected ? undefined : (Object.keys(TABLE) as Role[]).find((r) => globalThis.location?.hash.includes('as=' + r))
+export const me = () => (connected ? store.db.me : playing ? { ...DEMO_ME, role: playing } : DEMO_ME)
+/** Whether the person may do this. The server checks again. */
+export const can = (a: Ability) => may(me(), a)
 /** Resolves when the newest load is in, even if that is a later one than this. */
 export const load = (quiet = false): Promise<void> => (latest = bring(quiet))
 let latest: Promise<void> = Promise.resolve()
@@ -75,7 +89,7 @@ async function bring(quiet: boolean): Promise<void> {
     const seen = quiet && store.status === 'ready'
     set({ status: 'ready', db })
     if (seen) noteArrivals(before, db)
-  } catch (e) { if (me !== run) return latest; else { if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
+  } catch (e) { if (me !== run) return latest; else { if (away(e)) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
 }
 /** Saves the new state. With `message` it also shows a toast; `undo` adds the way back. */
 export function commit(next: Db, message?: string, undo = false, onUndo?: () => void) {
@@ -91,13 +105,14 @@ export function send(a: Action): Promise<boolean> {
   if (!connected) return Promise.resolve(true)
   waiting++; run++; stale = true // a list that is on its way was read before this change
   const turn = line.then(async () => {
-    try { await api.act(a); return true } catch (e) { stale = true; if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else toast((e as Error).message); return false } finally { if (!--waiting && stale) { stale = false; void load(true) } }
+    try { await api.act(a); return true } catch (e) { stale = true; if (away(e)) set({ ...store, status: 'signedOut' }); else toast((e as Error).message); return false } finally { if (!--waiting && stale) { stale = false; void load(true) } }
   })
   line = turn
   return turn
 }
 /** Applies an action here and on the server. Returns the reason when the rules refuse it. */
 export function act(a: Action, message?: string, undo = false): string | undefined {
+  const need = needs(a); if (need && !can(need)) { toast(REFUSED); return REFUSED }
   const before = store.db, next = apply(before, a)
   if ('error' in next) return next.error
   const back = undo ? inverse(before, a) : []
@@ -124,7 +139,7 @@ if (connected) {
   let stop: (() => void) | undefined, timer = 0
   const refresh = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (waiting) stale = true; else void load(true) }, 120) }
   listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh, (c) => { if (store.db.campaigns.some((x) => x.id === c.id && x.status !== 'draft')) set({ ...store, db: { ...store.db, campaigns: store.db.campaigns.map((x) => (x.id === c.id ? { ...x, ...c } : x)) } }) }); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
-} else {
+} else if (typeof window !== 'undefined') {
   // Another tab changed the demo data.
   window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) { const next = JSON.parse(e.newValue) as Db; const before = store.db; set({ ...store, db: next }); noteArrivals(before, next) } else void load() })
   let forced = flag()

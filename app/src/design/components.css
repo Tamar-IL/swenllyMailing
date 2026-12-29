@@ -126,6 +126,7 @@ input[aria-invalid=true] { border-color: var(--danger); }
 
 /* Inline edit: text at rest, a field on demand, no layout jump between them */
 .inline { justify-content: flex-start; min-width: 0; max-width: 100%; padding: 5px 9px; margin-inline-start: -9px; gap: 8px; font-size: var(--text-14); text-align: start; }
+.inline.fixed { display: inline-flex; }
 .inline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inline svg { width: 13px; height: 13px; color: var(--text-subtle); opacity: 0; transition: opacity var(--t-fast); }
 .inline:hover svg, .inline:focus-visible svg { opacity: 1; }

@@ -1,5 +1,5 @@
 /** Files people get by mail: one address for each file, and who received it. */
-import { act, db as current, load, useData } from '../data/db'
+import { act, can, db as current, load, useData } from '../data/db'
 import { askSubject, fileAddress, sizeText, type FileRequest, type SharedFile } from '../data/files'
 import * as ops from '../data/ops'
 import type { Db } from '../data/types'
@@ -22,10 +22,10 @@ const write = (f: SharedFile) => { const list = blank(); list.splice(Math.max(1,
 export function Files() {
   const { status, db } = useData(), { id } = useRoute(), ready = status === 'ready', file = ready ? db.files.find((f) => f.id === id) : undefined
   return (
-    <ListFrame title="קבצים" onClose={() => navigate('files')} actions={<Button cls="dark" icon="plus" disabled={!ready} onClick={add}><span className="wideLabel">קובץ חדש</span></Button>} detail={file && <Detail key={file.id} f={file} db={db} />}>
+    <ListFrame title="קבצים" onClose={() => navigate('files')} actions={can('files') && <Button cls="dark" icon="plus" disabled={!ready} onClick={add}><span className="wideLabel">קובץ חדש</span></Button>} detail={file && <Detail key={file.id} f={file} db={db} />}>
       <div className="scroll" data-scroll="" key={status}>
         {status === 'error' ? <LoadError retry={load} /> : !ready ? <SkeletonRows rows={6} /> : !db.files.length
-          ? <StateMessage icon="attachment" title="קובץ שמגיע במייל" action={<Button cls="line" icon="plus" onClick={add}>העלאת קובץ</Button>}>מעלים קובץ פעם אחת, ומוסיפים אותו לכל דיוור. הוא מגיע מצורף, בלי אתר ובלי הורדה.</StateMessage>
+          ? <StateMessage icon="attachment" title="קובץ שמגיע במייל" action={can('files') && <Button cls="line" icon="plus" onClick={add}>העלאת קובץ</Button>}>מעלים קובץ פעם אחת, ומוסיפים אותו לכל דיוור. הוא מגיע מצורף, בלי אתר ובלי הורדה.</StateMessage>
           : <><p className="quiet filesLead">הקובץ מצורף לכל מייל שמוסיפים אותו אליו. אפשר גם לשלוח אותו רק למי שמבקשים.</p><div className="table shared" role="table" aria-label="קבצים" onKeyDown={rowKeys}>
             <div className="tr head" role="row"><span role="columnheader" className="cName">קובץ</span><span role="columnheader" className="cMail">גודל</span><span role="columnheader" className="cDate">עודכן</span><span role="columnheader" className="cCount">קיבלו</span><span role="columnheader" className="cDots"><span className="visuallyHidden">העתקה</span></span></div>
             {db.files.map((f) => (
@@ -44,9 +44,9 @@ function Detail({ f, db }: { f: SharedFile; db: Db }) {
   const asked = db.requests.filter((r) => r.file === f.id), address = fileAddress(db.studio, f.code)
   return (
     <section className="art detail" aria-label="פרטי הקובץ">
-      <PanelHead title="פרטי הקובץ" onClose={() => navigate('files')}><IconButton icon="repeat" label="החלפת הקובץ" onClick={() => replace(f)} /><IconButton icon="trash" label="מחיקת הקובץ" onClick={() => remove(f)} /></PanelHead>
+      <PanelHead title="פרטי הקובץ" onClose={() => navigate('files')}>{can('files') && <><IconButton icon="repeat" label="החלפת הקובץ" onClick={() => replace(f)} /><IconButton icon="trash" label="מחיקת הקובץ" onClick={() => remove(f)} /></>}</PanelHead>
       <div className="detailBody" data-scroll="">
-        <div className="who"><InlineEdit cls="big groupName" value={f.title} label="שם הקובץ" validate={(v) => (v ? undefined : 'חסר שם לקובץ')} onSave={(title) => act({ do: 'renameFile', id: f.id, title: title.slice(0, 80) }, 'שם הקובץ עודכן', true)} /><p className="quiet"><bdi dir="ltr">{f.name}</bdi> · {sizeText(f.size)} · {ops.when(f.updated)}</p></div>
+        <div className="who"><InlineEdit cls="big groupName" fixed={!can('files')} value={f.title} label="שם הקובץ" validate={(v) => (v ? undefined : 'חסר שם לקובץ')} onSave={(title) => act({ do: 'renameFile', id: f.id, title: title.slice(0, 80) }, 'שם הקובץ עודכן', true)} /><p className="quiet"><bdi dir="ltr">{f.name}</bdi> · {sizeText(f.size)} · {ops.when(f.updated)}</p></div>
         <section>
           <h3>כתובת הקובץ</h3>
           <div className="addressLine" dir="ltr"><span>{address}</span><IconButton icon="copy" label="העתקת הכתובת" onClick={() => void copyString(address)} /></div>

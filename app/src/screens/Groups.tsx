@@ -1,7 +1,7 @@
 /** Groups and joining: every group has its own address, and its own reply. A mail to the address is all it takes to join. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { connected } from '../data/api'
-import { act, arrived, db as current, load, newId, onArrival, simulateJoin, useData } from '../data/db'
+import { act, arrived, can, db as current, load, newId, onArrival, simulateJoin, useData } from '../data/db'
 import { addressOf, EXIT, fill, freeSlug, LIMITS, NAME, replyError, type Join } from '../data/join'
 import * as ops from '../data/ops'
 import type { Db, Group } from '../data/types'
@@ -63,11 +63,11 @@ export function Groups() {
   const recent = useMemo(() => db.subscribers.filter((s) => s.source === 'mail' && s.status === 'active').sort((a, b) => b.joined.localeCompare(a.joined)).slice(0, 6), [db.subscribers]), [showRecent, setRecent] = useState(kept.recent)
   const rows: { id: string; name: string; join: Join }[] = [{ id: 'all', name: 'כל המנויים', join: db.studio.join }, ...db.groups]
   return (
-    <ListFrame title="קבוצות" onClose={() => navigate('groups')} actions={<Button cls="dark" icon="plus" disabled={!ready} onClick={createGroup}><span className="wideLabel">קבוצה חדשה</span></Button>} detail={open && <Detail key={id} id={id} db={db} />}>
+    <ListFrame title="קבוצות" onClose={() => navigate('groups')} actions={can('groups') && <Button cls="dark" icon="plus" disabled={!ready} onClick={createGroup}><span className="wideLabel">קבוצה חדשה</span></Button>} detail={open && <Detail key={id} id={id} db={db} />}>
       <div className="scroll groupsPage" data-scroll="" key={status}>
         {status === 'error' ? <LoadError retry={load} /> : !ready ? <SkeletonRows rows={8} /> : <>
           <Hero db={db} />
-          {!!db.held.length && <LaibyNote action="לבדיקה" onAction={openHeld}>{db.held.length === 1 ? 'פנייה אחת לא צורפה, כי לא ניתן לאמת מי שלח אותה' : `${db.held.length} פניות לא צורפו, כי לא ניתן לאמת מי שלח אותן`}.</LaibyNote>}
+          {can('people') && !!db.held.length && <LaibyNote action="לבדיקה" onAction={openHeld}>{db.held.length === 1 ? 'פנייה אחת לא צורפה, כי לא ניתן לאמת מי שלח אותה' : `${db.held.length} פניות לא צורפו, כי לא ניתן לאמת מי שלח אותן`}.</LaibyNote>}
           <div className="table joins" role="table" aria-label="קבוצות" onKeyDown={rowKeys}>
             <div className="tr head" role="row"><span role="columnheader" className="cName">קבוצה</span><span role="columnheader" className="cMail">כתובת ההצטרפות</span><span role="columnheader" className="cDate">ב־30 יום</span><span role="columnheader" className="cCount">מנויים</span><span role="columnheader" className="cDots"><span className="visuallyHidden">העתקה</span></span></div>
             {rows.map((g) => { const month = ops.joinedIn(db, g.id, 30), address = addressOf(db.studio, g.join.slug); return (
@@ -94,33 +94,33 @@ function tryJoin(group: string) {
 }
 
 function Detail({ id, db }: { id: string; db: Db }) {
-  const group = db.groups.find((g) => g.id === id), join = ops.joinOf(db, id)!, count = ops.recipients(db, id).length, address = addressOf(db.studio, join.slug)
+  const group = db.groups.find((g) => g.id === id), join = ops.joinOf(db, id)!, mine = can('groups'), count = ops.recipients(db, id).length, address = addressOf(db.studio, join.slug)
   return (
     <section className="art detail" aria-label="פרטי הקבוצה">
-      <PanelHead title={group ? 'פרטי הקבוצה' : 'הרשימה הכללית'} onClose={() => navigate('groups')}>{group && <IconButton icon="trash" label="מחיקת הקבוצה" onClick={() => removeGroup(group)} />}</PanelHead>
+      <PanelHead title={group ? 'פרטי הקבוצה' : 'הרשימה הכללית'} onClose={() => navigate('groups')}>{group && mine && <IconButton icon="trash" label="מחיקת הקבוצה" onClick={() => removeGroup(group)} />}</PanelHead>
       <div className="detailBody" data-scroll="">
         <div className="who">
-          {group ? <InlineEdit cls="big groupName" value={group.name} label="שם הקבוצה" validate={(v) => ops.nameError(db, v, id)} onSave={(name) => act({ do: 'renameGroup', id, name }, 'שם הקבוצה עודכן', true)} /> : <b className="bigName">כל המנויים</b>}
+          {group ? <InlineEdit cls="big groupName" fixed={!mine} value={group.name} label="שם הקבוצה" validate={(v) => ops.nameError(db, v, id)} onSave={(name) => act({ do: 'renameGroup', id, name }, 'שם הקבוצה עודכן', true)} /> : <b className="bigName">כל המנויים</b>}
           <Button cls="link" onClick={() => showGroup(id === 'all' ? '' : id)}>{people(count)}</Button>
         </div>
         <section>
           <h3>כתובת ההצטרפות</h3>
           <div className="addressLine" dir="ltr">
-            {group ? <><span>{db.studio.handle}.</span><InlineEdit value={join.slug} label="הכתובת" ltr validate={(v) => ops.joinSlugError(db, id, v)} onSave={(slug) => act({ do: 'join', group: id, set: { slug } }, 'הכתובת עודכנה. גם הקודמת תמשיך לעבוד', true)} /><span>@{db.studio.domain}</span></> : <span>{address}</span>}
+            {group ? <><span>{db.studio.handle}.</span><InlineEdit fixed={!mine} value={join.slug} label="הכתובת" ltr validate={(v) => ops.joinSlugError(db, id, v)} onSave={(slug) => act({ do: 'join', group: id, set: { slug } }, 'הכתובת עודכנה. גם הקודמת תמשיך לעבוד', true)} /><span>@{db.studio.domain}</span></> : <span>{address}</span>}
             <IconButton icon="copy" label="העתקת הכתובת" onClick={() => void copyString(address)} />
           </div>
           <p className="quiet">{group ? 'מייל לכתובת הזאת מצרף לקבוצה וגם לרשימה הכללית.' : 'מייל לכתובת הזאת מצרף לרשימה, בלי קבוצה.'}</p>
         </section>
         <section><Reply id={id} db={db} join={join} address={address} /></section>
       </div>
-      <div className="bar">{connected ? <Button cls="dark" icon="mail" onClick={() => act({ do: 'test', group: id }, 'מייל ניסיון נשלח אליך')}>שליחת ניסיון אליי</Button> : <Button cls="dark" icon="envelope" onClick={() => tryJoin(id)}>הדמיית הצטרפות</Button>}</div>
+      {mine && <div className="bar">{connected ? <Button cls="dark" icon="mail" onClick={() => act({ do: 'test', group: id }, 'מייל ניסיון נשלח אליך')}>שליחת ניסיון אליי</Button> : <Button cls="dark" icon="envelope" onClick={() => tryJoin(id)}>הדמיית הצטרפות</Button>}</div>}
     </section>
   )
 }
 
 /** The reply is edited inside the mail itself. The last line belongs to the recipient and cannot be changed. */
 function Reply({ id, db, join, address }: { id: string; db: Db; join: Join; address: string }) {
-  const [view, setView] = useState('edit'), [subject, setSubject] = useState(join.subject), [text, setText] = useState(join.text), area = useRef<HTMLTextAreaElement>(null), error = replyError({ subject, text })
+  const mine = can('groups'), [view, setView] = useState(mine ? 'edit' : 'see'), [subject, setSubject] = useState(join.subject), [text, setText] = useState(join.text), area = useRef<HTMLTextAreaElement>(null), error = replyError({ subject, text })
   // A change from elsewhere (undo, another window) replaces the words, unless they are being edited right now.
   const base = useRef(join)
   useEffect(() => { const b = base.current; base.current = join; setSubject((s) => (s === b.subject || s === join.subject ? join.subject : s)); setText((t) => (t === b.text ? join.text : t)) }, [join])
@@ -132,7 +132,7 @@ function Reply({ id, db, join, address }: { id: string; db: Db; join: Join; addr
   const shown = (t: string) => fill(t, 'מרים')
   return (
     <>
-      <div className="replyHead"><h3>תשובה אוטומטית</h3><Tabs cls="sTabs" label="מצב התצוגה" value={view} onChange={(v) => { save(); setView(v) }} items={[{ value: 'edit', label: 'עריכה' }, { value: 'see', label: 'תצוגה' }]} /></div>
+      <div className="replyHead"><h3>תשובה אוטומטית</h3>{mine && <Tabs cls="sTabs" label="מצב התצוגה" value={view} onChange={(v) => { save(); setView(v) }} items={[{ value: 'edit', label: 'עריכה' }, { value: 'see', label: 'תצוגה' }]} />}</div>
       <div className="exchange">
         <p className="incoming"><small>מרים כותבת אל <bdi dir="ltr">{address}</bdi></small>שלום, אשמח להצטרף לרשימה</p>
         <article className={'replyMail ' + view} aria-label="מייל ההצטרפות">

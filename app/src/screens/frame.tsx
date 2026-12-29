@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppShell, DemoBadge, Divider, MenuButton } from '../shell/AppShell'
 import { connected } from '../data/api'
-import { resetDemo } from '../data/db'
+import { me, resetDemo } from '../data/db'
 import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
 import { dialogOpen, popOpen } from '../ui/overlay'
 import { shell, type SPLIT } from '../workspace/store'
@@ -27,7 +27,7 @@ export function ListFrame({ title, actions, children, detail, pane = 'detail', o
     <AppShell cls={detail ? 'split view' : 'solo'}>
       <div className="pair" ref={frame}>
         <section className="chat page" aria-label={title}>
-          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b>{!connected && <MockBadge />}</div><div className="row">{actions}</div></header>
+          <header><div className="row"><MenuButton /><b role="heading" aria-level={1}>{title}</b>{!connected && <MockBadge />}{me()?.role === 'viewer' && !me()?.can && <span className="viewOnly">צפייה בלבד</span>}</div><div className="row">{actions}</div></header>
           {children}
         </section>
         {detail && <><Divider />{detail}</>}

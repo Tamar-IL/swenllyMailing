@@ -105,11 +105,11 @@ export function commit(next: Db, message?: string, undo = false, onUndo?: () => 
 
 let line: Promise<unknown> = Promise.resolve(), waiting = 0, stale = false
 /** Sends actions one after another, so the server sees them in the order they were made. */
-export function send(a: Action): Promise<boolean> {
+export function send(a: Action, got?: (answer: { barred?: number }) => void): Promise<boolean> {
   if (!connected) return Promise.resolve(true)
   waiting++; run++; stale = true // a list that is on its way was read before this change
   const turn = line.then(async () => {
-    try { await api.act(a); return true } catch (e) { stale = true; if (away(e)) set({ ...store, status: 'signedOut' }); else toast((e as Error).message); return false } finally { if (!--waiting && stale) { stale = false; void load(true) } }
+    try { const answer = await api.act(a); got?.(answer); return true } catch (e) { stale = true; if (away(e)) set({ ...store, status: 'signedOut' }); else toast((e as Error).message); return false } finally { if (!--waiting && stale) { stale = false; void load(true) } }
   })
   line = turn
   return turn

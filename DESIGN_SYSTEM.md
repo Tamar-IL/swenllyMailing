@@ -113,6 +113,8 @@ Import only from `app/src/ui`.
 | `Fold`, `useFolds`, `FoldAll` | Collapsible groups for any list that can grow: by month, stage or letter. The first groups start open, choices are remembered, and search or filter opens everything. A single group has no heading. `plain` is for sections of a detail panel |
 | `ToolButton`, `SearchTool` | Filter, sort and search are icons only, each with a tooltip. A dot marks an active filter, and a removable chip names it. Search opens from its icon and folds back when empty |
 | `SearchField` | Filters as you type. Escape clears |
+| `<When at>` | Every date on a screen. Gregorian, Hebrew or both, as the person chose. Never format a date in a screen |
+| `Tray` (`screens/PeopleTable.tsx`) | Conditions and sort levels, inline under the tools, never in a popover. The quick filter stays one click away |
 | `InlineEdit` | Click, type, Enter to save, Escape to cancel. The error appears in place |
 | `Count` | A number that ticks when it changes while the owner is looking, never on first sight |
 | `arrived(id)`, `onArrival` | A person who joined just now: the row flashes mint once, and one toast says who. Never for the owner's own actions |
@@ -186,6 +188,8 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Templates, a blank mail, writing alone | | | Runs fully in the browser |
 | Laiby's answers in the bubble | | Without a server: from the invented data | Counted from the real lists. No language model: it knows a fixed set of questions, among them buying and connecting a domain |
 | Subscribers, groups, consent records | | Without a server: invented people, saved in this browser | Yes, through `server/` |
+| Own fields, saved views, the bell, erasing a person | | Without a server: kept in this browser | Yes, through `server/` |
+| Privacy policy, accessibility statement | | Drafts with blanks for the details of the business | The text is public; it is not approved by a lawyer |
 | Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
 | Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |
 | Files by mail: upload, the button, who received | | Without a server: only the file's name is kept, and nobody receives it | Yes, through `server/`. The mail providers have not been tried live |

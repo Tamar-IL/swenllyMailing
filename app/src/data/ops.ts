@@ -77,7 +77,7 @@ export function joinByMail(db: Db, m: { email: string; name: string; group: stri
   return { id: old.id, outcome: 'returned', db: patch(db, [old.id], ({ ended: _, ...s }) => ({ ...s, name: s.name || m.name, status: 'active', groups: [...s.groups, ...missing], source: 'mail', joined: at, consent: { past: [...(s.consent.past ?? []), { email: s.email, request: s.consent.request }], request } })) }
 }
 /** The owner accepts a mail whose sender could not be verified, or drops it. */
-export const admit = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h ? { ...joinByMail(db, h).db, held: db.held.filter((x) => x.id !== id) } : db }
+export const admit = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h && !(isForgotten(db, h.email) && !db.subscribers.some((s) => s.email === h.email)) ? { ...joinByMail(db, h).db, held: db.held.filter((x) => x.id !== id) } : db }
 export const dismissHeld = (db: Db, id: string): Db => { const h = db.held.find((x) => x.id === id); return h ? { ...bin(db, { kind: 'held', id, title: h.name || h.email, was: { held: h } }), held: db.held.filter((x) => x.id !== id) } : db }
 export const joinedIn = (db: Db, group: string, days: number, now = Date.now()) => { const from = new Date(now - days * 864e5).toISOString(); return recipients(db, group).filter((s) => s.joined > from).length }
 

@@ -112,6 +112,7 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 - [ ] The campaign shows the mail as delivered, so Amazon's reports arrive
 - [ ] A mail to `bounce@simulator.amazonses.com`, added as a subscriber, blocks that address
 - [ ] A mail to `info@laiby.app` reaches your own mailbox
+- [ ] The details of the business are filled in `app/src/data/legal.ts`; a lawyer read the privacy policy, and an accessibility expert read the statement (`/#/privacy`, `/#/accessibility`)
 - [ ] A backup was made and restored (below)
 
 Then start small and raise the number week by week: the domain has no history. Amazon reviews an account from about 5% returned mails or 0.1% complaints, so old lists go out in parts.

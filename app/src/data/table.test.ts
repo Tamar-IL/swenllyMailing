@@ -21,6 +21,10 @@ describe('the table of people', () => {
     expect([by([r('n', 'gt', '9')]), by([r('n', 'lt', '10')]), by([r('d', 'after', '1.1.2027')]), by([r('c', 'isnt', 'אלעד')]), by([r('k', 'no')]), by([r('groups', 'in', 'g1')]), by([r('groups', 'out', 'g1')]), by([r('n', 'empty')])]).toEqual(['b', 'a', 'a', 'bc', 'bc', 'b', 'ac', 'c'])
     const two = [r('c', 'is', 'אלעד'), r('n', 'eq', '10')]; expect([by(two), by(two, false)]).toEqual(['', 'ab']); expect([by([r('n', 'gt', '')]), by([r('gone', 'is', 'x')]), by([r('d', 'after', 'מחר')]), by([r('n', 'has', '1')])]).toEqual(['abc', 'abc', 'abc', 'abc'])
   })
+  it('stays quick with fifty thousand people, and reads numbers with commas', () => {
+    const crowd = Array.from({ length: 5e4 }, (_, i) => person('p' + i, { n: String(i) }, { joined: new Date(Date.parse('2024-02-20') + i * 18e5).toISOString() })), t = performance.now(), n = pick(crowd, { ...PLAIN, rules: [r('joined', 'recent', '30')] }, fields, '', now).length
+    expect(n).toBeGreaterThan(1000); expect(performance.now() - t).toBeLessThan(1500); expect(pick(crowd, { ...PLAIN, rules: [r('n', 'lt', '1,000')] }, fields)).toHaveLength(1000)
+  })
   it('days are counted in Israel', () => { const late = person('x', undefined, { joined: '2026-12-28T22:30:00Z' }); expect(meets(late, r('joined', 'after', '28.12.2026'), now)).toBe(true); expect(meets(late, r('joined', 'recent', '0'), now)).toBe(true); expect(meets(people[0], r('d', 'recent', '30'), now)).toBe(false) })
   it('sorts by up to three levels, numbers as numbers, and empty always last', () => {
     const go = (sort: Spec['sort']) => ids(arrange(people, { ...PLAIN, sort }, fields, () => '')); expect([go([{ key: 'n', up: true }]), go([{ key: 'n', up: false }]), go([{ key: 'joined', up: true }, { key: 'name', up: false }]), go([{ key: 'gone', up: true }])]).toEqual(['abc', 'bac', 'cba', 'abc'])
@@ -36,6 +40,7 @@ describe('fields and views', () => {
   it('every change has a way back', () => {
     const d = db(), id = d.subscribers[0].id
     for (const a of [{ do: 'setField', id, field: 'fcity', value: 'אלעד' }, { do: 'editField', id: 'fcity', name: 'מקום', options: ['אלעד'] }, { do: 'deleteView', id: 'v1' }, { do: 'saveView', id: 'v2', name: 'חדשה', spec: PLAIN }] as Action[]) { const n = go(d, a), back = inverse(d, a).reduce(go, n); expect(back.fields, a.do).toEqual(d.fields); expect(back.views, a.do).toEqual(d.views); expect(back.subscribers[0].extra, a.do).toEqual(d.subscribers[0].extra); expect(revert(n, d, n).views).toEqual(d.views) }
+    const less = go(d, { do: 'editField', id: 'fcity', name: 'עיר', options: ['אלעד'] }), other = d.subscribers.find((s) => s.extra?.fcity && s.extra.fcity !== 'אלעד')!, change = { do: 'setField', id: other.id, field: 'fcity', value: 'אלעד' } as const; expect(inverse(less, change).reduce(go, go(less, change)).subscribers.find((s) => s.id === other.id)!.extra).toEqual(other.extra)
     const gone = go(d, { do: 'deleteField', id: 'fcity' }), had = d.subscribers.find((s) => s.extra?.fcity)!; expect(gone.fields!.map((f) => f.id)).toEqual(['fphone']); expect(go(gone, { do: 'restoreField', id: 'fcity' }).fields!.map((f) => f.id).sort()).toEqual(['fcity', 'fphone'])
     expect(go(gone, { do: 'purgeField', id: 'fcity' }).subscribers.find((s) => s.id === had.id)!.extra).not.toHaveProperty('fcity')
   })

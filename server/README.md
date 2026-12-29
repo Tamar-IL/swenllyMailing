@@ -26,7 +26,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | `FOUNDER_EMAIL` | The one person who runs Laiby: the address they sign in with, outside `MAIL_DOMAIN`. Only they see the tickets and the corrections tool. No support mail is sent to it |
 | `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
 | `PROXIES` | How many proxies stand in front of the server, usually `1`. A wrong number lets one visitor use up everyone's sign-in tries |
-| `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database |
+| `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database, and the marks of people who were erased. Changing it makes old marks useless, so an old file could bring those people back |
 | `GOOGLE_CLIENT_ID` | Optional. Opens "Sign in with Google" and One Tap |
 | `SENTRY_DSN` | Optional. Errors of the server and the screens, and one sign of life for all the jobs |
 | `RELEASE` | Optional. The version shown by `/health` and written on error reports |
@@ -119,5 +119,8 @@ to our domain and its owner gets a mail. A domain that already has mailboxes is 
 - **Log:** `audit`, read by `src/activity.ts`. Full managers see all; managers see all but the team and sign-ins; others nothing.
 - **Trash:** 30 days, then the hourly clean-up deletes for good. A person returns only if the studio removed them and they have not left, complained or bounced since.
 - **Export:** `src/export.ts`, full managers only, after a fresh second step. The link works once, for two minutes, in the same session; one export at a time.
+- **Erasing a person:** `erase_person` in `schema.sql`, full managers only. What stays is a keyed mark of the address, so an old file cannot bring them back; a proven mail from them can.
+- **Fields and views:** `src/fields.ts`, by the rules in `app/src/data/table.ts`. A deleted field and its values wait 30 days in the trash.
+- **Bell:** `src/notices.ts` reads the same log. What is alike is counted by day in SQL.
 - **Tickets:** `src/tickets.ts`, for `FOUNDER_EMAIL` only. Messages from inside the app and mail to `support@`, `info@`, `abuse@` and the like. The answer leaves from `support@`, and a reply to it joins the same ticket. Nothing is mailed to whoever runs Laiby. At most 20 an hour from one sender, 200 from strangers and 100 that are unproven; the rest waits in the mail store. Suspected spam is deleted after 30 days. Attached files are not kept; their names are written in the ticket.
 - **Corrections:** `src/corrections.ts`, for `FOUNDER_EMAIL` only. The tenant role has no access to the table.

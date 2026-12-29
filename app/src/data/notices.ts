@@ -22,13 +22,15 @@ export const actionsFor = (role: Role | undefined, off: readonly string[]) => so
 const sortOf = (action: string) => ALL.find((s) => rule(s).do.includes(action))
 
 /** What the server keeps for one person in one business, and what it answers. `seen`: everything up to this moment was looked at. */
-export type Notices = { items: Entry[]; seen: string; off: SortName[]; names?: Record<string, string> }
+export type Item = Entry & { /** Several alike on one day; this is the last of them. */ n?: number }
+export type Notices = { items: Item[]; seen: string; off: SortName[]; names?: Record<string, string> }
 export type NoticeChange = { do: 'seen'; at: string } | { do: 'off'; off: string[] }
 export const NOTICE_DAYS = 30
 /** Someone who opens the bell for the first time is not told about the whole past. */
 export const firstSeen = (now: Date) => new Date(now.getTime() - 3 * 864e5).toISOString()
 
-const MANY: Record<string, string> = { held: 'פניות שמחכות לאישור', joined: 'הצטרפויות במייל', returned: 'חזרות לרשימה במייל', removed: 'בקשות הסרה במייל', left: 'הסרות מתוך דיוור', spam: 'דיווחים כדואר זבל', bounce: 'כתובות שלא קיימות', 'file.asked': 'בקשות לקבצים', 'file.refused': 'בקשות לקבצים שנדחו' }
+/** Told together, a line for each day. The server counts these, so a busy day costs one line and hides nothing. */
+export const MANY: Record<string, string> = { held: 'פניות שמחכות לאישור', joined: 'הצטרפויות במייל', returned: 'חזרות לרשימה במייל', removed: 'בקשות הסרה במייל', left: 'הסרות מתוך דיוור', spam: 'דיווחים כדואר זבל', bounce: 'כתובות שלא קיימות', 'file.asked': 'בקשות לקבצים', 'file.refused': 'בקשות לקבצים שנדחו' }
 export type Notice = { key: string; title: string; n: number; at: string; fresh: boolean; to: string; /** The entry itself, when it stands alone. */ one?: Entry }
 /** One line for each thing, and one for everything alike on the same day: "12 הצטרפויות במייל". */
 export function gather(v: Notices, dayOf: (iso: string) => string): Notice[] {
@@ -36,9 +38,9 @@ export function gather(v: Notices, dayOf: (iso: string) => string): Notice[] {
   for (const e of v.items) {
     const sort = sortOf(e.do); if (!sort) continue
     const key = MANY[e.do] ? e.do + ' ' + dayOf(e.at) : e.id, fresh = e.at > v.seen, had = out.get(key)
-    if (!had) out.set(key, { key, title: titleOf(e.do), n: 1, at: e.at, fresh, to: e.to ?? rule(sort).to, one: e })
+    if (!had) out.set(key, { key, at: e.at, fresh, ...((e.n ?? 1) > 1 ? { title: `${e.n} ${MANY[e.do]}`, n: e.n!, to: rule(sort).to } : { title: titleOf(e.do), n: 1, to: e.to ?? rule(sort).to, one: e }) })
     // What was read and what is new are counted together only when some of it is new.
-    else out.set(key, { ...had, n: had.n + 1, title: `${had.n + 1} ${MANY[e.do]}`, fresh: had.fresh || fresh, to: rule(sort).to, one: undefined })
+    else out.set(key, { ...had, n: had.n + (e.n ?? 1), title: `${had.n + (e.n ?? 1)} ${MANY[e.do]}`, fresh: had.fresh || fresh, to: rule(sort).to, one: undefined })
   }
   return [...out.values()]
 }

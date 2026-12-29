@@ -11,7 +11,7 @@ import type { Entry } from '../../app/src/data/activity.ts'
 import { cell } from '../src/export.ts'
 import { serve } from '../src/http.ts'
 import { receive, tidy } from '../src/inbound.ts'
-import { flush } from '../src/mail.ts'
+import { Busy, flush } from '../src/mail.ts'
 import { createStudio } from '../src/people.ts'
 import { safeName, zip } from '../src/zip.ts'
 import { DOMAIN, join, letter, setup, signedIn, userOf } from './kit.ts'
@@ -40,6 +40,9 @@ describe('the bell', () => {
     let b = await bell(); assert.deepEqual(b.items.map((e: Entry) => e.do), ['joined']); assert.ok(b.items[0].at > b.seen); assert.equal(b.items[0].facts.sender, 'miriam@post.example')
     assert.equal(await mark({ do: 'seen', at: b.items[0].at }), 200); b = await bell(); assert.ok(b.items[0].at <= b.seen); assert.ok((await bell(v)).items[0].at > (await bell(v)).seen, 'each person has their own mark')
     await mark({ do: 'seen', at: '2020-01-01T00:00:00Z' }); assert.equal((await bell()).seen, b.seen); clock = new Date(clock.getTime() + 6e4); await mark({ do: 'seen', at: '2999-01-01T00:00:00Z' }); assert.ok(Date.parse((await bell()).seen) <= clock.getTime() + 6e4)
+  })
+  it('a busy day is one line, and hides nothing', async () => {
+    await k.db.system((q) => q("insert into audit (tenant_id, actor, action) select $1, 'mail', case when i = 1 then 'domain.lost' else 'joined' end from generate_series(1, 501) i", [k.tenant])); assert.deepEqual((await bell()).items.map((e: any) => [e.do, e.n]).sort(), [['domain.lost', undefined], ['joined', 500]])
   })
   it('each role hears only what it may know, and only what it wants', async () => {
     for (const r of ['manager', 'viewer'] as const) await join(k, r + '@studio.example', r); const m = await signedIn(k, 'manager@studio.example'), v = await signedIn(k, 'viewer@studio.example')
@@ -130,7 +133,7 @@ describe('fields and views', () => {
   it('are kept, checked, logged and shared by the whole team', async () => {
     await join(k, 'v@studio.example', 'viewer'); const v = await signedIn(k, 'v@studio.example'); await add('s1')
     assert.equal(await act({ do: 'addField', id: 'fcity', name: 'עיר', type: 'choice', options: ['אלעד', 'אלעד', ' '] }), undefined); assert.equal(await act({ do: 'addField', id: 'fage', name: 'גיל', type: 'number' }), undefined)
-    for (const a of [{ do: 'addField', id: 'x', name: 'עיר', type: 'text' }, { do: 'addField', id: 'x y', name: 'א', type: 'text' }, { do: 'addField', id: 'email', name: 'א', type: 'text' }, { do: 'addField', id: 'x', name: 'א', type: 'constructor' }, { do: 'setField', id: 's1', field: 'fcity', value: 'צפת' }, { do: 'setField', id: 's1', field: 'fage', value: 'abc' }, { do: 'setField', id: 'nobody', field: 'fage', value: '1' }] as Action[]) assert.ok(await act(a), JSON.stringify(a))
+    for (const a of [{ do: 'addField', id: 'x', name: 'עיר', type: 'text' }, { do: 'addField', id: 'constructor', name: 'א', type: 'text' }, { do: 'addField', id: 'email', name: 'א', type: 'text' }, { do: 'addField', id: 'x', name: 'א', type: 'constructor' }, { do: 'setField', id: 's1', field: 'fcity', value: 'צפת' }, { do: 'setField', id: 's1', field: 'fage', value: 'abc' }, { do: 'setField', id: 'nobody', field: 'fage', value: '1' }] as Action[]) assert.ok(await act(a), JSON.stringify(a))
     assert.equal(await act({ do: 'setField', id: 's1', field: 'fage', value: '1,200' }), undefined); await act({ do: 'setField', id: 's1', field: 'fcity', value: 'אלעד' }); assert.match((await act({ do: 'setField', id: 's1', field: 'fage', value: '1' }, v))!, /הרשאה/)
     const spec = { view: 'active', rules: [{ key: 'fcity', op: 'is', value: 'אלעד' }, { key: 'x', op: 'evil', value: '' }] } as never; assert.equal(await act({ do: 'saveView', id: 'v1', name: 'שלי', spec }), undefined); assert.match((await act({ do: 'saveView', id: 'v2', name: 'שלי', spec }))!, /כבר יש/)
     const s = await json(await get('/state', v)); assert.deepEqual([s.fields.map((f: any) => [f.id, f.options]), s.views[0].spec.rules.length, s.subscribers[0].extra], [[['fcity', ['אלעד']], ['fage', undefined]], 1, { fage: '1200', fcity: 'אלעד' }])
@@ -163,9 +166,19 @@ describe('erasing a person', () => {
   })
   it('an old file or a slip does not bring them back; their own mail does', async () => {
     await add('s1'); await act({ do: 'erase', id: 's1' }); assert.match((await add('s2', { email: 'S1@post.example' }))!, /נמחקו לבקשת/); await add('s3'); assert.match((await act({ do: 'address', id: 's3', email: 's1@post.example' }))!, /נמחקו לבקשת/)
-    await act({ do: 'import', people: [{ id: 'i1', email: 's1@post.example', name: '' }, { id: 'i2', email: 'i2@post.example', name: '' }], group: '', source: 'קובץ ישן', at: '' }); assert.deepEqual((await state()).subscribers.map((x: any) => x.email).sort(), ['i2@post.example', 's3@post.example'])
+    const did = await json(await post('/act', { do: 'import', people: [{ id: 'i1', email: 's1@post.example', name: '' }, { id: 'i2', email: 'i2@post.example', name: '' }], group: '', source: 'קובץ ישן', at: '' }, admin)); assert.equal(did.barred, 1); assert.deepEqual((await state()).subscribers.map((x: any) => x.email).sort(), ['i2@post.example', 's3@post.example'])
     const e = (await log()).find((x) => x.do === 'import')!; assert.deepEqual([e.facts.count, e.facts.barred], [1, 1])
     await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 's1@post.example' })); assert.ok((await state()).subscribers.some((x: any) => x.email === 's1@post.example' && x.status === 'active'))
+  })
+  it('an unproven mail cannot undo it, and an address that passed to someone else is left alone', async () => {
+    await add('a', { email: 'shared@post.example' }); await act({ do: 'address', id: 'a', email: 'a@post.example' }); await add('b', { email: 'shared@post.example' }); await act({ do: 'saveView', id: 'v', name: 'x', spec: { rules: [{ key: 'email', op: 'is', value: 'a@post.example' }, { key: 'name', op: 'full', value: '' }] } as never })
+    await act({ do: 'erase', id: 'a' }); const s = await state(); assert.deepEqual([s.subscribers.map((x: any) => x.id), s.views[0].spec.rules.length], [['b'], 1]); assert.equal((await k.db.system((q) => q('select 1 from forgotten'))).length, 1); assert.ok((await log()).some((e) => e.do === 'add' && e.on))
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 'a@post.example', sign: false })); const [h] = (await state()).held; assert.equal(h.email, 'a@post.example'); assert.match((await act({ do: 'admit', id: h.id }))!, /נמחקו לבקשת/)
+    const r = await k.db.system((q) => q('select count(*)::int as n from forgotten')); assert.equal(r[0].n, 1)
+  })
+  it('a mail that is on its way when they are erased does not return to the queue empty', async () => {
+    await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 'w@post.example' })); const [s] = (await state()).subscribers
+    await flush(k.db, async () => { await act({ do: 'erase', id: s.id }); throw new Busy('later') }, new Date()); assert.deepEqual((await k.db.system((q) => q("select status from outbox where mail = '{}'"))).map((r) => r.status), ['cancelled'])
   })
   it('is for full managers only, and the mark says nothing by itself', async () => {
     await join(k, 'm@studio.example', 'manager'); await add('s1'); assert.match((await act({ do: 'erase', id: 's1' }, await signedIn(k, 'm@studio.example')))!, /הרשאה/); await act({ do: 'erase', id: 's1' }); assert.match((await act({ do: 'erase', id: 's1' }))!, /לא נמצא/)

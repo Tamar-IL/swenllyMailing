@@ -116,5 +116,7 @@ export function hebrewMonths(year: number, month: number) {
   const a = hebrewDay(new Date(year, month, 1)), b = hebrewDay(new Date(year, month + 1, 0))
   return a.name === b.name ? `${a.name} ${hebrewYear(a.year)}` : a.year === b.year ? `${a.name}–${b.name} ${hebrewYear(b.year)}` : `${a.name} ${hebrewYear(a.year)}–${b.name} ${hebrewYear(b.year)}`
 }
-export const monthHebrew = (iso: string) => { const w = wall(new Date(iso)); return hebrewMonths(w.getFullYear(), w.getMonth()) }
+const hebrewOfMonth = new Map<string, string>()
+/** By the name of the month, which `month` already remembers. */
+export const monthHebrew = (iso: string) => { const key = month(iso); let v = hebrewOfMonth.get(key); if (!v) { const w = wall(new Date(iso)); hebrewOfMonth.set(key, v = hebrewMonths(w.getFullYear(), w.getMonth())) } return v }
 export const num = (n: number) => n.toLocaleString('he-IL')

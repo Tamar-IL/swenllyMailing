@@ -55,7 +55,7 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
   const due = await db.system((q) => q(`with due as materialized (select id as this from outbox where status in ('queued', 'sending') and next_at <= $1 order by (kind = 'login') desc, id limit 20 for update skip locked) update outbox set status = 'sending', tries = tries + 1, next_at = $2 from due where id = this returning id, tenant_id, subscriber_id, kind, mail, tries, created_at`, [now, new Date(now.getTime() + LEASE)]))
   const read = new Map<string, Promise<string | undefined>>() // many people asking for one file share one copy in memory
   await Promise.all(due.map(async (m) => {
-    const done = (status: string, extra: { id?: string; error?: string; at?: Date } = {}) => db.system((q) => q('update outbox set status = $2, provider_id = $3, error = $4, next_at = coalesce($5, next_at) where id = $1', [m.id, status, extra.id ?? null, extra.error ?? null, extra.at ?? null]))
+    const done = (status: string, extra: { id?: string; error?: string; at?: Date } = {}) => db.system((q) => q("update outbox set status = $2, provider_id = $3, error = $4, next_at = coalesce($5, next_at) where id = $1 and status = 'sending'", [m.id, status, extra.id ?? null, extra.error ?? null, extra.at ?? null]))
     // Someone who left between the queue and the send gets nothing.
     if (m.subscriber_id && !(await db.system((q) => q("select 1 from subscribers where tenant_id = $1 and id = $2 and status = 'active'", [m.tenant_id, m.subscriber_id]))).length) return done('cancelled')
     const { files, ...mail } = m.mail as Mail
@@ -69,8 +69,8 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
     } catch (e) {
       const error = (e as Error).message.slice(0, 300)
       // The provider took nothing from anyone. That is not this mail's fault, so it waits up to a day instead of using up its tries.
-      if (e instanceof Busy && now.getTime() - m.created_at.getTime() < (m.kind === 'login' ? 15 * 6e4 : 864e5)) { await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1", [m.id, error, new Date(now.getTime() + (m.kind === 'login' ? 15e3 : 5 * 6e4))])); return }
-      if (e instanceof Unready && now.getTime() - m.created_at.getTime() < 864e5) { await doubt(db, m.tenant_id, mail.from.email); await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1", [m.id, error, new Date(now.getTime() + 5 * 6e4)])); return }
+      if (e instanceof Busy && now.getTime() - m.created_at.getTime() < (m.kind === 'login' ? 15 * 6e4 : 864e5)) { await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1 and status = 'sending'", [m.id, error, new Date(now.getTime() + (m.kind === 'login' ? 15e3 : 5 * 6e4))])); return }
+      if (e instanceof Unready && now.getTime() - m.created_at.getTime() < 864e5) { await doubt(db, m.tenant_id, mail.from.email); await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1 and status = 'sending'", [m.id, error, new Date(now.getTime() + 5 * 6e4)])); return }
       const last = e instanceof Refused || m.tries >= TRIES
       if (last) console.error(`mail ${m.id} (${m.kind}) was not sent: ${error}`)
       await done(last ? 'failed' : 'queued', { error, at: new Date(now.getTime() + 15e3 * 4 ** (m.tries - 1)) })

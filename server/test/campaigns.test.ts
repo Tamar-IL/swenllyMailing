@@ -69,7 +69,7 @@ describe('the calendar', () => {
   it('refuses Shabbat, festivals, the eve after 14:00 and the past, for planning and for sending', async () => {
     await people(1)
     for (const t of ['2026-12-26T11:00:00', '2026-12-25T14:00:00', '2026-12-22T10:00:00', 'x']) await assert.rejects(act(plan(WED, { at: t === 'x' ? 'x' : il(t).toISOString() })), t)
-    await assert.rejects(act(plan(WED, { at: '2027-04-22T07:00:00.000Z' })), /חג/)
+    await assert.rejects(act(plan(WED, { at: '2027-04-22T07:00:00.000Z' })), /פסח/)
     await assert.rejects(act(send(), il('2026-12-26T11:00:00')), /שבת/); await assert.rejects(act({ do: 'try', content: MAIL }, il('2026-12-26T11:00:00')), /שבת/)
   })
   it('a send that reaches 14:00 on Friday stops, and goes on Sunday at 8:00', async () => {

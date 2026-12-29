@@ -25,7 +25,8 @@ export async function changeField(q: Q, d: Day, a: Mine, id: (v: unknown) => str
   switch (a.do) {
     case 'addField': {
       const next = { name: word(a.name).trim(), type: a.type, options: words(a.options) }; refuse(all.length >= LIMITS.fields ? `עד ${LIMITS.fields} שדות` : fieldError(all, next))
-      if (!/^\w{1,60}$/.test(key) || ['name', 'email', 'joined', 'source', 'groups'].includes(key)) throw new Problem('מזהה לא תקין', 400)
+      // Starts with f, so it is never the name of a base column or of something every object has.
+      if (!/^f\w{1,40}$/.test(key)) throw new Problem('מזהה לא תקין', 400)
       await q('insert into fields (tenant_id, id, name, type, options, created_at) values ($1, $2, $3, $4, $5, $6)', [tenant, key, next.name, next.type, next.type === 'choice' ? next.options : null, now]); return { id: key, name: next.name }
     }
     case 'editField': {
@@ -41,7 +42,7 @@ export async function changeField(q: Q, d: Day, a: Mine, id: (v: unknown) => str
     case 'purgeField': { const [was] = await q('delete from fields where id = $1 and deleted_at is not null returning name', [key]); if (was) await q('update subscribers set extra = extra - $1::text where extra ? $1', [key]); return { id: key, name: was?.name } }
     case 'setField': {
       if (!f) throw new Problem('השדה לא נמצא', 404)
-      const v = cleanValue(f, word(a.value)); if ('error' in v) throw new Problem(v.error)
+      const v = cleanValue(a.back === true && f.type === 'choice' ? { type: 'text' } : f, word(a.value)); if ('error' in v) throw new Problem(v.error)
       const [p] = await q('select extra->>$2 as was from subscribers where id = $1 for update', [key, f.id]); if (!p) throw new Problem('הנמען לא נמצא', 404)
       await q("update subscribers set extra = case when $3 = '' then extra - $2::text else jsonb_set(extra, array[$2::text], to_jsonb($3::text)) end where id = $1", [key, f.id, v.value]); return { id: key, title: f.name, was: valueText(f, p.was ?? ''), now: valueText(f, v.value) }
     }

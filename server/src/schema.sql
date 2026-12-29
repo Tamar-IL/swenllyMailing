@@ -170,7 +170,9 @@ create table if not exists forgotten (tenant_id text not null references tenants
 alter table deliveries drop constraint if exists deliveries_tenant_id_subscriber_id_fkey;
 -- Every address this person had here, and then every trace of them. The application itself may never change a consent, a sent mail or the log; only this function does, inside the business that asks.
 create or replace function person_mails(person text) returns setof text language sql stable as $$
-  select email from subscribers where tenant_id = current_setting('app.tenant') and id = person union select email from consents where tenant_id = current_setting('app.tenant') and subscriber_id = person $$;
+  select m from (select email as m from subscribers where tenant_id = current_setting('app.tenant') and id = person union select email from consents where tenant_id = current_setting('app.tenant') and subscriber_id = person) x
+  -- An address this person had before may belong to someone else by now.
+  where not exists (select from subscribers s where s.tenant_id = current_setting('app.tenant') and s.email = m and s.id <> person) $$;
 create or replace function erase_person(person text) returns void language plpgsql security definer set search_path = public, pg_temp as $$
 declare t text := current_setting('app.tenant'); mails text[] := array(select person_mails(person));
 begin
@@ -183,6 +185,8 @@ begin
   update audit set detail = (detail - '{id,ids,subscriber,email,name,sender,was,now,value,reason}'::text[]) || '{"erased": true}' where tenant_id = t and split_part(action, '.', 1) not in ('member', 'second', 'login', 'notices', 'sessions', 'domain')
     and ((action in ('add', 'rename', 'address', 'setField') and detail->>'id' = person) or detail->>'subscriber' = person or detail->'ids' = jsonb_build_array(person) or detail->>'email' = any(mails) or detail->>'sender' = any(mails));
   update audit set detail = jsonb_set(detail, '{ids}', (detail->'ids') - person) where tenant_id = t and detail->'ids' ? person;
+  update views set spec = jsonb_set(spec, '{rules}', (select coalesce(jsonb_agg(r), '[]') from jsonb_array_elements(spec->'rules') r where lower(trim(r->>'value')) <> all(mails)))
+    where tenant_id = t and exists (select from jsonb_array_elements(spec->'rules') r where lower(trim(r->>'value')) = any(mails));
   delete from subscribers where tenant_id = t and id = person;
 end $$;
 revoke all on function erase_person(text) from public; grant execute on function erase_person(text) to laiby_app;

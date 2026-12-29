@@ -52,7 +52,7 @@ describe('tickets', () => {
     await mail({ from: OWNER, subject: 'שנייה' }); const t = (await list()).find((x: any) => x.subject === 'שנייה'); assert.deepEqual([t.unproven, t.business], [undefined, 'סטודיו אגוז'])
   })
   it('spam waits apart, does not count, and is deleted after thirty days', async () => {
-    const mime = Buffer.concat([Buffer.from('X-SES-Spam-Verdict: FAIL\r\n'), await letter({ to: DESK })]); await arrive(k.db, DOMAIN, mime, [DESK], 'spam1', clock, resolver); await mail()
+    const mime = Buffer.concat([Buffer.from('X-SES-Spam-Verdict: FAIL\r\n'), await letter({ to: DESK })]); await arrive(k.db, DOMAIN, mime, [DESK], 'spam1', clock, resolver); later(); await mail()
     assert.deepEqual((await list()).map((t: any) => t.status), ['open', 'spam']); assert.equal((await json(await get('/state'))).me.tickets, 1)
     await tidy(k.db, new Date(clock.getTime() + 31 * 864e5)); admin = await signedIn(k); assert.deepEqual((await list()).map((t: any) => t.status), ['open'])
   })

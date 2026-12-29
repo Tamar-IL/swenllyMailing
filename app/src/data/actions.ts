@@ -3,7 +3,8 @@
 import * as ops from './ops'
 import type { Join } from './join'
 import { bin, purge, unbin } from './trash'
-import { cleanValue, type FieldType, type Spec } from './table'
+import { FORGOTTEN } from './forgotten'
+import { cleanValue, LIMITS, type FieldType, type Spec } from './table'
 import { deleteField, editField, addField, saveView } from './fields'
 import type { Block } from '../workspace/block'
 import type { Campaign, Db } from './types'
@@ -36,7 +37,7 @@ export type Action =
   | { do: 'addField'; id: string; name: string; type: FieldType; options?: string[] }
   | { do: 'editField'; id: string; name: string; options?: string[] }
   | { do: 'deleteField' | 'restoreField' | 'purgeField' | 'deleteView'; id: string }
-  | { do: 'setField'; id: string; field: string; value: string }
+  | { do: 'setField'; id: string; field: string; value: string; /** Puts back what stood there, even a choice that the field no longer offers. */ back?: true }
   | { do: 'saveView'; id: string; name: string; spec: Spec }
   | { /** Only written down: the list itself is already on the screen. */ do: 'exportList'; count: number; name: string }
 
@@ -54,7 +55,7 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'renameGroup': { const bad = ops.nameError(db, a.name, a.id); return bad ? { error: bad } : ops.renameGroup(db, a.id, a.name) }
     case 'deleteGroup': return ops.deleteGroup(db, a.id)
     case 'join': return ops.setJoin(db, a.group, a.set)
-    case 'admit': return ops.admit(db, a.id)
+    case 'admit': { const next = ops.admit(db, a.id); return next === db && db.held.some((h) => h.id === a.id) ? { error: FORGOTTEN } : next }
     case 'renameFile': return { ...db, files: db.files.map((f) => (f.id === a.id ? { ...f, title: a.title } : f)) }
     case 'deleteFile': { const c = db.campaigns.find((x) => (x.status === 'scheduled' || x.status === 'sending') && x.content?.some((b) => b.type === 'file' && b.file === a.id)); return c ? { error: `הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח` } : deleteFile(db, a.id) }
     case 'restore': return ops.restoreSubscribers(db, a.ids)
@@ -67,9 +68,9 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'addField': return addField(db, a)
     case 'editField': return editField(db, a)
     case 'deleteField': return deleteField(db, a.id)
-    case 'restoreField': return unbin(db, 'field', a.id)
+    case 'restoreField': return (db.fields?.length ?? 0) >= LIMITS.fields ? { error: `עד ${LIMITS.fields} שדות` } : unbin(db, 'field', a.id)
     case 'purgeField': return purge(db, 'field', a.id)
-    case 'setField': { const f = db.fields?.find((x) => x.id === a.field), v = f && cleanValue(f, a.value); return !f ? { error: 'השדה לא נמצא' } : 'error' in v! ? v : { ...db, subscribers: db.subscribers.map((s) => { if (s.id !== a.id) return s; const { [a.field]: _, ...rest } = s.extra ?? {}; return { ...s, extra: v!.value ? { ...rest, [a.field]: v!.value } : rest } }) } }
+    case 'setField': { const f = db.fields?.find((x) => x.id === a.field), v = f && cleanValue(a.back && f.type === 'choice' ? { type: 'text' } : f, a.value); return !f ? { error: 'השדה לא נמצא' } : 'error' in v! ? v : { ...db, subscribers: db.subscribers.map((s) => { if (s.id !== a.id) return s; const { [a.field]: _, ...rest } = s.extra ?? {}; return { ...s, extra: v!.value ? { ...rest, [a.field]: v!.value } : rest } }) } }
     case 'saveView': return saveView(db, a)
     case 'deleteView': return { ...db, views: db.views?.filter((v) => v.id !== a.id) }
     case 'purgeHeld': return purge(db, 'held', a.id)
@@ -104,7 +105,7 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'unplan': return again(c)
     case 'content': return c?.content ? [{ ...a, title: c.title, content: c.content }] : []
     case 'archive': return [{ ...a, on: !a.on }]
-    case 'setField': return [{ ...a, value: s?.extra?.[a.field] ?? '' }]
+    case 'setField': return [{ ...a, value: s?.extra?.[a.field] ?? '', back: true }]
     case 'deleteField': return [{ do: 'restoreField', id: a.id }]
     case 'editField': { const f = db.fields?.find((x) => x.id === a.id); return f ? [{ do: 'editField', id: f.id, name: f.name, ...(f.options ? { options: f.options } : {}) }] : [] }
     case 'deleteView': case 'saveView': { const v = db.views?.find((x) => x.id === a.id); return v ? [{ do: 'saveView', id: v.id, name: v.name, spec: v.spec }] : a.do === 'saveView' ? [{ do: 'deleteView', id: a.id }] : [] }

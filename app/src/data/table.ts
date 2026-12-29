@@ -67,11 +67,15 @@ export function readSpec(raw: unknown): Spec {
 }
 
 /** The day in Israel, for comparing a moment with a day. */
-const dayOf = (iso: string) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}` }
+const CLOCK = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }), days = new Map<string, string>()
+/** Asked for every person at every key, so each moment is worked out once. */
+const dayOf = (iso: string) => { let d = days.get(iso); if (!d) { if (days.size > 2e5) days.clear(); days.set(iso, d = CLOCK.format(new Date(iso))) } return d }
+/** A number as people type it: "1,200". */
+const numberOf = (v: string) => Number(v.replace(/,/g, '').trim() || NaN)
 /** The plain value behind a cell, as conditions and sorting see it. */
 export const valueOf = (s: Subscriber, key: string): string => (key === 'name' ? s.name : key === 'email' ? s.email : key === 'joined' ? s.joined : key === 'source' ? s.source : key === 'groups' ? s.groups.join(' ') : s.extra?.[key] ?? '')
 /** A condition still being written, or about a field that is gone, holds nobody back. */
-const complete = (r: Rule, columns: Column[]) => { const c = columns.find((x) => x.key === r.key); return !!c && opsFor(c.type).includes(r.op) && (bare(r.op) || (!!r.value.trim() && !(c.type === 'date' && r.op !== 'recent' && !readDay(r.value)) && !((c.type === 'number' || r.op === 'recent') && !Number.isFinite(Number(r.value))))) }
+const complete = (r: Rule, columns: Column[]) => { const c = columns.find((x) => x.key === r.key); return !!c && opsFor(c.type).includes(r.op) && (bare(r.op) || (!!r.value.trim() && !(c.type === 'date' && r.op !== 'recent' && !readDay(r.value)) && !((c.type === 'number' || r.op === 'recent') && !Number.isFinite(numberOf(r.value))))) }
 export const working = (spec: Spec, fields?: readonly OwnField[]) => { const c = columnsOf(fields); return spec.rules.filter((r) => complete(r, c)) }
 export function meets(s: Subscriber, r: Rule, now = new Date()): boolean {
   if (r.key === 'groups') return r.op === 'in' ? s.groups.includes(r.value) : r.op === 'out' ? !s.groups.includes(r.value) : r.op === 'empty' ? !s.groups.length : !!s.groups.length
@@ -81,12 +85,12 @@ export function meets(s: Subscriber, r: Rule, now = new Date()): boolean {
     case 'hasnt': return !a.includes(b)
     case 'is': return a === b
     case 'isnt': return a !== b
-    case 'eq': return !!v && Number(v) === Number(b)
-    case 'gt': return !!v && Number(v) > Number(b)
-    case 'lt': return !!v && Number(v) < Number(b)
+    case 'eq': return !!v && Number(v) === numberOf(b)
+    case 'gt': return !!v && Number(v) > numberOf(b)
+    case 'lt': return !!v && Number(v) < numberOf(b)
     case 'before': return !!v && day() < readDay(b)!
     case 'after': return !!v && day() > readDay(b)!
-    case 'recent': { const from = dayOf(new Date(now.getTime() - Math.abs(Number(b)) * 864e5).toISOString()); return !!v && day() >= from && day() <= dayOf(now.toISOString()) }
+    case 'recent': { const from = dayOf(new Date(now.getTime() - Math.min(1e5, Math.abs(numberOf(b))) * 864e5).toISOString()), d = v && day(); return !!d && d >= from && d <= dayOf(now.toISOString()) }
     case 'empty': case 'no': return !v
     case 'full': case 'yes': return !!v
     default: return true

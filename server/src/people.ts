@@ -66,11 +66,11 @@ const field = async (q: Q, table: 'subscribers' | 'groups' | 'files' | 'inbound'
 const print = (d: Day, email: string) => createHmac('sha256', d.secret ?? 'development only').update(`forgotten\0${d.tenant}\0${email}`).digest('base64url')
 const barred = async (q: Q, d: Day, emails: string[]) => { const by = new Map(emails.map((e) => [print(d, e), e])); return new Set((await q('select print from forgotten where print = any($1)', [[...by.keys()]])).map((r) => by.get(r.print)!)) }
 
-export async function perform(q: Q, d: Day, a: Action): Promise<void> {
+export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an import that stayed out, because those people were erased. */ barred?: number }> {
   const { tenant, now } = d; let was: string | undefined, after: string | undefined, left = 0
   await act(q, d.by?.id)
-  if (isField(a)) return void await q('insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)', [tenant, now, a.do, JSON.stringify(await changeField(q, d, a, id)), d.by?.id ?? 'owner'])
-  if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a)), d.by?.id ?? 'owner'])
+  if (isField(a)) { await q('insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)', [tenant, now, a.do, JSON.stringify(await changeField(q, d, a, id)), d.by?.id ?? 'owner']); return {} }
+  if (isStep(a)) { await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a)), d.by?.id ?? 'owner']); return {} }
   switch (a.do) {
     case 'add': {
       const email = clean(text(a.email, 300)), bad = addressError(email), groups = ids(a.groups, 100)
@@ -138,6 +138,8 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       // Whoever left or was blocked after writing this has said something newer. Only a new mail from them brings them back.
       const [p] = await q('select status, ended_by, ended_at from subscribers where email = $1 for update', [h.sender])
       if (p && (p.status === 'blocked' || (p.status === 'removed' && p.ended_by !== 'owner' && p.ended_at > h.at))) throw new Problem('הנמען הוסר או נחסם אחרי הפנייה הזאת. רק מייל חדש ממנו יחזיר אותו')
+      // What waits here was never proven to come from them, so it cannot undo what they asked. A mail that is proven joins by itself.
+      if (!p && (await barred(q, d, [h.sender])).size) throw new Problem(FORGOTTEN)
       await join(q, d, { id: h.id, email: h.sender, name: h.name, audience: h.audience, text: h.body ?? '' })
       await q("update inbound set outcome = 'joined' where id = $1", [h.id])
       break
@@ -176,6 +178,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
   const known = a.do === 'admit' || a.do === 'dismiss' || a.do === 'recall' || a.do === 'purgeHeld' ? { sender: await field(q, 'inbound', 'sender', a.id) } : was !== undefined ? { was, now: after } : {}
   const detail = a.do === 'erase' ? {} : a.do === 'import' ? { count: a.people.length - left, group: a.group, source: a.source, ...(left ? { barred: left } : {}) } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group, on: a.on } : {}) } : { ...a, ...known }
   await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(detail), d.by?.id ?? 'owner'])
+  return left ? { barred: left } : {}
 }
 
 /** Opens a studio. Run by the operator; there is no public sign-up yet. */

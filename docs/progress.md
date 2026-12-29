@@ -49,3 +49,8 @@ Next: Google client ID in the server's settings; then group 3.
 
 **2026-12-29: Tickets.** Founder's decision: no support mail in their own mailbox. `SUPPORT_EMAIL` is gone, and `FOUNDER_EMAIL` is now required. Questions from the app and mail to `support@` wait on the screen "פניות לתמיכה", and are answered there.
 Open: attached files are not kept in a ticket; there is no notice outside Laiby that a ticket waits, only the number in the menu.
+
+**2026-12-29: The third group of the standard.** Hebrew dates and festivals beside every date, a bell, erasing a person for good, axe checks on every screen, public accessibility and privacy statements (drafts), and the list of people as a table of the business's own: fields, conditions, columns, saved views, a file to take away.
+Checked: server tests on PGlite and PostgreSQL, browser QA (405), five end-to-end runs, the prototype comparison, two independent reviews with the findings fixed. Not checked: live accounts; screen readers by ear.
+Open: the details in `app/src/data/legal.ts`, and a lawyer and an accessibility expert for both texts. Pictures on a record are not built. Changing `SECRET_KEY` makes the marks of erased people useless.
+Next: the founder's API key for the assistant, the Google client ID, and the live server.

@@ -38,7 +38,7 @@ const passkey = async (ask: string, answer: string) => {
 }
 export const api = {
   state: () => call<People>('/state'),
-  act: (a: Action) => call<{ ok: true }>('/act', a),
+  act: (a: Action) => call<{ ok: true; barred?: number }>('/act', a),
   start: (email: string) => call('/auth/start', { email }),
   verify: (email: string, code: string) => call('/auth/verify', { email, code }),
   me: () => call<Entry>('/auth/me'),

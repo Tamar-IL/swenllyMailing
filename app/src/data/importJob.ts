@@ -8,7 +8,7 @@ import { importBatch, type Role, type Row } from './importer'
 import type { Sheet } from './parse'
 
 export type Step = 'file' | 'columns' | 'review' | 'confirm' | 'run'
-export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; known: number; skipped: Row[]; dropped?: boolean }
+export type Run = { rows: Row[]; done: number; group: string; source: string; at: string; state: 'running' | 'paused' | 'failed' | 'done'; known: number; skipped: Row[]; /** With a server: people who were erased, and stayed out. */ barred?: number; dropped?: boolean }
 export type Job = { step: Step; sheet?: Sheet; header: boolean; roles: Role[]; fixes: Record<number, string | null>; kept: number[]; group: string; origin: string; note: string; agreed: boolean; run?: Run }
 const KEY = spaced('laiby.import.v2')
 const fresh = (): Job => ({ step: 'file', header: true, roles: [], fixes: {}, kept: [], group: '', origin: '', note: '', agreed: false })
@@ -42,7 +42,7 @@ function tick() {
     commit(next)
     const step = () => { const now = job.run; if (now?.at !== r.at) return; const done = r.done + batch.length; setRun({ done, state: done >= r.rows.length ? 'done' : now.state }); if (job.run!.state === 'running') tick() }
     if (!connected) return step()
-    void send({ do: 'import', people: batch.map((x) => ({ id: ids.get(x.email) ?? newId('i'), email: x.email, name: x.name, ...(x.extra ? { extra: x.extra } : {}) })), group: r.group, source: r.source, at: r.at }).then((ok) => { if (ok) step(); else if (job.run?.at === r.at) setRun({ state: 'failed' }) })
+    void send({ do: 'import', people: batch.map((x) => ({ id: ids.get(x.email) ?? newId('i'), email: x.email, name: x.name, ...(x.extra ? { extra: x.extra } : {}) })), group: r.group, source: r.source, at: r.at }, (x) => { if (x.barred && job.run?.at === r.at) setRun({ barred: (job.run.barred ?? 0) + x.barred }) }).then((ok) => { if (ok) step(); else if (job.run?.at === r.at) setRun({ state: 'failed' }) })
   }, connected ? 0 : 170)
 }
 export const pause = () => setRun({ state: 'paused' })

@@ -109,7 +109,7 @@ export function seed(now = Date.now()): Db {
   files[0].by = 'u1'; files[1].by = 'u3'
   const CITIES = ['ירושלים', 'בני ברק', 'בית שמש', 'אלעד', 'ביתר עילית', 'מודיעין עילית']
   const fields: OwnField[] = [{ id: 'fcity', name: 'עיר', type: 'choice', options: CITIES }, { id: 'fphone', name: 'טלפון', type: 'text' }]
-  all.forEach((s, i) => { if (i % 5 !== 3) s.extra = { fcity: CITIES[(i * 7 + (i >> 2)) % 6], ...(i % 3 ? {} : { fphone: `052-555-${String(1000 + ((i * 37) % 9000))}` }) } })
+  all.forEach((s, i) => { if (i % 5 !== 3) s.extra = { fcity: CITIES[(i * 7 + (i >> 2) + (i >> 4)) % 6], ...(i % 3 ? {} : { fphone: `052-555-${String(1000 + ((i * 37) % 9000))}` }) } })
   const views: SavedView[] = [{ id: 'v1', name: 'לקוחות בירושלים', spec: { ...PLAIN, rules: [{ key: 'fcity', op: 'is', value: 'ירושלים' }], sort: [{ key: 'name', up: true }], cols: ['email', 'fcity', 'fphone', 'joined'] } }]
   return { fields, views, trash, names: DEMO_NAMES, files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups, campaigns: [...planned, ...drafts, ...sent] }
 }

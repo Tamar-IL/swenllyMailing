@@ -4,7 +4,7 @@ import { act, db as current, load, newId, useData } from '../data/db'
 import { freeSlug } from '../data/join'
 import { addressError } from '../data/email'
 import { begin, pause, put, restart, resume, useImport, type Job, type Step } from '../data/importJob'
-import { LIMITS } from '../data/table'
+import { LIMITS, withOptions } from '../data/table'
 import { assign, fits, guess, leftoverCsv, review, ROLES, tally, type Role, type Row } from '../data/importer'
 import * as ops from '../data/ops'
 import { check, FileProblem, parsePaste, readFile, type Sheet } from '../data/parse'
@@ -81,7 +81,7 @@ function Columns({ job }: { job: Job }) {
     if (v === 'new') { const id = newId('f'), bad = act({ do: 'addField', id, name: title.trim().slice(0, 40), type: 'text' }, 'השדה נוסף'); if (bad) return toast(bad); v = 'f:' + id }
     put({ roles: assign(job.roles, i, v as Role), fixes: {}, kept: [] })
   }
-  const lost = (role: Role, i: number) => { const f = fields.find((x) => 'f:' + x.id === role); return f ? body.filter((r) => r[i]?.trim() && fits(f, r[i]) === undefined).length : 0 }
+  const lost = (role: Role, i: number) => { const f = fields.find((x) => 'f:' + x.id === role); if (!f) return 0; const room = f.type === 'choice' ? new Set(withOptions(f, body.map((r) => r[i] ?? '')).options) : undefined; return body.filter((r) => { if (!r[i]?.trim()) return false; const v = fits(f, r[i]); return v === undefined || (!!v && !!room && !room.has(v)) }).length }
   return (
     <>
       <div className="stepHead"><h2>מה יש בכל עמודה?</h2><p><bdi>{name}</bdi> · {body.length === 1 ? 'שורה אחת' : `${ops.num(body.length)} שורות`}</p></div>
@@ -161,12 +161,13 @@ function Running() {
       <div className="row">{r.state === 'running' ? <Button cls="line" icon="pauseIcon" onClick={pause}>השהיה</Button> : <><Button cls="dark" onClick={resume}>המשך הייבוא</Button><Button onClick={restart}>סיום כאן</Button></>}</div>
     </div>
   )
-  const skipped = tally(r.skipped), fresh = total - r.known
+  const skipped = tally(r.skipped), barred = r.barred ?? 0, fresh = total - r.known - barred
   return (
     <div className="running done">
       <Icon name="check" /><h2>{count(fresh)} {fresh === 1 ? 'נוספה' : 'נוספו'} לרשימה</h2>
       <p>{r.group && <>צורפו לקבוצה ״{ops.groupName(db, r.group)}״{r.known > 0 && `, יחד עם ${r.known === 1 ? 'מנוי אחד שכבר היה' : `${ops.num(r.known)} שכבר היו`} ברשימה`}. </>}לא נשלח אליהן מייל.</p>
       <div className="row"><Button cls="dark" onClick={() => { restart(); showGroup(r.group) }}>למנויים</Button><Button onClick={restart}>ייבוא נוסף</Button></div>
+      {barred > 0 && <p>{barred === 1 ? 'כתובת אחת לא נוספה' : `${ops.num(barred)} כתובות לא נוספו`}, כי הפרטים נמחקו בעבר לבקשת הנמען.</p>}
       {!!r.skipped.length && <section><h3>לא יובאו</h3><dl className="facts">{([['invalid', 'לא תוקנו'], ['repeat', 'כפולות'], ['known', 'כבר ברשימה'], ['left', 'הוסרו או נחסמו בעבר']] as const).filter(([k]) => skipped[k]).map(([k, l]) => <div key={k}><dt>{l}</dt><dd>{ops.num(skipped[k])}</dd></div>)}</dl><Button cls="link" onClick={() => download(r.skipped)}>הורדת השורות שלא יובאו</Button></section>}
     </div>
   )

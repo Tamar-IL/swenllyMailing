@@ -6,7 +6,7 @@ import { addressOf, EXIT, fill, freeSlug, LIMITS, NAME, replyError, type Join } 
 import * as ops from '../data/ops'
 import type { Db, Group } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
-import { Button, closeDialog, confirmDialog, copyString, Count, Field, Fold, Icon, IconButton, InlineEdit, LaibyNote, openDialog, SkeletonRows, Tabs } from '../ui'
+import { Button, closeDialog, confirmDialog, copyString, Count, Field, Fold, Icon, IconButton, InlineEdit, LaibyNote, openDialog, SkeletonRows, Tabs, toast } from '../ui'
 import { Turn } from './MailArt'
 import { showGroup } from './Subscribers'
 import { ListFrame, LoadError, MadeBy, PanelHead, rowKeys } from './frame'
@@ -56,7 +56,7 @@ function HeldList() {
   if (!db.held.length) return <><p>אין פניות שמחכות להחלטה.</p><Button cls="dark" onClick={closeDialog}>סגירה</Button></>
   return <><p>אפשר לצרף רק את מי שמוכר לך. מי שלא יצורפו לא יקבלו דבר.</p><div className="heldList">{db.held.map((h) => (
     <div key={h.id}><div className="grow"><b>{h.name || <bdi dir="ltr">{h.email}</bdi>}</b>{h.name && <small><bdi dir="ltr">{h.email}</bdi></small>}<p>״{h.text}״</p><small>{ops.groupName(db, h.group)} · {ops.when(h.at)} · {h.reason}</small></div>
-      <div className="row"><Button cls="line" onClick={() => act({ do: 'admit', id: h.id }, 'נוסף לרשימה')}>צירוף</Button><IconButton icon="trash" label={`מחיקת הפנייה של ${h.name || h.email}`} onClick={() => act({ do: 'dismiss', id: h.id }, 'הפנייה נמחקה', true)} /></div></div>
+      <div className="row"><Button cls="line" onClick={() => { const bad = act({ do: 'admit', id: h.id }, 'נוסף לרשימה'); if (bad) toast(bad) }}>צירוף</Button><IconButton icon="trash" label={`מחיקת הפנייה של ${h.name || h.email}`} onClick={() => act({ do: 'dismiss', id: h.id }, 'הפנייה נמחקה', true)} /></div></div>
   ))}</div></>
 }
 const openHeld = () => openDialog({ title: 'פניות שלא אומתו', body: <HeldList /> })

@@ -1,7 +1,7 @@
 /** Column mapping and row review for an import. Pure functions. */
 import { addressError, clean, extract, suggestion } from './email'
 import { isForgotten } from './ops'
-import { cleanOptions, cleanValue, withOptions, type OwnField } from './table'
+import { cleanOptions, cleanValue, LIMITS, withOptions, type OwnField } from './table'
 import type { Db, Subscriber } from './types'
 
 type Known = 'email' | 'name' | 'first' | 'last' | 'skip'
@@ -56,6 +56,7 @@ export function review(sheet: string[][], header: boolean, roles: Role[], fixes:
     const extra = extras(cells, roles, db.fields); if (extra) row.extra = extra
     if (bad) Object.assign(row, { verdict: 'invalid', reason: bad })
     else if (seen.has(email)) Object.assign(row, { verdict: 'repeat', reason: `זהה לשורה ${seen.get(email)}` })
+    else if (!found && isForgotten(db, email)) Object.assign(row, { verdict: 'left', reason: 'נמחקו לבקשתם' })
     else if (found) Object.assign(row, { verdict: found.status === 'active' ? 'known' : 'left', reason: REASON[found.status], existing: found.id })
     const hint = suggestion(email)
     if (hint && !addressError(hint) && (row.verdict === 'invalid' || row.verdict === 'new')) {
@@ -75,6 +76,9 @@ export function importBatch(db: Db, rows: Row[], group: string, source: string, 
   const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'active', groups: group ? [group] : [], ...(r.extra ? { extra: r.extra } : {}), source: 'import', joined: at, consent: { request: { at, text: source } } }))
   const existing = group && known.size ? db.subscribers.map((s) => (known.has(s.id) && !s.groups.includes(group) ? { ...s, groups: [...s.groups, group] } : s)) : db.subscribers
   const fields = db.fields?.map((f) => withOptions(f, fresh.flatMap((r) => r.extra?.[f.id] ?? [])))
+  // A choice that the field had no room for is left out, as the server does.
+  const full = new Map(fields?.flatMap((f) => (f.type === 'choice' && f.options!.length >= LIMITS.options ? [[f.id, new Set(f.options)] as const] : [])))
+  if (full.size) for (const s of added) if (s.extra) s.extra = Object.fromEntries(Object.entries(s.extra).filter(([k, v]) => full.get(k)?.has(v) ?? true))
   return { ...db, ...(fields ? { fields } : {}), subscribers: [...added, ...existing] }
 }
 /** A downloadable list of the rows that were not imported. Cells that could run as formulas are neutralised. */

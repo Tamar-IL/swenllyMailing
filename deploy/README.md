@@ -1,7 +1,7 @@
 # Putting Laiby on `laiby.app`
 
 One stack, `laiby`: the site (`laiby-web`) and its database (`laiby-db`). It runs on the shared server whose ports 80 and 443
-belong to the Caddy of whatsapp-web-client. It opens no port of its own, and does not touch the older system at `mailing.swenlly.com`.
+belong to the server's own Caddy, a service of the system and not a container. Laiby opens one door, `127.0.0.1:8787`, which only the server itself can reach, and does not touch the older system at `mailing.swenlly.com`.
 
 **Not yet tried:** `docker build` on the real server, and Laiby with a live Amazon account. Everything else here was run; see `docs/progress.md`.
 
@@ -58,12 +58,13 @@ Save the records that the command printed as a text file, and load it: **DNS →
 | DMARC (TXT on `_dmarc`) | One record. Start with `p=none`; move to `p=quarantine` after two quiet weeks |
 | A on `laiby.app` and `www` | The server's IP address |
 
-Then the public address. Append with `>>`: that file is mounted alone, and an editor that replaces it leaves Caddy reading the old copy.
+Then the public address. Other projects depend on this file, so it is copied first and tested before it counts; `reload` keeps the other sites up, and a broken file is refused.
 
 ```bash
-cat Caddyfile.snippet >> /root/whatsapp-web-client/deploy/Caddyfile
-docker exec whatsapp-web-client-caddy-1 caddy validate --config /etc/caddy/Caddyfile
-docker exec whatsapp-web-client-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+cp /etc/caddy/Caddyfile /root/Caddyfile.before-laiby
+cat Caddyfile.snippet >> /etc/caddy/Caddyfile
+caddy validate --config /etc/caddy/Caddyfile
+systemctl reload caddy
 curl https://laiby.app/health
 cd /opt/laiby/deploy && docker compose run --rm laiby-web node src/amazon-setup.ts
 ```

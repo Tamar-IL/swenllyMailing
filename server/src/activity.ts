@@ -28,7 +28,7 @@ export async function activity(q: Q, who: Role, ask: Ask): Promise<Log> {
 /** Rows of the log as a screen may see them, with today's names. */
 export async function entries(q: Q, page: Row[]): Promise<Entry[]> {
   const pick = (f: (d: Row, a: string) => unknown) => [...new Set(page.map((r) => str(f(r.detail, r.action))).filter(Boolean))]
-  const person = (d: Row, a: string) => (['add', 'rename', 'address', 'setField'].includes(a) ? d.id : d.subscriber ?? (Array.isArray(d.ids) && d.count === 1 ? d.ids[0] : undefined))
+  const person = (d: Row, a: string) => (['add', 'rename', 'address', 'setField', 'face'].includes(a) ? d.id : d.subscriber ?? (Array.isArray(d.ids) && d.count === 1 ? d.ids[0] : undefined))
   const group = (d: Row, a: string) => (/Group$/.test(a) ? d.id : d.group ?? d.audience), file = (d: Row, a: string) => (/File$/.test(a) ? d.id : a.startsWith('file.') ? d.file : undefined), mail = (d: Row, a: string) => (kindOf(nameOf(a)) === 'mail' ? d.id : undefined)
   const [people, groups, files, mails] = await Promise.all([ // one connection, so they run one after another all the same
     q('select id, name, email from subscribers where id = any($1)', [pick(person)]), q('select id, name, deleted_at is null as live from groups where id = any($1)', [pick(group)]),

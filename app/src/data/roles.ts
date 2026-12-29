@@ -34,7 +34,7 @@ export const may = (r: Rights | undefined, a: Ability) => !r || abilities(r).inc
 export const needsSecond = (r: Rights) => r.role === 'admin' || r.role === 'manager' || abilities(r).some((a) => a === 'send' || a === 'domain' || a === 'import')
 
 export const NEEDS: Record<Action['do'], Ability> = {
-  add: 'people', rename: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', erase: 'people', addField: 'people', editField: 'people', deleteField: 'people', restoreField: 'people', purgeField: 'people', setField: 'people', saveView: 'people', deleteView: 'people', exportList: 'people', admit: 'people', dismiss: 'people', import: 'import',
+  add: 'people', rename: 'people', face: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', erase: 'people', addField: 'people', editField: 'people', deleteField: 'people', restoreField: 'people', purgeField: 'people', setField: 'people', saveView: 'people', deleteView: 'people', exportList: 'people', admit: 'people', dismiss: 'people', import: 'import',
   createGroup: 'groups', renameGroup: 'groups', deleteGroup: 'groups', restoreGroup: 'groups', purgeGroup: 'groups', join: 'groups', test: 'groups', renameFile: 'files', deleteFile: 'files', restoreFile: 'files', purgeFile: 'files', recall: 'people', purgeHeld: 'people',
   try: 'write', discard: 'write', restoreDraft: 'write', purgeDraft: 'write', handDraft: 'write', returnDraft: 'write', plan: 'send', send: 'send', content: 'send', unplan: 'send', archive: 'send',
 }

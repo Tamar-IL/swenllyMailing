@@ -9,6 +9,7 @@ import { campaigns, isStep, loseGroup, plan } from './campaigns.ts'
 import { join, welcome } from './inbound.ts'
 import { ownDomain } from './domains.ts'
 import { changeField, fieldsOf, importExtras, isField, viewsOf } from './fields.ts'
+import { setFace } from './faces.ts'
 import { deleteFile, filesFor, renameFile, restoreFile } from './files.ts'
 import { freeName, keepsFrom, type Trashed } from '../../app/src/data/trash.ts'
 import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
@@ -32,7 +33,7 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
   for (const m of await q('select m.subscriber_id, m.group_id from memberships m join groups g on g.tenant_id = m.tenant_id and g.id = m.group_id where g.deleted_at is null')) { const l = in_.get(m.subscriber_id); if (l) l.push(m.group_id); else in_.set(m.subscriber_id, [m.group_id]) }
   const subscribers = (await q('select * from subscribers order by joined_at desc, id')).map((p) => {
     const all = (proof.get(p.id) ?? []).map((c) => ({ email: c.email, request: { at: iso(c.at), text: c.body } })), last = all.pop()
-    return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
+    return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), ...(p.face ? { face: p.face } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
   return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
@@ -86,6 +87,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
       break
     }
     case 'rename': was = await field(q, 'subscribers', 'name', a.id); after = name(a.name); await q('update subscribers set name = $2 where id = $1', [id(a.id), after]); break
+    case 'face': await setFace(q, id(a.id), a.face ? id(a.face) : '', now); break
     case 'address': {
       const email = clean(text(a.email, 300)), bad = addressError(email), s = id(a.id)
       if (bad) throw new Problem(bad)
@@ -177,7 +179,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
     default: throw new Problem('פעולה לא מוכרת', 400)
   }
   const known = a.do === 'admit' || a.do === 'dismiss' || a.do === 'recall' || a.do === 'purgeHeld' ? { sender: await field(q, 'inbound', 'sender', a.id) } : was !== undefined ? { was, now: after } : {}
-  const detail = a.do === 'erase' ? {} : a.do === 'import' ? { count: a.people.length - left, group: a.group, source: a.source, ...(left ? { barred: left } : {}) } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group, on: a.on } : {}) } : { ...a, ...known }
+  const detail = a.do === 'erase' ? {} : a.do === 'face' ? { id: a.id, ...(a.face ? {} : { note: 'התמונה הוסרה' }) } : a.do === 'import' ? { count: a.people.length - left, group: a.group, source: a.source, ...(left ? { barred: left } : {}) } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group, on: a.on } : {}) } : { ...a, ...known }
   await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(detail), d.by?.id ?? 'owner'])
   return left ? { barred: left } : {}
 }

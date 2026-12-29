@@ -191,10 +191,12 @@ describe('the export', () => {
   it('holds everything of this business and nothing of another', async () => {
     await act({ do: 'createGroup', id: 'g1', name: 'סדנאות', slug: 'sadna' }); await add('s1', { name: '=HYPERLINK("http://x")', groups: ['g1'] }); await put('file-1', 'מחירון.pdf', '%PDF original'); await act({ do: 'import', people: Array.from({ length: 1500 }, (_, i) => ({ id: 'n' + i, email: `n${i}@post.example`, name: '' })), group: '', source: 'לקוחות', at: '' })
     await k.db.system(async (q) => { const other = await createStudio(q, { name: 'אחר', handle: 'acher', owner: 'o@acher.example' }); await q("insert into subscribers (tenant_id, id, email, status, source, joined_at) values ($1, 'z', 'foreign@post.example', 'active', 'mail', now())", [other]) })
+    const pic = Buffer.from('ffd8ffc00011080010001003' + '00'.repeat(20), 'hex'), up = async () => (await json(await fetch(url + '/faces?person=n7', { method: 'POST', headers: { 'content-type': 'image/jpeg', cookie: admin }, body: pic }))).face; await up(); assert.equal(await act({ do: 'face', id: 'n7', face: await up() }), undefined)
     const { ticket } = await ask(), r = await get('/export?ticket=' + ticket); assert.equal(r.headers.get('content-type'), 'application/zip')
     const all = unpack(Buffer.from(await r.arrayBuffer())), people = all['טבלאות/מנויים.csv']
     assert.ok(people.startsWith('\ufeff')); assert.equal(people.trim().split('\r\n').length, 1502); assert.match(people, /"'=HYPERLINK\(""http:\/\/x""\)",s1@post\.example,פעיל,ידני,סדנאות/)
     assert.equal(all['קבצים/מחירון.pdf'], '%PDF original'); assert.match(all['קראו אותי.txt'], /מנויים: 1,501/); assert.match(all['טבלאות/יומן פעילות.csv'], /ייבוא רשימה/); assert.match(all['טבלאות/צוות.csv'], /owner@studio\.example,ניהול מלא/)
+    assert.deepEqual(Object.keys(all).filter((n) => n.startsWith('תמונות מנויים/')), ['תמונות מנויים/n7@post.example.jpg']); assert.match(people, /n7@post\.example,.*,n7@post\.example\.jpg,/)
     assert.doesNotMatch(JSON.stringify(all), /foreign@|acher/)
   })
   it('is for full managers, after a recent second step, a few times an hour, and the other managers hear of it', async () => {

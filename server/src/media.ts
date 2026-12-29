@@ -5,7 +5,7 @@ import { Problem } from './studio.ts'
 
 const ROOM = 300 * 2 ** 20
 /** What the bytes are, whatever the sender called them. */
-const kindOf = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : b.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg' : undefined)
+export const kindOf = (b: Buffer) => (b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : b.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg' : undefined)
 export async function store(q: Q, tenant: string, bytes: Buffer, now: Date) {
   const type = kindOf(bytes), hash = createHash('sha256').update(bytes).digest('hex')
   if (!type) throw new Problem('הקובץ אינו תמונה', 400)

@@ -18,6 +18,7 @@ export type Consent = Proof & { past?: (Proof & { email: string })[] }
 export type Subscriber = {
   id: string; email: string; name: string; status: SubscriberStatus; groups: string[]; source: Source; joined: string
   /** The business's own fields, by field id. */ extra?: Record<string, string>
+  /** A picture. With a server its id there, in the demo the picture itself. */ face?: string
   consent: Consent; ended?: { at: string; reason: string; /** The studio took them off; they did not ask to leave. */ mine?: true }
 } & Made
 export type Group = { id: string; name: string; join: Join } & Made

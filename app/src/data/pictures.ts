@@ -29,3 +29,19 @@ export async function lighter(src: string, widths = [1200, 900, 600], max = 2_00
   }
   throw new Error('התמונה כבדה מדי. אפשר לבחור תמונה קטנה יותר')
 }
+
+/** A small square for the picture of a person. Drawing it again also leaves out whatever the camera wrote into the file, like the place. */
+export async function square(file: Blob, side = 256): Promise<Blob> {
+  const bad = () => new Error('התמונה לא נקראת. אפשר לבחור תמונה אחרת'), src = URL.createObjectURL(file), img = new Image()
+  if (file.size > 30 * 2 ** 20) throw new Error('הקובץ גדול מדי. אפשר לבחור תמונה קטנה יותר')
+  try {
+    img.src = src; await img.decode().catch(() => { throw bad() })
+    const w = img.naturalWidth, h = img.naturalHeight, cut = Math.min(w, h), to = Math.min(side, cut), box = document.createElement('canvas'), pen = box.getContext('2d')!
+    if (!to) throw bad()
+    box.width = box.height = to; pen.fillStyle = 'white'; pen.fillRect(0, 0, to, to); pen.imageSmoothingQuality = 'high'
+    pen.drawImage(img, (w - cut) / 2, (h - cut) * .3, cut, cut, 0, 0, to, to) // in a tall picture the face is above the middle
+    const blob = await new Promise<Blob | null>((ok) => box.toBlob(ok, 'image/jpeg', .86)); if (!blob) throw bad()
+    return blob
+  } finally { URL.revokeObjectURL(src) }
+}
+export const asText = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(b) })

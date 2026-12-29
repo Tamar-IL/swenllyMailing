@@ -356,6 +356,19 @@ test('workspace: write, pause, refine, resume, undo', { ...DESK, hash: '' }, asy
 test('workspace: every icon button has a tooltip', { ...DESK, hash: '' }, async (p) => { await p.locator('.hist button').first().click(); await p.getByLabel('שליחת טסט').hover(); await p.waitForTimeout(700); ok(await p.locator('#laibyHint').isVisible(), 'tooltip'); ok(!(await p.locator('button svg').evaluateAll((l) => l.map((e) => e.closest('button')).filter((b) => !b.textContent.trim() && !b.dataset.tip && !b.matches('.send')).length)), 'without tip') })
 test('search dialog by keyboard', { ...DESK, hash: 'subscribers' }, async (p) => { await p.keyboard.press('Control+k'); await p.keyboard.type('ניוזלטר'); await p.keyboard.press('Enter'); await p.waitForTimeout(300); ok(await p.locator('.art .mail').isVisible(), 'opened from another screen') })
 
+/* A picture of a person */
+const PIC = async (p, w = 900, h = 1400, colour = '#7fae98') => Buffer.from((await p.evaluate(([w, h, colour]) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, w, h); g.fillStyle = '#003e35'; g.fillRect(w / 3, h / 3, w / 3, w / 3); return c.toDataURL('image/png') }, [w, h, colour])).split(',')[1], 'base64')
+test('picture: add, replace, take off, and undo each', { ...DESK, hash: 'subscribers' }, async (p) => {
+  await p.locator('.people .rowMain').first().click(); const id = p.url().split('/').pop(), face = async () => (await DB(p))?.subscribers.find((s) => s.id === id).face, put = async (c) => p.locator('.faceEdit input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await PIC(p, 900, 1400, c) })
+  const choose = p.waitForEvent('filechooser'); await p.getByRole('button', { name: 'הוספת תמונה' }).click(); await choose
+  await put('#7fae98'); await p.locator('.who .avatar img').waitFor(); const one = await face(); ok(one.startsWith('data:image/jpeg') && one.length < 60000, 'small: ' + one.length); await p.locator('.people .tr.selected .avatar img').waitFor()
+  ok(await p.locator('.who .avatar img').evaluate((i) => i.naturalWidth === 256 && i.naturalHeight === 256), 'square')
+  await p.getByRole('button', { name: 'עריכת התמונה' }).click(); const again = p.waitForEvent('filechooser'); await p.getByRole('menuitem', { name: 'החלפת התמונה' }).click(); await again; await put('#d9b48f'); await soon(async () => (await face()) !== one, 'replaced'); await p.locator('.toast button').last().click(); await soon(async () => (await face()) === one, 'the first is back')
+  await p.getByRole('button', { name: 'עריכת התמונה' }).click(); await p.getByRole('menuitem', { name: 'הסרת התמונה' }).click(); await p.locator('.who .avatar img').waitFor({ state: 'detached' }); await p.locator('.toast button').last().click(); await p.locator('.who .avatar img').waitFor(); await p.reload(); await p.locator('.who .avatar img').waitFor()
+})
+test('picture: a file that is not one is explained', { ...DESK, hash: 'subscribers/s1' }, async (p) => { await p.locator('.faceEdit input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('not a picture') }); await p.locator('.toast', { hasText: 'התמונה לא נקראת' }).waitFor(); ok(await p.getByRole('button', { name: 'הוספת תמונה' }).isEnabled(), 'can try again') })
+test('picture: whoever only looks cannot change it', { ...DESK, hash: 'subscribers/s1?as=viewer' }, async (p) => { await p.locator('.who .avatar').waitFor(); ok(!(await p.locator('.faceEdit').count()), 'no button') })
+
 ;(async () => {
   const only = process.argv[3], list = tests.filter((t) => !only || t.name.includes(only)), b = await chromium.launch(), bad = []
   const work = async () => { for (let t; (t = list.shift());) {

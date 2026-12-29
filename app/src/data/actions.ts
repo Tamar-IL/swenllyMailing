@@ -24,6 +24,7 @@ export type Action =
   | { do: 'add'; id: string; email: string; name: string; groups: string[] }
   | { do: 'rename'; id: string; name: string }
   | { do: 'address'; id: string; email: string }
+  | { /** An empty `face` takes the picture off. */ do: 'face'; id: string; face: string }
   | { do: 'group'; ids: string[]; group: string; on: boolean }
   | { do: 'remove' | 'restore'; ids: string[] }
   | { /** Everything about one person, at their request. There is no way back. */ do: 'erase'; id: string }
@@ -50,6 +51,7 @@ export function apply(db: Db, a: Action): Db | { error: string } {
   switch (a.do) {
     case 'add': { const r = ops.addSubscriber(db, a); return 'error' in r ? r : r.db }
     case 'rename': return ops.renameSubscriber(db, a.id, a.name)
+    case 'face': return ops.setFace(db, a.id, a.face)
     case 'address': { const r = ops.changeAddress(db, a.id, a.email); return 'error' in r ? r : r.db }
     case 'group': return ops.setGroup(db, a.ids, a.group, a.on)
     case 'remove': return ops.removeSubscribers(db, a.ids)
@@ -96,6 +98,7 @@ export function inverse(db: Db, a: Action): Action[] {
   const c = 'id' in a ? db.campaigns.find((x) => x.id === a.id) : undefined, s = 'id' in a ? db.subscribers.find((x) => x.id === a.id) : undefined, g = 'id' in a ? db.groups.find((x) => x.id === a.id) : undefined
   switch (a.do) {
     case 'rename': return s ? [{ ...a, name: s.name }] : []
+    case 'face': return s ? [{ ...a, face: s.face ?? '' }] : []
     case 'address': return s ? [{ ...a, email: s.email }] : []
     case 'group': { const set = new Set(a.ids), ids = db.subscribers.filter((x) => set.has(x.id) && x.groups.includes(a.group) !== a.on).map((x) => x.id); return ids.length ? [{ ...a, ids, on: !a.on }] : [] }
     case 'remove': { const set = new Set(a.ids); return [{ do: 'restore', ids: db.subscribers.filter((x) => set.has(x.id) && x.status === 'active').map((x) => x.id) }] }

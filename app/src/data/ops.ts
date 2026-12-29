@@ -29,6 +29,7 @@ export function addSubscriber(db: Db, input: { email: string; name: string; grou
   return { id, db: { ...db, subscribers: [{ id, email, name: input.name.trim(), status: 'active', groups: input.groups, source, joined: at, consent: { request: { at, text: REQUEST_TEXT[source] } } }, ...db.subscribers] } }
 }
 export const renameSubscriber = (db: Db, id: string, name: string) => patch(db, [id], (s) => ({ ...s, name }))
+export const setFace = (db: Db, id: string, face: string) => patch(db, [id], ({ face: _, ...s }) => (face ? { ...s, face } : s))
 /** The proof of the old address is kept beside it. */
 export function changeAddress(db: Db, id: string, raw: string): { db: Db } | { error: string } {
   const email = clean(raw), bad = addressError(email)

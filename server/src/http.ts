@@ -25,6 +25,7 @@ import { FILE_MAX } from '../../app/src/data/files.ts'
 import { ASK_FILE_BIG, ASK_FILE_MAX } from '../../app/src/data/tickets.ts'
 import { storeFile } from './files.ts'
 import { receive, type Deps } from './inbound.ts'
+import { FACE_MAX, readFace, storeFace } from './faces.ts'
 import { store as keep, picture } from './media.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
@@ -187,8 +188,12 @@ export function serve(deps: Deps, config: Config) {
   async function api(req: IncomingMessage, res: ServerResponse, route: string) {
     if (req.method === 'POST') {
       // Another site cannot act for a signed-in owner: the browser states where a request came from.
-      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type), upload = ['/files', '/ticket-files'].includes(route) && type === 'application/octet-stream'
+      const type = String(req.headers['content-type']), image = (route === '/media' || route === '/faces') && /^image\/(png|jpeg)$/.test(type), upload = ['/files', '/ticket-files'].includes(route) && type === 'application/octet-stream'
       if (req.headers.origin && (!URL.canParse(req.headers.origin) || new URL(req.headers.origin).host !== req.headers.host) || !(image || upload || type.startsWith('application/json'))) throw new Problem('not allowed', 403)
+      if (image && route === '/faces') {
+        const { tenant } = await who(req, 'people'), person = new URL(req.url!, 'http://x').searchParams.get('person') ?? '', bytes = await body(req, FACE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem('התמונה גדולה מדי', 413) : e })
+        return reply(req, res, 200, { face: await db.tenant(tenant, (q) => storeFace(q, tenant, person, bytes, now())) })
+      }
       if (image) { const { tenant } = await who(req, 'write'), bytes = await body(req, 2 * MB); return reply(req, res, 200, { src: await db.tenant(tenant, (q) => keep(q, tenant, bytes, now())) }) }
       if (upload && route === '/ticket-files') {
         const { id: by } = await who(req), bytes = await body(req, ASK_FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem(ASK_FILE_BIG, 413) : e })
@@ -256,6 +261,11 @@ export function serve(deps: Deps, config: Config) {
       }
       if (route === '/tickets') { const w = await who(req), id = new URL(req.url!, 'http://x').searchParams.get('id'); return reply(req, res, 200, id ? await ticketLines(db, w, config.founder, id) : await tickets(db, w, config.founder)) }
       if (route === '/export') return await download(req, res)
+      const [, face] = /^\/faces\/([\w-]{22})$/.exec(route) ?? []
+      if (face) {
+        const { tenant } = await who(req), f = await db.tenant(tenant, (q) => readFace(q, face)); if (!f) throw new Problem('not found', 404)
+        return void res.writeHead(200, { 'content-type': f.type, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'same-origin' }).end(f.bytes)
+      }
       const [, kind, id] = /^\/(campaigns|people|drafts)\/([\w-]{1,80})$/.exec(route) ?? []
       if (kind) { const w = await who(req), { tenant } = w, found = await db.tenant<(Made & object) | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; if (kind === 'drafts') return readDraft(q, id); const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, kind === 'drafts' ? { ...found, names: await whose(w, [found.by, found.edited?.by]) } : found) }
       if (route === '/events') {

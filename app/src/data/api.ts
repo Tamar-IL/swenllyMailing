@@ -60,6 +60,9 @@ export const api = {
   draft: { read: (id: string) => call<Kept>('/drafts/' + id), save: (d: Saving) => call<{ rev: number }>('/drafts', d) },
   mailsTo: async (person: string) => (await call<{ mails: string[] }>('/people/' + person)).mails,
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
+  /** Kept for this person, and shown once the action `face` says so. */
+  face: async (person: string, b: Blob) => (await call<{ face: string }>('/faces?person=' + encodeURIComponent(person), b)).face,
+  faceUrl: (id: string) => `${API}/faces/${id}`,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
   notices: { read: () => call<Notices>('/notices'), change: (c: NoticeChange) => call('/notices', c) },

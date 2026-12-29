@@ -159,6 +159,7 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("update inbound set outcome = 'expired' where at < $1 and outcome = 'held'", [old(30)])
   await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
   await q('delete from ticket_files where line_id is null and at < $1', [old(1)])
+  await q('delete from faces where loose_at < $1', [old(1)])
   await q("update ticket_files f set bytes = null from ticket_lines l join tickets t on t.id = l.ticket_id where f.line_id = l.id and f.bytes is not null and t.status = 'closed' and t.closed_at < case when f.stranger then $2::timestamptz else $1::timestamptz end", [old(90), old(7)])
   await q("delete from tickets where status = 'spam' and updated_at < $1", [old(30)])
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])

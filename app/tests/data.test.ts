@@ -349,3 +349,13 @@ describe('writing alone', () => {
     expect(answer(none, 'next', now).text).toContain('אין כרגע'); expect(answer(none, 'last', now).to).toBeUndefined(); expect(answer(none, 'biggest', now).text).toContain('עוד אין')
   })
 })
+describe('a picture of a person', () => {
+  const base = seed(), id = base.subscribers[0].id, on = (db: Db, face: string) => apply(db, { do: 'face', id, face }) as Db, face = (db: Db) => db.subscribers.find((s) => s.id === id)
+  it('is added, replaced and taken off, and undo goes one step back', () => {
+    const one = on(base, 'a'), two = on(one, 'b'), none = on(two, '')
+    expect([face(one)?.face, face(two)?.face, 'face' in face(none)!]).toEqual(['a', 'b', false])
+    expect([inverse(base, { do: 'face', id, face: 'a' }), inverse(one, { do: 'face', id, face: 'b' }), inverse(two, { do: 'face', id, face: '' })]).toEqual([[{ do: 'face', id, face: '' }], [{ do: 'face', id, face: 'a' }], [{ do: 'face', id, face: 'b' }]])
+    expect(face(revert(none, two, none))?.face).toBe('b'); expect(face(revert(one, base, one))?.face).toBeUndefined()
+  })
+  it('undo does not take away a picture that someone set since', () => { const mine = on(base, 'a'), theirs = on(mine, 'c'); expect(face(revert(theirs, base, mine))?.face).toBe('c') })
+})

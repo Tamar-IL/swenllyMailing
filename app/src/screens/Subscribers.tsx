@@ -13,6 +13,7 @@ import type { Db, Source, Subscriber, SubscriberStatus } from '../data/types'
 import { navigate, useRoute } from '../shell/router'
 import { Button, Checkbox, Chip, closeDialog, closePop, confirmDialog, copyString, Field, Fold, FoldAll, groupBy, Count, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, openPop, Radio, SearchTool, SkeletonRows, StateMessage, Status, Tabs, toast, ToolButton, Trend, useFolds, type MenuItem, type Tone } from '../ui'
 import { cellText, download, gridOf, nameView, OwnFields, pickColumns, Tray } from './PeopleTable'
+import { Face, FaceEdit } from './Face'
 import { ListFrame, LoadError, MadeBy, More, PanelHead, rowKeys, When } from './frame'
 
 const TONE: Record<SubscriberStatus, Tone> = { active: 'live', removed: 'off', blocked: 'bad' }
@@ -79,7 +80,7 @@ const removeOne = (chosen: string[], done?: () => void) => {
 }
 const eraseOne = (s: Subscriber) => confirmDialog({
   title: 'מחיקת כל הפרטים', action: 'מחיקה לצמיתות', run: () => { if (!act({ do: 'erase', id: s.id }, 'כל הפרטים נמחקו')) navigate('subscribers') },
-  text: <>השם, הכתובת <bdi dir="ltr">{s.email}</bdi>, מה שנכתב ומה שנשלח יימחקו מיד, גם מיומן הפעילות. אי אפשר לשחזר. מספרי התוצאות של דיוורים שנשלחו יישארו, בלי פרטים. הכתובת לא תחזור לרשימה בייבוא או בהוספה ידנית, אלא רק אם הנמען יכתוב שוב.</>,
+  text: <>השם, {s.face && 'התמונה, '}הכתובת <bdi dir="ltr">{s.email}</bdi>, מה שנכתב ומה שנשלח יימחקו מיד, גם מיומן הפעילות. אי אפשר לשחזר. מספרי התוצאות של דיוורים שנשלחו יישארו, בלי פרטים. הכתובת לא תחזור לרשימה בייבוא או בהוספה ידנית, אלא רק אם הנמען יכתוב שוב.</>,
 })
 function rowMenu(s: Subscriber, el: HTMLElement) {
   const can = s.status === 'active' && allowed('people')
@@ -205,7 +206,6 @@ function Growth({ db }: { db: Db }) {
   const points = useMemo(() => ops.growth(db), [db]), now = points.at(-1)!.n, month = now - points.at(-2)!.n
   return <section className="growth" aria-label="גדילת הרשימה"><div><b className="big28"><Count n={now} /></b><span>מנויים פעילים</span><small>{month === 0 ? 'בלי שינוי החודש' : <><bdi dir="ltr">{(month > 0 ? '+' : '−') + ops.num(Math.abs(month))}</bdi> מתחילת החודש</>}</small></div><Trend name="מנויים פעילים בכל חודש" points={points} show={ops.num} /></section>
 }
-const Face = ({ s }: { s: Subscriber }) => <span className="avatar" aria-hidden="true">{s.name ? ops.initials(s.name) : s.email[0].toUpperCase()}</span>
 
 /** The mails this person got. With a server the send log answers, once per opened panel. */
 function useMails(db: Db, s: Subscriber) {
@@ -227,7 +227,7 @@ function Detail({ s }: { s: Subscriber }) {
       <PanelHead title="פרטי המנוי" onClose={close}><IconButton icon="copy" label="העתקת הכתובת" onClick={() => void copyString(s.email)} />{can && <IconButton icon="trash" label="הסרה מהרשימה" onClick={() => removeOne([s.id])} />}</PanelHead>
       <div className="detailBody" data-scroll="">
         <div className="who">
-          <Face s={s} />
+          {allowed('people') ? <FaceEdit s={s} /> : <Face s={s} />}
           <InlineEdit cls="big" fixed={!allowed('people')} value={s.name} label="שם" placeholder="ללא שם" onSave={(v) => act({ do: 'rename', id: s.id, name: v }, 'השם עודכן', true)} />
           {can ? <InlineEdit value={s.email} label="כתובת" ltr validate={check} onSave={address} /> : <bdi dir="ltr" className="plainMail">{s.email}</bdi>}
           <Status tone={TONE[s.status]}>{STATUS[s.status]}</Status>

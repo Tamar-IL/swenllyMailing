@@ -35,3 +35,7 @@ Google Drive (founder's direction): each owner may connect their own Google acco
 Checked: server tests on PGlite and PostgreSQL, browser QA, four end-to-end runs (passkeys with Chrome's virtual device, Google with a stand-in), the prototype comparison, two independent reviews with all findings fixed except those named here. Not checked: real Google, Sentry and a real uptime monitor, which need the founder's accounts.
 Open: a draft stays in the browser of whoever wrote it, so staff cannot hand one to a manager to send. A quiet session ends after 12 hours, not 30 minutes. Sending does not ask for the second step again. Source maps are not uploaded to Sentry. Escape closes the recovery codes without a question; new ones can be made in the account.
 Next: the founder's Google client ID and Sentry DSN; then group 2 of `docs/system-standard.md`.
+
+**2026-12-29: Amazon carries the mail.** Founder's decision. Amazon SES now sends, receives, reports and opens the studios' domains, in place of Brevo and Mailgun, which stay as a fallback. One command prepares the account (`server/src/amazon-setup.ts`).
+Checked: the signing against Amazon's published example and its own library (botocore), server tests with a stand-in for Amazon, browser QA and end-to-end runs. Not checked: the live account.
+Next: the founder makes the key (`deploy/README.md` step 1); then Drive for large files, after one Drive file was opened on a filtered device.

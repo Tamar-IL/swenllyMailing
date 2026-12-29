@@ -8,7 +8,7 @@ import type { Action, CampaignAction } from '../../app/src/data/actions.ts'
 import type { Campaign, Results } from '../../app/src/data/types.ts'
 import type { Block, BlockType } from '../../app/src/workspace/block.ts'
 import type { Database, Q, Row } from './db.ts'
-import { attach, Busy, enqueue, Refused, toOwner, type Provider } from './mail.ts'
+import { attach, Busy, doubt, enqueue, Refused, toOwner, Unready, Unsure, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
 import { attachedIn, bytesOf, filesIn, needFiles } from './files.ts'
 import { Problem, studio, type Day } from './studio.ts'
@@ -178,6 +178,7 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
     if (rows.length) {
       // Read at the last moment: someone who left a second ago gets nothing (AC-S4).
       const people = new Map((await db.system((q) => q("select id, email, name from subscribers where tenant_id = $1 and id = any($2) and status = 'active'", [c.tenant_id, rows.map((r) => r.subscriber_id)]))).map((p) => [p.id, p]))
+      let stuck = false
       const read = new Map<string, Promise<string | undefined>>(), local = localPart(c.handle, c.slug)
       const write = letterOf({ studio: c.name, address: `${local}@${c.domain}`, exit: `${local}@${site.domain}`, content: c.content, files, base: site.base })
       await Promise.all(rows.map(async (r) => {
@@ -195,9 +196,12 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
           const error = (e as Error).message.slice(0, 300)
           if (e instanceof Refused) return done('failed', { error })
           if (e instanceof Busy) { rest = true; return done('queued', { error, next: new Date(at.getTime() + 6e4), sure: !r.unsure }) }
-          await done('queued', { error, unsure: true, next: new Date(at.getTime() + 15e3 * 4 ** Math.min(r.tries - 1, 3)) })
+          if (e instanceof Unready) { stuck = true; return done('queued', { error, next: new Date(at.getTime() + 10 * 6e4), sure: !r.unsure }) }
+          await done('queued', { error, unsure: true, next: new Date(at.getTime() + (e instanceof Unsure ? 10 * 6e4 : 15e3 * 4 ** Math.min(r.tries - 1, 3))) })
         }
       }))
+      // The studio's domain does not work: nobody else is asked for until it was looked at.
+      if (stuck) { await doubt(db, c.tenant_id, '@' + c.domain); await db.system((q) => q("update deliveries set next_at = greatest(next_at, $3) where tenant_id = $1 and campaign_id = $2 and status = 'queued'", [...mine, new Date(clock().getTime() + 10 * 6e4)])) }
     }
     await db.system((q) => q("update campaigns set dirty = true, status = case when exists (select 1 from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending')) then status else 'sent' end where tenant_id = $1 and id = $2 and status = 'sending' and ($3 or not exists (select 1 from deliveries where tenant_id = $1 and campaign_id = $2 and status in ('queued', 'sending')))", [...mine, !!rows.length]))
   }
@@ -216,18 +220,18 @@ export const tally = async (db: Database): Promise<Tally[]> => (await db.system(
 })).map((c) => ({ tenant: c.tenant_id, id: c.id, status: c.status, results: c.results }))
 
 /* What comes back */
-export type Report = { id: string; key?: string; email: string; kind: 'delivered' | 'soft' | 'bounce' | 'spam' | 'left' }
+export type Report = { id: string; key?: string; email: string; kind: /** The provider has it. Settles a send whose answer was lost, so no second copy goes out. */ 'accepted' | 'delivered' | 'soft' | 'bounce' | 'spam' | 'left' }
 /** A report from the provider. An address that does not exist, or a spam mark, also ends the subscription. Returns the studio when its people changed. */
 export async function report(db: Database, e: Report, now: Date): Promise<string | undefined> {
   const email = clean(e.email)
   const m = await db.system(async (q) => {
     const uuid = /^[0-9a-f-]{36}$/i.test(e.key ?? '') ? e.key : null
-    const [d] = uuid ? await q(`update deliveries set status = case when $3 = 'delivered' and status in ('queued', 'sending', 'sent', 'bounced', 'failed') then 'delivered' when $3 in ('soft', 'bounce') and status in ('queued', 'sending', 'sent') then 'bounced' else status end,
-      sent_at = coalesce(sent_at, $4), spam_at = case when $3 = 'spam' then coalesce(spam_at, $4) else spam_at end, left_at = case when $3 = 'left' then coalesce(left_at, $4) else left_at end where key = $1 and email = $2 returning tenant_id, subscriber_id, campaign_id`, [uuid, email, e.kind, now]) : []
+    const [d] = uuid ? await q(`update deliveries set status = case when $3 = 'delivered' and status in ('queued', 'sending', 'sent', 'bounced', 'failed') then 'delivered' when $3 = 'accepted' and status in ('queued', 'sending', 'failed') then 'sent' when $3 in ('soft', 'bounce') and status in ('queued', 'sending', 'sent') then 'bounced' else status end, provider_id = coalesce(provider_id, nullif($5, '')),
+      sent_at = coalesce(sent_at, $4), spam_at = case when $3 = 'spam' then coalesce(spam_at, $4) else spam_at end, left_at = case when $3 = 'left' then coalesce(left_at, $4) else left_at end where key = $1 and email = $2 returning tenant_id, subscriber_id, campaign_id`, [uuid, email, e.kind, now, e.id]) : []
     if (d) { await q('update campaigns set dirty = true where tenant_id = $1 and id = $2', [d.tenant_id, d.campaign_id]); return d }
     return (await q("select tenant_id, subscriber_id from outbox where provider_id = $1 and mail->>'to' = $2 and subscriber_id is not null", [e.id, email]))[0]
   })
-  if (!m || e.kind === 'delivered' || e.kind === 'soft') return
+  if (!m || ['accepted', 'delivered', 'soft'].includes(e.kind)) return
   await db.tenant(m.tenant_id, async (q) => {
     await q("update subscribers set status = $5, ended_at = $2, ended_by = $6, ended_reason = $3 where id = $1 and email = $4 and status = 'active'", [m.subscriber_id, now, e.kind === 'left' ? 'ביקשו הסרה בתוכנת המייל' : e.kind === 'spam' ? 'הדיוור סומן כדואר זבל' : 'הכתובת אינה קיימת', email, e.kind === 'left' ? 'removed' : 'blocked', e.kind === 'left' ? 'person' : 'provider'])
     await log(q, m.tenant_id, e.kind, { subscriber: m.subscriber_id }, now)

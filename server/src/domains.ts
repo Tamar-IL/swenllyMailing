@@ -9,16 +9,16 @@ import { enqueue, toOwner } from './mail.ts'
 import { Problem, studio } from './studio.ts'
 
 /** The two services that carry the mail. `check` asks them to look at the DNS again. */
-export type Carriers = { open(domain: string): Promise<Line[]>; check(domain: string): Promise<{ ok: boolean; lines: Line[] }>; route(domain: string): Promise<void> }
+export type Carriers = { open(domain: string): Promise<Line[]>; check(domain: string): Promise<{ ok: boolean; lines: Line[] }>; route(domain: string): Promise<void>; /** Whether mail to this server already comes to us. */ mine?(host: string): boolean }
 type Site = { /** Who asks, for the record. */ by?: string; db: Database; home: string; carriers: Carriers; resolver?: Resolver }
 
 const REST = 6 * 36e5, TRIES = 10
 const full = (name: string, domain: string) => { const n = name.trim().toLowerCase().replace(/\.$/, ''); return !n || n === '@' ? domain : n === domain || n.endsWith('.' + domain) ? n : `${n}.${domain}` }
 /** Nothing there is an answer; a DNS that does not reply is not. */
-async function ask(resolver: Resolver | undefined, name: string, type: string): Promise<any[]> {
+export async function look(resolver: Resolver | undefined, name: string, type: string): Promise<any[]> {
   try { return await (resolver ?? dns.resolve as unknown as Resolver)(name, type) } catch (e) { if (['ENOTFOUND', 'ENODATA'].includes((e as { code?: string }).code ?? '')) return []; throw e }
 }
-const texts = async (r: Resolver | undefined, name: string) => ((await ask(r, name, 'TXT')) as string[][]).map((t) => t.join(''))
+const texts = async (r: Resolver | undefined, name: string) => ((await look(r, name, 'TXT')) as string[][]).map((t) => t.join(''))
 
 /** Only one SPF record may exist, and one that is there protects other mail of the owner. So all of them become one line that extends it, never replaces it.
     A DMARC policy that is already there is the owner's own, and stays. */
@@ -59,9 +59,9 @@ export async function connect(site: Site, tenant: string, raw: unknown, now: Dat
     await log(q, tenant, site.by ?? 'owner', 'domain.connect', { domain }, now)
   })
   let mx: { exchange: string }[]
-  try { mx = await ask(site.resolver, domain, 'MX') } catch { throw new Problem('לא הצלחנו לבדוק את הדומיין. אפשר לנסות שוב בעוד רגע', 503) }
+  try { mx = await look(site.resolver, domain, 'MX') } catch { throw new Problem('לא הצלחנו לבדוק את הדומיין. אפשר לנסות שוב בעוד רגע', 503) }
   // Taking over the MX would stop the owner's existing mailboxes.
-  if (mx.some((m) => m.exchange && !/(^|\.)mailgun\.org\.?$/i.test(m.exchange))) throw new Problem(`ב־${domain} כבר יש תיבות מייל. כדי שימשיכו לעבוד, מחברים ללייבי את ${besideOf(domain)}`)
+  if (mx.some((m) => m.exchange && !(site.carriers.mine ?? ((h) => /(^|\.)mailgun\.org\.?$/i.test(h)))(m.exchange))) throw new Problem(`ב־${domain} כבר יש תיבות מייל. כדי שימשיכו לעבוד, מחברים ללייבי את ${besideOf(domain)}`)
   let lines: Line[]
   try { lines = await besides(site.resolver, domain, await site.carriers.open(domain)) } catch (e) { console.error(`domain ${domain}:`, (e as Error).message); throw new Problem('שירות המייל לא קיבל את הדומיין. אפשר לנסות שוב בעוד כמה דקות', 502) }
   await site.db.tenant(tenant, async (q) => {
@@ -89,7 +89,7 @@ export async function check(site: Site, tenant: string, now: Date, actor: 'owner
   // The domain changed hands: whoever proves it now has it, and a studio that lost it no longer gets its mail.
   if (ok) await site.db.system(async (q) => { for (const o of await q("update domains set status = 'off', active_at = null, routed = false where domain = $1 and tenant_id <> $2 and status <> 'active' and active_at is not null returning tenant_id", [d.domain, tenant])) await log(q, o.tenant_id, 'system', 'domain.moved', { domain: d.domain }, now) })
   if (ok && !d.routed) { await site.carriers.route(d.domain); await site.db.tenant(tenant, (q) => q('update domains set routed = true where domain = $1', [d.domain])) }
-  await site.db.tenant(tenant, async (q) => {
+  const lost = await site.db.tenant(tenant, async (q) => {
     // One miss can be a slow DNS. Two, hours apart, are not.
     const fails = ok ? 0 : actor === 'system' || d.status === 'lost' ? d.fails + 1 : d.fails, status = ok ? 'active' : d.status === 'active' && fails >= 2 ? 'lost' : d.status
     const [c] = await q("update domains set status = $2, lines = $3, fails = $4, checked_at = $5, active_at = case when $2 = 'active' then coalesce(active_at, $5) else active_at end where domain = $1 and status = $6 returning 1", [d.domain, status, JSON.stringify(lines), fails, now, d.status])
@@ -98,7 +98,10 @@ export async function check(site: Site, tenant: string, now: Date, actor: 'owner
     if (status !== 'lost') return
     const s = await studio(q, tenant, site.home)
     await enqueue(q, tenant, 'domain', toOwner({ name: 'Laiby', email: `${s.handle}@${site.home}` }, s.owner, `הדומיין ${d.domain} הפסיק לעבוד`, `הרשומות של ${d.domain} חסרות או שהשתנו, ולכן המיילים יוצאים בינתיים מהכתובת ${s.handle}@${site.home}. שום דיוור לא נעצר.\n\nבמסך ״דומיין״ ב־Laiby רואים איזו רשומה חסרה. כדאי לבדוק גם שהדומיין חודש.`), now)
+    return true
   }).catch((e) => { throw (e as { code?: string }).code === '23505' ? new Problem(TAKEN) : e })
+  // What still waits under the lost name leaves from ours.
+  if (lost) for (const f of ['from', 'replyTo']) await site.db.system((q) => q(`update outbox set mail = jsonb_set(mail, '{${f},email}', to_jsonb(split_part(mail->'${f}'->>'email', '@', 1) || '@' || $3::text)) where tenant_id = $1 and status = 'queued' and split_part(mail->'${f}'->>'email', '@', 2) = $2`, [tenant, d.domain, site.home]))
 }
 /** Taking a domain off. Mail to its addresses still comes in while its DNS points here. */
 export const disconnect = (site: Pick<Site, 'db' | 'by'>, tenant: string, now: Date) => site.db.tenant(tenant, async (q) => {
@@ -106,9 +109,9 @@ export const disconnect = (site: Pick<Site, 'db' | 'by'>, tenant: string, now: D
   const [d] = await q("update domains set status = 'off' where status <> 'off' returning domain")
   await log(q, tenant, site.by ?? 'owner', 'domain.off', { domain: d?.domain ?? '' }, now)
 })
-/** Looks at every connected domain a few times a day. Returns the studios whose state may have changed. */
+/** Looks at every connected domain a few times a day, and more often at one that only waits for the final approval. Returns the studios whose state may have changed. */
 export async function recheck(site: Site, now: Date): Promise<string[]> {
-  const due = await site.db.system((q) => q("select tenant_id, domain from domains where status in ('active', 'lost') and checked_at < $1 order by checked_at limit 50", [new Date(now.getTime() - REST)])), out: string[] = []
+  const due = await site.db.system((q) => q("select tenant_id, domain from domains where (status in ('active', 'lost') and checked_at < $1) or (status = 'waiting' and checked_at < $2 and created_at > $3 and not exists (select 1 from jsonb_array_elements(lines) l where not (l->>'ok')::boolean)) order by checked_at limit 50", [new Date(now.getTime() - REST), new Date(now.getTime() - 6e5), new Date(now.getTime() - 7 * 864e5)])), out: string[] = []
   for (const d of due) try { await check(site, d.tenant_id, now, 'system'); out.push(d.tenant_id) } catch (e) {
     console.error(`domain ${d.domain} was not checked:`, (e as Error).message)
     // Next round, not next minute: domains that keep failing must not keep the others from their turn.
@@ -120,7 +123,7 @@ export async function recheck(site: Site, now: Date): Promise<string[]> {
 /* The services */
 type Said = Record<string, any>
 const call = async (url: string, init: RequestInit): Promise<{ status: number; data: Said }> => { const r = await fetch(url, { ...init, signal: AbortSignal.timeout(20e3) }), data = (await r.json().catch(() => ({}))) as Said; if (r.status === 429 || r.status >= 500 || r.status === 401 || r.status === 403) throw new Error(`${new URL(url).host} ${r.status}: ${JSON.stringify(data).slice(0, 200)}`); return { status: r.status, data } }
-/** Brevo sends, Mailgun receives, so both must know the domain. */
+/** Without Amazon: Brevo sends, Mailgun receives, so both must know the domain. */
 export function carriers(o: { brevoKey: string; mailgunKey: string; region: 'eu' | 'us'; base: string }): Carriers {
   const B = 'https://api.brevo.com/v3/senders/domains', M = o.region === 'us' ? 'https://api.mailgun.net' : 'https://api.eu.mailgun.net'
   const bh = { 'api-key': o.brevoKey, 'content-type': 'application/json', accept: 'application/json' }, mh = { authorization: 'Basic ' + Buffer.from('api:' + o.mailgunKey).toString('base64') }

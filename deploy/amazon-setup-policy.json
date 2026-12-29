@@ -1,0 +1,42 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Mail",
+      "Effect": "Allow",
+      "Action": [
+        "ses:PutEmailIdentityMailFromAttributes",
+        "ses:PutEmailIdentityConfigurationSetAttributes",
+        "ses:CreateConfigurationSet",
+        "ses:PutConfigurationSetSuppressionOptions",
+        "ses:CreateConfigurationSetEventDestination",
+        "ses:UpdateConfigurationSetEventDestination",
+        "ses:CreateReceiptRuleSet",
+        "ses:CreateReceiptRule",
+        "ses:SetActiveReceiptRuleSet"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Store",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutLifecycleConfiguration"
+      ],
+      "Resource": "arn:aws:s3:::laiby-mail-*"
+    },
+    {
+      "Sid": "Notices",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe"
+      ],
+      "Resource": "arn:aws:sns:*:*:laiby-mail"
+    }
+  ]
+}

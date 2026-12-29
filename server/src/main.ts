@@ -1,6 +1,7 @@
 /** Starts the server from environment variables. See server/README.md. */
 import { existsSync } from 'node:fs'
 import { sendSome, startDue, tally } from './campaigns.ts'
+import { amazonCarriers, mailbox, sender } from './amazon.ts'
 import { settings, type Settings } from './config.ts'
 import { openDatabase } from './db.ts'
 import { carriers, recheck } from './domains.ts'
@@ -16,8 +17,8 @@ let set: Settings
 try { set = settings(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
 startMonitor({ dsn: set.sentry, release: set.release, environment: set.live ? 'production' : 'development' })
 /** The longest quiet, in minutes, that is normal for each job. */
-const life = pulse({ letters: 1, campaigns: 1, domains: 15, tidy: 60 }), relay = tunnel(set.sentry)
-const { domain, base, port } = set, db = await openDatabase(set.database), send = set.brevoKey ? brevo(set.brevoKey) : printer
+const life = pulse({ letters: 1, campaigns: 1, domains: 15, tidy: 60, ...(set.amazon ? { inbox: 5 } : {}) }), relay = tunnel(set.sentry)
+const { domain, base, port } = set, db = await openDatabase(set.database), send = set.amazon ? sender(set.amazon, domain) : set.brevoKey ? brevo(set.brevoKey) : printer
 
 /** A job that never runs twice at the same time. A call during a run makes it go once more. */
 let closing = false
@@ -43,12 +44,13 @@ const mailing = job('campaigns', async () => {
 let soon: NodeJS.Timeout | undefined
 /** Reports arrive in bursts, so the counting waits a moment and does them together. */
 const kick = () => { letters(); soon ??= setTimeout(() => { soon = undefined; mailing() }, 300) }
-const own = set.mailgunApi && set.brevoKey ? carriers({ brevoKey: set.brevoKey, mailgunKey: set.mailgunApi, region: set.region, base }) : undefined
+const own = set.amazon ? amazonCarriers(set.amazon) : set.mailgunApi && set.brevoKey ? carriers({ brevoKey: set.brevoKey, mailgunKey: set.mailgunApi, region: set.region, base }) : undefined
 const domains = job('domains', async () => { if (own) for (const t of await recheck({ db, home: domain, carriers: own }, new Date())) { web.tell(t, 'change'); letters() } })
+const amazon = set.amazon && mailbox(set.amazon), inbox = job('inbox', async () => { await amazon?.sweep(web.listener) })
 const tidying = job('tidy', () => tidy(db).then(() => {}))
-const web = serve({ db, domain }, { mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: own, support: set.support, may, secret: set.secret, release: set.release, checks: () => life.checks(), ...(set.google ? { google: { client: set.google, read: google(set.google) } } : {}), ...(relay ? { sentry: { dsn: set.sentry, pass: relay } } : {}), publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
-const timers = [setInterval(letters, 5000), setInterval(mailing, 5000), setInterval(domains, 9e5), setInterval(tidying, 36e5), setInterval(() => life.beat(), 6e4)]
-domains(); tidying()
-web.server.listen(port, () => console.log(`Laiby is running on ${base}, mail at @${domain}${set.brevoKey ? '' : '  (mail is printed here, not sent)'}`))
+const web = serve({ db, domain }, { ...(amazon ? { amazon } : {}), mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: own, support: set.support, may, secret: set.secret, release: set.release, checks: () => life.checks(), ...(set.google ? { google: { client: set.google, read: google(set.google) } } : {}), ...(relay ? { sentry: { dsn: set.sentry, pass: relay } } : {}), publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
+const timers = [setInterval(letters, 5000), setInterval(mailing, 5000), setInterval(domains, 9e5), setInterval(tidying, 36e5), ...(amazon ? [setInterval(inbox, 3e5)] : []), setInterval(() => life.beat(), 6e4)]
+domains(); tidying(); if (amazon) inbox()
+web.server.listen(port, () => console.log(`Laiby is running on ${base}, mail at @${domain}${set.amazon || set.brevoKey ? '' : '  (mail is printed here, not sent)'}`))
 // Mail that is on its way is finished before the process ends, so its outcome is known.
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { closing = true; timers.forEach(clearInterval); clearTimeout(soon); void web.close().then(() => Promise.all(running)).then(() => db.close()).then(stopMonitor).then(() => process.exit(0)) })

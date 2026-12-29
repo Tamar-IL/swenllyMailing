@@ -249,7 +249,7 @@ test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async 
   await p.getByRole('button', { name: 'בדיקת הרשומות' }).click(); await p.locator('.joinHero').getByText('egoz@egoz.co.il').waitFor(); await p.getByRole('button', { name: 'ניתוק הדומיין' }).click(); await p.locator('dialog .red').click(); await p.locator('.joinHero').getByText('egoz@laiby.example').waitFor()
 })
 test('laiby: tells the DNS records of a domain', { ...DESK, hash: 'home' }, async (p) => {
-  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('חברי את egoz.co.il'); await p.keyboard.press('Enter'); await p.locator('.hers .record').first().waitFor(); ok(await p.locator('.hers .record').count() === 7, 'records'); ok((await p.locator('.hers .record').nth(1).textContent()).includes('mxa.eu.mailgun.org'), 'value')
+  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('חברי את egoz.co.il'); await p.keyboard.press('Enter'); await p.locator('.hers .record').first().waitFor(); ok(await p.locator('.hers .record').count() === 6, 'records'); ok((await p.locator('.hers .record').nth(1).textContent()).includes('inbound-smtp.eu-north-1.amazonaws.com'), 'value')
 })
 test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, async (p) => {
   await p.locator('.composer textarea').fill('איפה קונים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.message.assistant').getByText('Cloudflare').first().waitFor()

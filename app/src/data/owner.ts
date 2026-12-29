@@ -20,8 +20,8 @@ export async function uploadFile(f: File, id = newId('f-')): Promise<SharedFile 
 
 const setOwn = (own?: OwnDomain) => { const s = db().studio, home = s.home ?? s.domain; commit({ ...db(), studio: { ...s, home, own, domain: own?.status === 'active' ? own.domain : home } }) }
 const sample = (d: string, ok: boolean): Line[] => [
-  { type: 'TXT', name: '_laiby.' + d, value: 'laiby=0f3c9a71demo', ok }, { type: 'MX', name: d, value: 'mxa.eu.mailgun.org', priority: 10, ok }, { type: 'MX', name: d, value: 'mxb.eu.mailgun.org', priority: 10, ok },
-  { type: 'TXT', name: d, value: 'v=spf1 include:eu.mailgun.org ~all', ok }, { type: 'TXT', name: 'mta._domainkey.' + d, value: 'k=rsa; p=DEMO', ok }, { type: 'CNAME', name: 'brevo1._domainkey.' + d, value: 'b1.demo.dkim.brevo.com', ok }, { type: 'TXT', name: '_dmarc.' + d, value: 'v=DMARC1; p=none', ok },
+  { type: 'TXT', name: '_laiby.' + d, value: 'laiby=0f3c9a71demo', ok }, { type: 'MX', name: d, value: 'inbound-smtp.eu-north-1.amazonaws.com', priority: 10, ok },
+  ...['demo1', 'demo2', 'demo3'].map((t): Line => ({ type: 'CNAME', name: `${t}._domainkey.${d}`, value: t + '.dkim.amazonses.com', ok })), { type: 'TXT', name: '_dmarc.' + d, value: 'v=DMARC1; p=none', ok },
 ]
 /** Returns the reason when it did not work. */
 export async function domainStep(step: 'connect' | 'check' | 'off', raw = ''): Promise<string | undefined> {

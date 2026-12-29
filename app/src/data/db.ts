@@ -78,18 +78,20 @@ export const me = () => (connected ? store.db.me : playing ? { ...DEMO_ME, role:
 export const can = (a: Ability) => may(me(), a)
 /** Resolves when the newest load is in, even if that is a later one than this. */
 export const load = (quiet = false): Promise<void> => (latest = bring(quiet))
-let latest: Promise<void> = Promise.resolve()
+let latest: Promise<void> = Promise.resolve(), newest = 0
+/** A load that was overtaken waits for the one that replaces it. An action overtakes at once, but its load starts only when it is done; until then the newest load is this one, and it must not wait for itself. */
+async function overtaken(me: number): Promise<void> { while (newest === me && waiting) await line; if (newest !== me) return latest }
 async function bring(quiet: boolean): Promise<void> {
-  const me = ++run
+  const me = newest = ++run
   if (!quiet) set({ ...store, status: 'loading' })
   try {
     const db = await repo.load()
-    if (me !== run) return latest
+    if (me !== run) return overtaken(me)
     const before = store.db
     const seen = quiet && store.status === 'ready'
     set({ status: 'ready', db })
     if (seen) noteArrivals(before, db)
-  } catch (e) { if (me !== run) return latest; else { if (away(e)) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
+  } catch (e) { if (me !== run) return overtaken(me); else { if (away(e)) set({ ...store, status: 'signedOut' }); else if (!quiet || store.status === 'loading') set({ ...store, status: 'error' }) } }
 }
 /** Saves the new state. With `message` it also shows a toast; `undo` adds the way back. */
 export function commit(next: Db, message?: string, undo = false, onUndo?: () => void) {

@@ -10,6 +10,7 @@ import { may, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
 import * as account from './account.ts'
 import { changeTeam, team } from './team.ts'
 import type { Google } from './google.ts'
+import type { Listener, Post } from './amazon.ts'
 import { report as alarm } from './monitor.ts'
 import { same, sha } from './safe.ts'
 import { check, connect, disconnect, type Carriers } from './domains.ts'
@@ -22,7 +23,7 @@ import { perform, Problem, state } from './people.ts'
 import type { Guard } from './rest.ts'
 import { askSupport } from './support.ts'
 
-export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; secret?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
+export type Config = { /** Amazon, when it carries the mail. Then the two hooks below are closed. */ amazon?: Post; mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; secret?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 export { same }
 
@@ -156,6 +157,7 @@ export function serve(deps: Deps, config: Config) {
     used.set(sign, Date.now())
     reply(req, res, 200, { outcomes })
   }
+  const listener: Listener = { deps: inside, desk: config.support ?? '', heard: (tenant) => (tenant ? changed(tenant) : config.kick?.()) }
   async function brevoHook(req: IncomingMessage, res: ServerResponse) {
     if (!config.brevoHook || !same(String(req.headers.authorization ?? ''), 'Bearer ' + config.brevoHook)) return reply(req, res, 401, { error: 'not allowed' })
     const e = JSON.parse((await body(req, MB)).toString()) as Record<string, unknown>, kind = ({ delivered: 'delivered', soft_bounce: 'soft', blocked: 'soft', error: 'soft', hard_bounce: 'bounce', invalid_email: 'bounce', spam: 'spam', complaint: 'spam', unsubscribed: 'left' } as Record<string, Report['kind']>)[String(e.event)]
@@ -246,6 +248,7 @@ export function serve(deps: Deps, config: Config) {
         return reply(req, res, 200, {})
       }
       if (pathname === '/hooks/mail/mime' && req.method === 'POST') return await mailHook(req, res)
+      if (pathname === '/hooks/amazon' && req.method === 'POST' && config.amazon) return (await config.amazon.hear(await body(req, MB), listener)) ? reply(req, res, 200, { ok: true }) : reply(req, res, 401, { error: 'not allowed' })
       if (pathname === '/hooks/brevo' && req.method === 'POST') return await brevoHook(req, res)
       if (pathname.startsWith('/media/') && req.method === 'GET') {
         const p = await picture(db, pathname.slice(7))
@@ -262,5 +265,5 @@ export function serve(deps: Deps, config: Config) {
   })
   server.requestTimeout = 60_000
   server.on('close', () => clearInterval(beat))
-  return { server, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
+  return { server, listener, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
 }

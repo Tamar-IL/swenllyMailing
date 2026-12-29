@@ -9,6 +9,12 @@ export type Provider = (m: Mail) => Promise<string>
 export class Refused extends Error {}
 /** The provider took nothing: no connection, no credit, or too fast. Safe to try again later. */
 export class Busy extends Error {}
+/** The provider took nothing because this sender's own domain does not work now. Only this studio waits. */
+export class Unready extends Error {}
+/** Nobody knows whether it was sent. A report usually tells within minutes, so the next try waits for that. */
+export class Unsure extends Error {}
+/** The domain is looked at in the next round. What the provider said counts as the first miss. */
+export const doubt = (db: Database, tenant: string, email: string) => db.system((q) => q("update domains set checked_at = 'epoch', fails = greatest(fails, 1) where tenant_id = $1 and domain = $2 and status = 'active'", [tenant, email.split('@')[1] ?? '']))
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim()
@@ -64,6 +70,7 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
       const error = (e as Error).message.slice(0, 300)
       // The provider took nothing from anyone. That is not this mail's fault, so it waits up to a day instead of using up its tries.
       if (e instanceof Busy && now.getTime() - m.created_at.getTime() < (m.kind === 'login' ? 15 * 6e4 : 864e5)) { await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1", [m.id, error, new Date(now.getTime() + (m.kind === 'login' ? 15e3 : 5 * 6e4))])); return }
+      if (e instanceof Unready && now.getTime() - m.created_at.getTime() < 864e5) { await doubt(db, m.tenant_id, mail.from.email); await db.system((q) => q("update outbox set status = 'queued', tries = tries - 1, error = $2, next_at = $3 where id = $1", [m.id, error, new Date(now.getTime() + 5 * 6e4)])); return }
       const last = e instanceof Refused || m.tries >= TRIES
       if (last) console.error(`mail ${m.id} (${m.kind}) was not sent: ${error}`)
       await done(last ? 'failed' : 'queued', { error, at: new Date(now.getTime() + 15e3 * 4 ** (m.tries - 1)) })
@@ -72,7 +79,7 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
   return due.length
 }
 
-const OFFLINE = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
+export const OFFLINE = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
 /** Who opened or clicked is never asked for. Brevo honours this once "per-contact tracking consent" is on in the account; see deploy/README.md. */
 export const brevo = (key: string): Provider => async (m) => {
   const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: AbortSignal.timeout(m.attachments ? 6e4 : 15e3), headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },

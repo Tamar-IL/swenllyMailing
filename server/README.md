@@ -19,13 +19,12 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | Name | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
-| `MAILGUN_API_KEY`, `MAILGUN_REGION` | Optional. Let studios connect their own domain. Region `eu` (default) or `us` |
+| `AMAZON_KEY_ID`, `AMAZON_SECRET` | An access key of the Amazon account that carries the mail, with `deploy/amazon-policy.json` |
+| `AMAZON_ACCOUNT` | The 12 digits of that account |
+| `AMAZON_REGION` | Optional. `eu-north-1` (Stockholm) unless said otherwise. The approval to send is for one region |
 | `MAIL_DOMAIN` | The domain of all join addresses: `laiby.app` |
-| `SUPPORT_EMAIL` | Optional. Where messages to support go. Without it: `support@<MAIL_DOMAIN>` |
+| `SUPPORT_EMAIL` | Where messages to support go, and mail to `info@` and `support@`. A mailbox outside `MAIL_DOMAIN` |
 | `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
-| `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
-| `BREVO_KEY` | Brevo API key, for sending |
-| `BREVO_HOOK_TOKEN` | A long random word (24 characters or more) that Brevo sends back with delivery reports |
 | `PROXIES` | How many proxies stand in front of the server, usually `1`. A wrong number lets one visitor use up everyone's sign-in tries |
 | `SECRET_KEY` | 32 characters or more. Locks the secrets of authenticator apps in the database |
 | `GOOGLE_CLIENT_ID` | Optional. Opens "Sign in with Google" and One Tap |
@@ -35,11 +34,15 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 
 ## Connecting the mail
 
-Not yet tried with live accounts.
+Amazon SES carries it both ways. Laiby itself was not yet tried with the live account.
 
-1. **Receiving (Mailgun):** point the domain's MX records to Mailgun. Create a route that matches every recipient at the domain and forwards to `<PUBLIC_URL>/hooks/mail/mime`. The address must end in `mime`, so that the raw message arrives and its signature can be checked.
-2. **Sending (Brevo):** verify the same domain, with its SPF, DKIM and DMARC records. Add a webhook for delivered, soft and hard bounces, invalid addresses, blocked, errors and complaints to `<PUBLIC_URL>/hooks/brevo`, with bearer token `BREVO_HOOK_TOKEN`. Without the reports, sent mail stays "בדרך" on the screen.
-3. Run **one** server process: live updates and the sign-in limit are kept in its memory. The mail queue itself is safe with several.
+- **Setup:** `node src/amazon-setup.ts` makes everything in the account and prints the DNS records. Safe to run again.
+- **Sending** (`amazon.ts`): each mail is built here and sent alone, at 80% of the speed the account allows. Opens and clicks are never followed.
+- **Receiving:** Amazon keeps an arriving mail in a private store (`laiby-mail-<account>`) and sends a signed notice to `/hooks/amazon`. Only the mail of Laiby's own domains is taken in: the rule names them one by one. Laiby checks the signature, reads the mail and deletes it. Every five minutes it also takes in mail older than ten minutes whose notice never came. Leftovers go after 14 days.
+- **Reports** come the same way: accepted, delivered, returned, complaint.
+- **Without Amazon:** set `BREVO_KEY`, `BREVO_HOOK_TOKEN`, `MAILGUN_SIGNING_KEY` and, for the studios' domains, `MAILGUN_API_KEY` and `MAILGUN_REGION` (`eu` or `us`). Mailgun forwards to `/hooks/mail/mime`; Brevo reports to `/hooks/brevo`.
+
+Run **one** server process: live updates and the sign-in limit are kept in its memory. The mail queue itself is safe with several.
 
 ## People and permissions
 
@@ -74,8 +77,10 @@ A browser test of all of it: `node scripts/e2e-team.cjs`.
 
 | Trouble | What happens |
 |---|---|
-| No answer from Brevo, or a crash | Tried again with the same key for 25 minutes. Brevo refuses a second copy with that key. After that it is counted as not delivered, unless a report says otherwise |
-| Brevo is unreachable, too busy or out of credit | Everything waits and goes on by itself, for up to five days |
+| No answer from Amazon, or a crash | Tried again after 10 and 20 minutes, unless Amazon reports meanwhile that it has the mail. Amazon has no key against second copies, so when that report is late too, one person may get two. After that it is counted as not delivered, unless a report says otherwise |
+| Amazon is unreachable, too busy, or the daily limit is used up | Everything waits and goes on by itself, for up to five days |
+| A studio's own domain stopped working | Its mail waits, the domain is looked at, and the rest leaves from our address. Other studios go on |
+| The server is down | Amazon repeats its reports for up to an hour, and arriving mail waits in the store for 14 days |
 | Address refused | Counted as not delivered; the others go on |
 | Hard bounce or complaint | The person is blocked |
 
@@ -83,7 +88,7 @@ Every mail ends with the unsubscribe line, which cannot be hidden or restyled. D
 
 ## Files
 
-`campaigns.ts` planning, sending, counting · `render.ts` blocks to mail · `media.ts` pictures · `inbound.ts` receiving and joining · `people.ts` what the owner sees and does · `mail.ts` building, queue, Brevo · `http.ts` web, sign-in, live updates · `schema.sql` tables; PostgreSQL itself keeps studios apart
+`campaigns.ts` planning, sending, counting · `render.ts` blocks to mail · `media.ts` pictures · `inbound.ts` receiving and joining · `people.ts` what the owner sees and does · `mail.ts` building, queue, Brevo · `amazon.ts` Amazon both ways · `aws.ts` signing requests · `http.ts` web, sign-in, live updates · `schema.sql` tables; PostgreSQL itself keeps studios apart
 
 ## Checks
 
@@ -100,11 +105,11 @@ node scripts/e2e-campaigns.cjs
 `src/files.ts`. A file in a mail is attached to every copy (up to 7 MB together). The owner may choose a button instead, for those who want it.
 Each file has an address, `<studio>+<code>@…`. The button opens a ready mail to it, and the file comes back as an attachment.
 The sender must pass DMARC; only the address chooses the file; it goes only to that sender. A person on the list gets it at once; anyone else answers one mail first.
-Nobody is added to the list. Limits are in `FILE_LIMIT`; every decision is in `audit`. A file is under 4 MB, because Brevo takes no larger attachment.
+Nobody is added to the list. Limits are in `FILE_LIMIT`; every decision is in `audit`. A file is under 4 MB, because some mailboxes refuse heavy mail and Brevo takes no more.
 
 ## A studio's own domain
 
-`src/domains.ts`. Used only when Brevo, Mailgun and our proof record (`_laiby.<domain>`) all agree. Rechecked every six hours; after two misses the studio goes back
+`src/domains.ts`. Used only when the mail service and our proof record (`_laiby.<domain>`) both agree. Rechecked every six hours; after two misses the studio goes back
 to our domain and its owner gets a mail. A domain that already has mailboxes is refused, and `mail.<domain>` is offered.
 
 `node scripts/e2e-files.cjs` runs both in a real browser against the real server.

@@ -36,7 +36,7 @@ export const needsSecond = (r: Rights) => r.role === 'admin' || r.role === 'mana
 export const NEEDS: Record<Action['do'], Ability> = {
   add: 'people', rename: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', erase: 'people', addField: 'people', editField: 'people', deleteField: 'people', restoreField: 'people', purgeField: 'people', setField: 'people', saveView: 'people', deleteView: 'people', exportList: 'people', admit: 'people', dismiss: 'people', import: 'import',
   createGroup: 'groups', renameGroup: 'groups', deleteGroup: 'groups', restoreGroup: 'groups', purgeGroup: 'groups', join: 'groups', test: 'groups', renameFile: 'files', deleteFile: 'files', restoreFile: 'files', purgeFile: 'files', recall: 'people', purgeHeld: 'people',
-  try: 'write', discard: 'write', plan: 'send', send: 'send', content: 'send', unplan: 'send', archive: 'send',
+  try: 'write', discard: 'write', restoreDraft: 'write', purgeDraft: 'write', handDraft: 'write', returnDraft: 'write', plan: 'send', send: 'send', content: 'send', unplan: 'send', archive: 'send',
 }
 /** Cannot be undone, so it is for full managers alone. */
 const ADMIN: readonly string[] = ['erase']

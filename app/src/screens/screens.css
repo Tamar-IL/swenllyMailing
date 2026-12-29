@@ -694,3 +694,11 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .trayRow > :is(.select, .trayValue) { flex: 1 1 40%; max-width: none; height: 42px; min-width: 0; font-size: var(--text-16); }
   .trayRow > button:not(.select), .trayClose { min-width: 40px; min-height: 40px; }
 }
+
+/* A draft that was passed on to be sent, or returned */
+.handed { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding: 11px 14px; border-radius: var(--r-control); background: var(--fill-soft); font-size: var(--text-13); line-height: 1.6; }
+.handed svg { width: 17px; height: 17px; margin-top: 2px; flex: none; }
+.handed > div { flex: 1; min-width: 0; }
+.handed small { display: block; color: var(--text-muted); font-size: var(--text-12); }
+.handed p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.handed + .warnings { margin-top: 12px; }

@@ -9,12 +9,13 @@ import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns
 import { may, mayDo, needs, REFUSED, type Ability } from '../../app/src/data/roles.ts'
 import * as account from './account.ts'
 import { mayRead } from '../../app/src/data/activity.ts'
+import { readDraft, saveDraft } from './drafts.ts'
 import { markNotices, notices } from './notices.ts'
 import { activity, namesOf } from './activity.ts'
 import { changeCorrection, corrections } from './corrections.ts'
 import { askExport, writeExport } from './export.ts'
 import { changeTeam, team } from './team.ts'
-import type { Made } from '../../app/src/data/types.ts'
+import type { Hand, Made } from '../../app/src/data/types.ts'
 import type { Google } from './google.ts'
 import type { Listener, Post } from './amazon.ts'
 import { report as alarm } from './monitor.ts'
@@ -65,7 +66,7 @@ export function form(raw: Buffer, type: string): (k: string) => string {
 
 export function serve(deps: Deps, config: Config) {
   const { db, domain } = deps, now = () => deps.now?.() ?? new Date(), secure = config.publicUrl.startsWith('https:'), streams = new Map<string, Map<ServerResponse, account.Who>>(), used = new Map<string, number>(), knocks = new Map<string, { n: number; at: number }>()
-  const tell = (tenant: string, event: 'change' | 'campaign', data: object = {}) => streams.get(tenant)?.forEach((_, r) => r.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+  const tell = (tenant: string, event: 'change' | 'campaign' | 'draft', data: object = {}) => streams.get(tenant)?.forEach((_, r) => r.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
   const changed = (tenant: string) => { config.kick?.(); tell(tenant, 'change') }
   /** A ticket came or changed: the open pages of whoever runs Laiby show it. */
   const asked = () => streams.forEach((s) => s.forEach((w, r) => { if (config.founder && w.email === config.founder) r.write('event: change\ndata: {}\n\n') }))
@@ -198,6 +199,12 @@ export function serve(deps: Deps, config: Config) {
         const bytes = await body(req, FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem('הקובץ גדול מדי. אפשר לשלוח במייל קובץ עד 4MB', 413) : e })
         const r = await db.tenant(tenant, (q) => storeFile(q, tenant, { id: about.get('id') ?? '', name: about.get('name') ?? '', bytes }, now(), by, files)); changed(tenant); return reply(req, res, 200, r)
       }
+      if (route === '/drafts') {
+        const { tenant, id: by, email } = await who(req, 'write'), input = JSON.parse((await body(req, 3 * MB)).toString() || '{}') ?? {}, r = await db.tenant(tenant, (q) => saveDraft(q, { tenant, domain, now: now(), by: { id: by, email } }, input))
+        // A draft is saved every few seconds while it is written. Only a new one makes the open pages read the whole list again.
+        if (r.created) changed(tenant); else tell(tenant, 'draft', { id: input.id, rev: r.rev, by })
+        return reply(req, res, 200, { rev: r.rev })
+      }
       const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}') ?? {}
       if (['/auth/start', '/auth/verify', '/auth/google', '/auth/second'].includes(route)) {
         const ip = visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 })
@@ -238,7 +245,7 @@ export function serve(deps: Deps, config: Config) {
       }
       if (route === '/account') return reply(req, res, 200, await account.account(site, await who(req), now()))
       if (route === '/team') return reply(req, res, 200, await team(site, await who(req)))
-      if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.trash].flatMap((x: Made) => [x.by, x.edited?.by]))
+      if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.pieces, ...s.trash].flatMap((x: Made & { hand?: Hand }) => [x.by, x.edited?.by, x.hand?.by]))
         return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true, tickets: await waiting(db) } : {}) }, canConnect: !!config.carriers }) }
       if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
       if (route === '/notices') { const w = await who(req), v = await db.tenant(w.tenant, (q) => notices(q, w, now())); return reply(req, res, 200, { ...v, names: await whose(w, v.items.map((x) => x.by)) }) }
@@ -249,8 +256,8 @@ export function serve(deps: Deps, config: Config) {
       }
       if (route === '/tickets') { const w = await who(req), id = new URL(req.url!, 'http://x').searchParams.get('id'); return reply(req, res, 200, id ? await ticketLines(db, w, config.founder, id) : await tickets(db, w, config.founder)) }
       if (route === '/export') return await download(req, res)
-      const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []
-      if (kind) { const { tenant } = await who(req), found = await db.tenant<object | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, found) }
+      const [, kind, id] = /^\/(campaigns|people|drafts)\/([\w-]{1,80})$/.exec(route) ?? []
+      if (kind) { const w = await who(req), { tenant } = w, found = await db.tenant<(Made & object) | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; if (kind === 'drafts') return readDraft(q, id); const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, kind === 'drafts' ? { ...found, names: await whose(w, [found.by, found.edited?.by]) } : found) }
       if (route === '/events') {
         const w = await who(req), { tenant } = w, set = streams.get(tenant) ?? new Map<ServerResponse, account.Who>(); streams.set(tenant, set)
         if ([...set.values()].filter((x) => x.id === w.id).length >= 20) throw new Problem('too many open pages', 429)

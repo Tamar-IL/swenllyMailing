@@ -51,19 +51,27 @@ export const blocks = () => (ws.current!.blocks ??= initBlocks(ws.current!.kind,
 const snapshot = () => structuredClone(blocks())
 export const editing = () => !!ws.current && ws.ed === ws.current.id
 
+/** Set by data/drafts.ts when there is a server: what of the conversations this browser keeps, and what happens after a change. */
+export const keeper: { local?: () => Doc[]; changed?: () => void; opened?: (d: Doc) => void; mark?: (d: Doc) => { text: string; tip: string; bad?: boolean; run: () => void } | undefined } = {}
+/** How a conversation is named in an address: the same for everyone when a server keeps it. */
+export const refOf = (d: Doc) => d.key ?? String(d.id)
+/** The names that were given to mails before drafts had a server. */
+const names = new Map((connected ? read<{ docId?: number; id: string }[]>(spaced('laiby.mails.v1')) ?? [] : []).map((c) => [c.docId, c.id]))
+export const newKey = () => 'd' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
 export function save() {
+  if (connected) { for (const d of ws.data) if (d.kind !== 'talk') d.key ??= names.get(d.id) ?? newKey(); keeper.changed?.() }
   for (;;) {
-    try { localStorage.setItem(KEY, JSON.stringify(ws.data)); ws.storageOK = true; ws.savedOnce = true; return } catch { ws.storageOK = false }
+    try { localStorage.setItem(KEY, JSON.stringify(keeper.local?.() ?? ws.data)); ws.storageOK = true; ws.savedOnce = true; return } catch { ws.storageOK = false }
     if (!bin.length) return // work in progress comes before what was deleted: the oldest of it makes room
     setBin(bin.slice(0, -1))
   }
 }
-export function writeVersion(list: Block[], title: string, old: Block[]) {
-  const c = ws.current!, n = c.versions.length + 1
+export function writeVersion(list: Block[], title: string, old: Block[], c = ws.current!) {
+  const n = c.versions.length + 1
   ;(c.designHistory ??= {})[n] = old
   ;(c.notes ??= {})[n] = { title, at: Date.now() }
   c.blocks = structuredClone(list)
-  const v = version().slice()
+  const v = c.versions.at(-1)!.slice()
   for (const b of list) if (b.slot != null) v[b.slot] = b.text
   c.versions.push(v)
 }
@@ -96,13 +104,14 @@ export function openChat(id?: number, to = '') {
   ws.target = null; leaveEditor(); ws.zoom = 100; stopWork(false); ws.editIndex = -1; ws.doneMsg = -1; ws.updated = -1
   ws.current = ws.data.find((d) => d.id === id) ?? null
   if (ws.current?.unread) { ws.current.unread = false; save() }
+  if (ws.current) keeper.opened?.(ws.current)
   ws.phone = ws.view = false; ws.layout = 'split'; ws.overlay = false; ws.slash = -1
   closeDialog(); closePop()
   if (location.hash.replace(/^#\/?/, '') !== to) location.hash = '#/' + to
   emit(); scrollEnd()
 }
 /** Opens a mail in the full editor, for writing by hand. */
-export const writeDoc = (id: number) => openChat(id, 'write/' + id)
+export const writeDoc = (id: number) => { const d = ws.data.find((x) => x.id === id); openChat(id, 'write/' + (d ? refOf(d) : id)) }
 /** A mail that begins without a request to Laiby. */
 export function byHand(title: string, blocks: Block[]) {
   // The parts Laiby knows how to change are marked, so a request really changes this mail.
@@ -210,7 +219,7 @@ export function retryMsg(i: number, revised?: string) {
       else reply = 'הבקשה עודכנה. במצב הדגמה אפשר לשנות את הטיוטה ידנית או לבחור פעולת עריכה.'
     } else reply = 'הבקשה עודכנה. במצב הדגמה אפשר לבחור את הפעולה הבאה מתוך האפשרויות בשיחה.'
   }
-  if (index + 2 < cur.msgs.length) { d.id = ws.seq++; d.pin = false; d.title = cur.title + ' · גרסה נוספת'; d.day = 'היום'; toast('המשך השיחה המקורית נשמר בהיסטוריה') }
+  if (index + 2 < cur.msgs.length) { d.id = ws.seq++; delete d.key; delete d.rev; delete d.edited; d.pin = false; d.title = cur.title + ' · גרסה נוספת'; d.day = 'היום'; toast('המשך השיחה המקורית נשמר בהיסטוריה') }
   else if (!revised) reply = reply.startsWith('הכנתי שוב. ') ? reply.replace('הכנתי שוב. ', '') : 'הכנתי שוב. ' + reply
   d.msgs.push(txt, reply); d.replay = true; ws.editIndex = -1
   if (d.kind === 'talk') { delete d.replay; ws.data = [d, ...ws.data.filter((x) => x.id !== d.id)]; save(); return openChat(d.id) }
@@ -440,7 +449,7 @@ export function copyFavorite(i: number, hands = false) {
 }
 export const binned = () => bin
 /** The newest stay when the device has no room for all of them. */
-function setBin(list: Binned[]) {
+export function setBin(list: Binned[]) {
   let size = 0; bin = list.filter((x, i) => i < 60 && (size += JSON.stringify(x).length) < BIN_MAX)
   for (;;) { try { localStorage.setItem(BIN, JSON.stringify(bin)); break } catch { if (!bin.length) break; bin = bin.slice(0, -1) } }
 }
@@ -452,6 +461,8 @@ function revive(mail?: Campaign) {
 const bringBack = (x: Binned, at: number) => { if (ws.data.some((d) => d.id === x.doc.id)) return; ws.data.splice(Math.min(at, ws.data.length), 0, x.doc); revive(x.mail); save(); purgeDoc(x.doc.id) }
 export function purgeDoc(id: number) { setBin(bin.filter((x) => x.doc.id !== id)); emit() }
 export function restoreDoc(id: number) { const x = bin.find((b) => b.doc.id === id); if (x) { x.doc.day = 'היום'; bringBack(x, 0) } }
+/** Takes a conversation off this screen, without keeping it. */
+export function dropDoc(d: Doc) { ws.data = ws.data.filter((x) => x !== d); if (d === ws.current) openChat(undefined, location.hash.replace(/^#\/?/, '')); else emit(); save() }
 export function removeDoc(d: Doc) {
   const at = ws.data.indexOf(d), mail = db().campaigns.find((c) => c.docId === d.id && c.status === 'draft'), kept: Binned = { doc: d, at: new Date().toISOString(), ...(mail ? { mail } : {}) }
   setBin([kept, ...bin.filter((x) => x.doc.id !== d.id)])

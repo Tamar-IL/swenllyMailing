@@ -47,6 +47,6 @@ export function App() {
   if (connected && (status === 'idle' || status === 'signedOut')) return <SignIn />
   const Screen = SCREENS[path] ?? Workspace
   // A direct link to a screen this person has no part in says so, in place of a page where nothing works.
-  if (status === 'ready' && ((path === 'import' && !can('import')) || (path === 'domain' && !can('domain')))) return <><ListFrame title={path === 'import' ? 'ייבוא רשימה' : 'דומיין'}><StateMessage icon="lock" title="המסך הזה לא פתוח לך" action={<Button cls="line" onClick={() => navigate('home')}>לסקירה</Button>}>אפשר לבקש הרשאה ממי שבניהול מלא.</StateMessage></ListFrame><OverlayHost /></>
+  if (status === 'ready' && ((path === 'import' && !can('import')) || (path === 'domain' && !can('domain')) || (path === 'write' && !can('write')))) return <><ListFrame title={path === 'import' ? 'ייבוא רשימה' : path === 'write' ? 'כתיבה' : 'דומיין'}><StateMessage icon="lock" title="המסך הזה לא פתוח לך" action={<Button cls="line" onClick={() => navigate('home')}>לסקירה</Button>}>אפשר לבקש הרשאה ממי שבניהול מלא.</StateMessage></ListFrame><OverlayHost /></>
   return <><Screen /><PickHost /><OverlayHost /></>
 }

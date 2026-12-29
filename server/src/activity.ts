@@ -10,7 +10,7 @@ const role = (v: any) => { const r = str(v?.role); return r ? { role: r } : unde
 /** Only these leave the server. A detail that a future action stores is not shown until it is listed here. */
 function facts(d: Row): Facts {
   const set = d.set && typeof d.set === 'object' ? Object.keys(d.set) : undefined, reason = str(d.reason)
-  const all: Facts = { name: str(d.name), title: str(d.title), email: str(d.email), sender: str(d.sender), was: typeof d.was === 'string' ? d.was : undefined, now: typeof d.now === 'string' ? d.now : undefined, count: typeof d.count === 'number' ? d.count : undefined, source: str(d.source), role: str(d.role), agent: str(d.agent), how: str(d.how), domain: str(d.domain), fields: set, from: role(d.from), to: role(d.to), reason: reason && /[א-ת]/.test(reason) ? reason : undefined, erased: d.erased === true ? true : undefined, barred: typeof d.barred === 'number' && d.barred ? d.barred : undefined }
+  const all: Facts = { name: str(d.name), title: str(d.title), email: str(d.email), sender: str(d.sender), note: str(d.note), was: typeof d.was === 'string' ? d.was : undefined, now: typeof d.now === 'string' ? d.now : undefined, count: typeof d.count === 'number' ? d.count : undefined, source: str(d.source), role: str(d.role), agent: str(d.agent), how: str(d.how), domain: str(d.domain), fields: set, from: role(d.from), to: role(d.to), reason: reason && /[א-ת]/.test(reason) ? reason : undefined, erased: d.erased === true ? true : undefined, barred: typeof d.barred === 'number' && d.barred ? d.barred : undefined }
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined))
 }
 
@@ -32,7 +32,7 @@ export async function entries(q: Q, page: Row[]): Promise<Entry[]> {
   const group = (d: Row, a: string) => (/Group$/.test(a) ? d.id : d.group ?? d.audience), file = (d: Row, a: string) => (/File$/.test(a) ? d.id : a.startsWith('file.') ? d.file : undefined), mail = (d: Row, a: string) => (kindOf(nameOf(a)) === 'mail' ? d.id : undefined)
   const [people, groups, files, mails] = await Promise.all([ // one connection, so they run one after another all the same
     q('select id, name, email from subscribers where id = any($1)', [pick(person)]), q('select id, name, deleted_at is null as live from groups where id = any($1)', [pick(group)]),
-    q('select id, title as name, deleted_at is null as live from files where id = any($1)', [pick(file)]), q("select id, title as name, status <> 'draft' as live from campaigns where id = any($1)", [pick(mail)])])
+    q('select id, title as name, deleted_at is null as live from files where id = any($1)', [pick(file)]), q("select id, title as name, kind is null and deleted_at is null as live from campaigns where id = any($1)", [pick(mail)])])
   const find = (list: Row[], id: unknown) => list.find((x) => x.id === id)
   return page.map((r): Entry => {
     const d = r.detail as Row, p = find(people, person(d, r.action)), g = find(groups, group(d, r.action)), f = find(files, file(d, r.action)), c = find(mails, mail(d, r.action)), about = facts(d)

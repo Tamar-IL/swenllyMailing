@@ -168,6 +168,12 @@ do $$ declare t text; begin
   end loop;
 end $$;
 
+-- A draft is a campaign that was not sent, or a form or a flow (kind), which are never sent. doc is what is being written, history the versions before it. content stays what was approved.
+-- rev counts the saves: whoever saves names the one they started from, so nobody writes over words they never saw. hand: passed on to whoever may send, or back.
+alter table campaigns add column if not exists kind text check (kind in ('flow', 'form')), add column if not exists doc jsonb, add column if not exists history jsonb, add column if not exists rev int not null default 0, add column if not exists hand jsonb,
+  add column if not exists created_at timestamptz not null default now(), add column if not exists deleted_at timestamptz, add column if not exists deleted_by text;
+alter table campaigns drop constraint if exists campaigns_kind_draft; alter table campaigns add constraint campaigns_kind_draft check (kind is null or status = 'draft');
+
 -- The business's own fields, and the views it saved. What a person has in them stands on the person, by field id.
 create table if not exists fields (tenant_id text not null references tenants on delete cascade, id text not null, name text not null, type text not null check (type in ('text', 'number', 'date', 'choice', 'check')), options text[], n bigint generated always as identity, created_at timestamptz not null, deleted_at timestamptz, deleted_by text, primary key (tenant_id, id));
 create unique index if not exists fields_name on fields (tenant_id, name) where deleted_at is null;

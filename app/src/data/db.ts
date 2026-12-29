@@ -3,17 +3,17 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { toast } from '../ui/overlay'
 import { apply, inverse, type Action } from './actions'
 import { api, ApiError, connected } from './api'
-import { joinByMail, mergeDrafts } from './ops'
+import { joinByMail } from './ops'
 import { DEMO_ME, may, mayDo, REFUSED, ROLES as TABLE, type Ability, type Role } from './roles'
 import { seed, STUDIO } from './seed'
-import { enterSpace, spaced } from './space'
+import { enterSpace } from './space'
 import { JOURNAL, record, scrub } from './journal'
 import { stamped } from './made'
-import type { Campaign, Db, Repository } from './types'
+import type { Db, Repository } from './types'
 import { revert } from './undo'
 import { brand } from '../workspace/model'
 
-const KEY = 'laiby.demo.v2', MAILS = spaced('laiby.mails.v1'), wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const KEY = 'laiby.demo.v2', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
 const EMPTY: Db = { studio: STUDIO, held: [], subscribers: [], groups: [], campaigns: [], files: [], requests: [] }
 
@@ -31,24 +31,23 @@ export const mockRepository: Repository = {
   async save(db) { if (flag() !== 'empty') localStorage.setItem(KEY, JSON.stringify(db)) },
   reset() { localStorage.removeItem(KEY); localStorage.removeItem(JOURNAL) },
 }
-/** Everything comes from the server except drafts: a draft is a conversation in this browser until it is scheduled or sent.
-    What is kept here is which conversation each mail came from. */
+/** Everything comes from the server. What is being written is joined to it, and saved, by drafts.ts. */
 let spot = ''
 /** The business on the screen. */
 export const place = () => spot
 export const apiRepository: Repository = {
   mock: false,
   async load() {
-    const { owner, business, campaigns: there, ...people } = await api.state(); spot = business
+    const { owner, business, ...people } = await api.state(); spot = business
     if (enterSpace(people.me.id + '.' + business)) { location.reload(); await new Promise(() => {}) }
     brand.name = people.studio.name; brand.mark = '　' + people.studio.name
-    let here: Campaign[] = []
-    try { here = JSON.parse(localStorage.getItem(MAILS) ?? '[]') as Campaign[] } catch { /* start without drafts */ }
-    return { ...people, studio: { ...people.studio, owner }, campaigns: mergeDrafts(there, here) }
+    return { ...people, studio: { ...people.studio, owner } }
   },
-  async save(db) { localStorage.setItem(MAILS, JSON.stringify(db.campaigns.filter((c) => c.docId != null).map(({ id, title, docId, status, audience, updated, stored }) => ({ id, title, docId, status, audience, updated, stored })))) },
+  async save() {},
   reset() {},
 }
+/** Set by drafts.ts. `join` gets a list from the server and the moment it was asked for. */
+export const bridge: { join?: (db: Db, asked: number) => Db; saved?: (d: { id: string; rev: number; by: string }) => void } = {}
 const repo = connected ? apiRepository : mockRepository
 export type Store = { status: 'idle' | 'loading' | 'error' | 'ready' | 'signedOut'; db: Db }
 let store: Store = { status: 'idle', db: EMPTY }
@@ -87,8 +86,9 @@ async function bring(quiet: boolean): Promise<void> {
   const me = newest = ++run
   if (!quiet) set({ ...store, status: 'loading' })
   try {
-    const db = await repo.load()
+    const asked = performance.now(), got = await repo.load()
     if (me !== run) return overtaken(me)
+    const db = bridge.join?.(got, asked) ?? got
     const before = store.db
     const seen = quiet && store.status === 'ready'
     set({ status: 'ready', db })
@@ -143,7 +143,7 @@ if (connected) {
   // Changes made elsewhere, above all people joining by mail. A reload waits until our own changes were stored.
   let stop: (() => void) | undefined, timer = 0
   const refresh = () => { clearTimeout(timer); timer = window.setTimeout(() => { if (waiting) stale = true; else void load(true) }, 120) }
-  listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh, (c) => { if (store.db.campaigns.some((x) => x.id === c.id && x.status !== 'draft')) set({ ...store, db: { ...store.db, campaigns: store.db.campaigns.map((x) => (x.id === c.id ? { ...x, ...c } : x)) } }) }); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
+  listeners.add(() => { if (store.status === 'ready' && !stop) stop = api.listen(refresh, (c) => { if (store.db.campaigns.some((x) => x.id === c.id && x.status !== 'draft')) set({ ...store, db: { ...store.db, campaigns: store.db.campaigns.map((x) => (x.id === c.id ? { ...x, ...c } : x)) } }) }, (d) => bridge.saved?.(d)); if (store.status === 'signedOut' && stop) { stop(); stop = undefined } })
 } else if (typeof window !== 'undefined') {
   // Another tab changed the demo data.
   window.addEventListener('storage', (e) => { if (e.key !== KEY || store.status !== 'ready') return; if (e.newValue) { const next = JSON.parse(e.newValue) as Db; const before = store.db; set({ ...store, db: next }); noteArrivals(before, next) } else void load() })

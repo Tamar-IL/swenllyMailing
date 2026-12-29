@@ -1,5 +1,6 @@
 /** Thirty days to change one's mind: everything that was deleted, in one list, with one button that puts it back. */
 import { useState } from 'react'
+import { connected } from '../data/api'
 import { act, can, useData, load } from '../data/db'
 import type { Action } from '../data/actions'
 import * as ops from '../data/ops'
@@ -12,9 +13,10 @@ import { ListFrame, LoadError, rowKeys, When } from './frame'
 
 type Kind = Trashed['kind'] | 'people' | 'doc'
 type Row = { key: string; kind: Kind; title: string; note: string; at: string; by?: string; restore?: () => string | undefined | void; purge?: () => string | undefined | void; purgeText?: string }
-const KINDS: Record<Kind | 'all', string> = { all: 'הכול', people: 'מנויים', doc: 'טיוטות ושיחות', group: 'קבוצות', file: 'קבצים', held: 'פניות', field: 'שדות' }
-const ONE: Record<Kind, string> = { people: 'מנויים', doc: 'טיוטה', group: 'קבוצה', file: 'קובץ', held: 'פנייה להצטרפות', field: 'שדה' }, ICON: Record<Kind, IconName> = { people: 'contacts', doc: 'draft', group: 'tag', file: 'attachment', held: 'envelope', field: 'columns' }
-const BACK: Record<Trashed['kind'], { need: 'groups' | 'files' | 'people'; back: 'restoreGroup' | 'restoreFile' | 'recall' | 'restoreField'; gone: 'purgeGroup' | 'purgeFile' | 'purgeHeld' | 'purgeField'; text: string }> = {
+const KINDS: Record<Kind | 'all', string> = { all: 'הכול', people: 'מנויים', doc: connected ? 'שיחות' : 'טיוטות ושיחות', group: 'קבוצות', file: 'קבצים', held: 'פניות', field: 'שדות', draft: 'טיוטות' }
+const ONE: Record<Kind, string> = { people: 'מנויים', doc: 'טיוטה', group: 'קבוצה', file: 'קובץ', held: 'פנייה להצטרפות', field: 'שדה', draft: 'טיוטה' }, ICON: Record<Kind, IconName> = { people: 'contacts', doc: 'draft', group: 'tag', file: 'attachment', held: 'envelope', field: 'columns', draft: 'draft' }
+const BACK: Record<Trashed['kind'], { need: 'groups' | 'files' | 'people' | 'write'; back: 'restoreDraft' | 'restoreGroup' | 'restoreFile' | 'recall' | 'restoreField'; gone: 'purgeDraft' | 'purgeGroup' | 'purgeFile' | 'purgeHeld' | 'purgeField'; text: string }> = {
+  draft: { need: 'write', back: 'restoreDraft', gone: 'purgeDraft', text: 'גם הגרסאות הקודמות שלה יימחקו.' },
   group: { need: 'groups', back: 'restoreGroup', gone: 'purgeGroup', text: 'המנויים יישארו ברשימה, אבל השיוך שלהם לקבוצה יימחק.' },
   file: { need: 'files', back: 'restoreFile', gone: 'purgeFile', text: 'מי שיבקשו אותו מדיוור שכבר נשלח יקבלו הודעה שהקובץ אינו זמין.' },
   field: { need: 'people', back: 'restoreField', gone: 'purgeField', text: 'גם מה שנרשם בשדה הזה אצל כל המנויים יימחק.' },

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppShell, Divider, MenuButton } from '../shell/AppShell'
 import { byLaiby } from '../shell/router'
+import { Arriving } from '../screens/frame'
 import { sideFits } from './store'
 import { Button, Icon, IconButton, Logo, Signature } from '../ui/core'
 import type { IconName } from '../ui/icons'
@@ -172,7 +173,7 @@ export function Workspace() {
   const c = s.current
   return (
     <AppShell cls={waiting ? 'activeChat solo loading' : (c ? 'activeChat ' : '') + s.layout + (s.view ? ' view' : '')}>
-      {waiting ? <Waiting /> : !c ? <Home /> : <div className="pair"><Chat />{c.kind !== 'talk' && <><Divider /><Artifact /></>}</div>}
+      {waiting ? <Waiting /> : !c ? <Home /> : c.partial ? <div className="work"><header><div className="row"><MenuButton /><b>{c.title}</b></div></header><Arriving doc={c} /></div> : <div className="pair"><Chat />{c.kind !== 'talk' && <><Divider /><Artifact /></>}</div>}
     </AppShell>
   )
 }

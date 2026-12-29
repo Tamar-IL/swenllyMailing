@@ -21,7 +21,8 @@ async function trash(q: Q, now: Date): Promise<Trashed[]> {
   const files = await q('select id, title, deleted_at as at, deleted_by as by, size from files where deleted_at > $1 and bytes is not null', from), held = await q("select id, coalesce(nullif(name, ''), sender) as title, closed_at as at, closed_by as by from inbound where outcome = 'dismissed' and closed_at > $1 and at > $1 order by closed_at desc limit 200", from)
   const all = (kind: Trashed['kind'], rows: Row[]) => rows.map((r) => ({ kind, id: r.id, title: r.title, at: iso(r.at), ...(r.by ? { by: r.by } : {}), ...(r.size != null ? { size: r.size } : {}) }))
   const fields = await q('select id, name as title, deleted_at as at, deleted_by as by from fields where deleted_at > $1', from)
-  return [...all('field', fields), ...all('group', groups), ...all('file', files), ...all('held', held)].sort((a, b) => b.at.localeCompare(a.at))
+  const drafts = await q('select id, title, deleted_at as at, deleted_by as by from campaigns where deleted_at > $1 order by deleted_at desc limit 500', from)
+  return [...all('draft', drafts), ...all('field', fields), ...all('group', groups), ...all('file', files), ...all('held', held)].sort((a, b) => b.at.localeCompare(a.at))
 }
 
 export async function state(q: Q, tenant: string, domain: string, now = new Date()) {
@@ -34,7 +35,7 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
     return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
+  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */

@@ -6,6 +6,7 @@ type Sort = { label: string; do: string[]; /** For whoever may read this part of
 export const SORTS = {
   asks: { label: 'פניות שמחכות לאישור', do: ['held'], to: 'groups' },
   joined: { label: 'הצטרפויות במייל', do: ['joined', 'returned'], to: 'subscribers' },
+  drafts: { label: 'טיוטות שהועברו לשליחה, או חזרו לתיקון', do: ['handDraft', 'returnDraft'], to: 'campaigns' },
   mail: { label: 'דיוורים שיצאו, או שלא יצאו בזמן', do: ['started', 'missed'], to: 'campaigns' },
   left: { label: 'הסרות, דיווחי ספאם וכתובות שגויות', do: ['removed', 'left', 'spam', 'bounce'], to: 'subscribers' },
   files: { label: 'בקשות לקבצים', do: ['file.asked', 'file.refused'], to: 'files' },

@@ -7,6 +7,10 @@ export type DocKind = undefined | 'flow' | 'form' | 'talk'
 export type Doc = {
   id: number; day: string; title: string; kind?: DocKind; versions: string[][]; msgs: string[]; pin?: boolean; unread?: boolean
   blocks?: Block[]; pending?: Block[]; designHistory?: Record<number, Block[]>; notes?: Record<number, { title: string; at: number }>
+  /** With a server: its name there, the save this copy started from, who began it, and when it was last saved. */
+  key?: string; rev?: number; by?: string; edited?: { at: string; by?: string }
+  /** Only what a list shows has arrived; its versions come when it is opened. */ partial?: true
+  /** Written by someone else and never opened here, so it is not in this person's conversations. */ quiet?: true
   quotes?: Record<number, string>; replay?: boolean; undoStack?: { n: number; at: number; limit: number }
 }
 export type Favorite = { origin: number; title: string; kind?: DocKind; blocks: Block[]; v: string[]; num: number }

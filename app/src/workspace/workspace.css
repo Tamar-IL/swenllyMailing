@@ -318,6 +318,12 @@ dialog.inspector::backdrop { background: var(--scrim-inspector); backdrop-filter
 #sError:not(:empty) { padding: 0 18px 10px; color: var(--danger); }
 
 /* Version history, test send, favourites */
+dialog.clash { width: min(940px, 95vw); max-height: 93dvh; }
+.clash .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+.clash .sides section { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; min-width: 0; }
+.clash .sideTop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.clash .sides small { color: var(--text-muted); }
+.clash .sides article { width: 100%; max-width: none; margin: 0; height: min(46dvh, 440px); overflow: hidden auto; font-size: var(--text-14); border-radius: var(--r-pop); }
 dialog.timeline { width: min(880px, 95vw); padding: 20px 24px; max-height: 93dvh; }
 .vBody { display: grid; grid-template-columns: 200px 1fr; gap: 18px; }
 #vList, #vPreview { height: min(58dvh, 580px); overflow: auto; }
@@ -384,3 +390,4 @@ dialog.testDlg { width: min(455px, 93vw); padding: 23px 25px; border-radius: 16p
 @media (max-height: 540px) { .liveBlock { display: none; } .sBody { padding-block: 9px; } }
 @container (max-width: 455px) { .art header { padding-inline: 10px; gap: 2px; } }
 @container (max-width: 410px) { .toolsLine button { min-width: 30px; } .art header .act button { padding: 5px; } .art header { padding-inline: 6px; } .art header .act, .art header .caption8 { gap: 0; } }
+@media (max-width: 680px) { .clash .sides { grid-template-columns: 1fr; } .clash .sides article { height: 26dvh; } }

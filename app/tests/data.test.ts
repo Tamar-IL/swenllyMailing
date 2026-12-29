@@ -282,7 +282,7 @@ async function xlsx(files: Record<string, string>) {
 }
 
 describe('campaigns with a server', () => {
-  const at = (s: string) => new Date(s), draft = (id: string, docId: number, more = {}) => ({ id, docId, title: id, status: 'draft' as const, audience: 'all', updated: '', ...more })
+  const at = (s: string) => new Date(s)
   it('the exit line is always ours, last, and quick to find', () => {
     const out = withExit([...MAIL, { type: 'footer', text: 'להסרה השיבו ״הסרה״', fg: '#ffffff', size: 8, rich: '<i></i>', plain: 'x' }], 'א')
     expect(out).toHaveLength(3); expect(out[2]).toEqual({ type: 'footer', text: 'א　·　להסרה השיבו ״הסרה״' })
@@ -303,10 +303,13 @@ describe('campaigns with a server', () => {
     // Rosh Hashana on Shabbat and Sunday: closed from Friday 14:00 until Monday.
     expect(ops.resumesAt(at('2026-09-11T15:00:00+03:00'))?.toISOString()).toBe('2026-09-14T05:00:00.000Z')
   })
-  it('drafts stay in the browser, everything else comes from the server', () => {
-    const there = [{ ...draft('a', 0, { stored: true, title: 'שרת' }), docId: undefined, status: 'sent' as const }]
-    const out = ops.mergeDrafts(there, [draft('a', 4, { status: 'scheduled' }), draft('b', 5, { status: 'scheduled' }), draft('c', 6, { stored: true })])
-    expect(out.map((c) => [c.id, c.docId, c.status])).toEqual([['b', 5, 'draft'], ['a', 4, 'sent']])
+  it('joins the drafts of this page to the list of the server, and never drops what is stored', () => {
+    const row = (id: string, more = {}) => ({ id, title: id, status: 'draft' as const, audience: 'all', updated: '', stored: true as const, ...more }), base = { ...seed(), campaigns: [row('a', { status: 'sent' as const }), row('b'), row('c')] }
+    const docs = [{ id: 4, key: 'a', title: 'שם אחר' }, { id: 5, key: 'b', title: 'שם חדש' }, { id: 6, key: 'new', title: 'חדשה' }, { id: 7, key: 'form', title: 'טופס', kind: 'form' }, { id: 8, key: 'late', title: 'בדרך', partial: true }]
+    const out = ops.joinDocs(base, docs, () => 'g1')
+    expect(out.campaigns.map((c) => [c.id, c.docId, c.title, c.stored])).toEqual([['new', 6, 'חדשה', undefined], ['a', 4, 'a', true], ['b', 5, 'שם חדש', true], ['c', undefined, 'c', true]])
+    expect(out.campaigns[0].audience).toBe('g1'); expect(ops.joinDocs(out, docs)).toBe(out)
+    expect(ops.joinDocs(out, []).campaigns.map((c) => c.id)).toEqual(['a', 'b', 'c'])
   })
   it('undo asks the server for the plan that was there before', () => {
     const planned = ops.schedule(db, 'd2', at('2026-12-28T10:00:00+02:00'), 'g2', MAIL, OPEN)

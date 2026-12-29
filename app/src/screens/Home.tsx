@@ -1,11 +1,11 @@
 /** The first screen of doing it yourself: what goes out next, what waits for you, and how things are going. */
 import { useMemo } from 'react'
 import { connected } from '../data/api'
-import { can, load, useData } from '../data/db'
+import { can, load, me, useData } from '../data/db'
 import * as ops from '../data/ops'
 import { navigate } from '../shell/router'
 import { Bars, Button, Count, Icon, SkeletonRows, Trend, type IconName } from '../ui'
-import { nextOf, NextUp, percent, useDrafts } from './Campaigns'
+import { nextOf, NextUp, percent, useDrafts, waitsFor } from './Campaigns'
 import { ListFrame, LoadError } from './frame'
 
 const greeting = () => { const h = ops.wall(new Date()).getHours(); return h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב' }
@@ -15,7 +15,9 @@ export function Home() {
   const next = nextOf(db), points = useMemo(() => ops.growth(db), [db]), month = points.at(-1)!.n - points.at(-2)!.n
   const sent = useMemo(() => db.campaigns.filter((c) => c.status === 'sent').sort((a, b) => a.at!.localeCompare(b.at!)).slice(-6), [db]), last = sent.at(-1)
   const todo = useMemo(() => {
-    const typos = ops.suspicious(db), missed = db.campaigns.filter((c) => c.missed && c.status === 'draft'), drafts = db.campaigns.filter((c) => c.status === 'draft' && !c.missed).sort((a, b) => b.updated.localeCompare(a.updated)), out: Todo[] = []
+    const typos = ops.suspicious(db), missed = db.campaigns.filter((c) => c.missed && c.status === 'draft'), drafts = db.campaigns.filter((c) => c.status === 'draft' && !c.missed && !c.hand).sort((a, b) => b.updated.localeCompare(a.updated)), out: Todo[] = []
+    if (can('send')) for (const c of db.campaigns.filter(waitsFor)) out.push({ icon: 'enter', text: `״${c.title}״ מחכה לאישור ולשליחה`, note: (c.hand?.by && db.names?.[c.hand.by]) || 'מהצוות', to: 'campaigns/' + c.id })
+    for (const c of db.campaigns) if (c.status === 'draft' && c.hand?.back && (!c.by || c.by === me()?.id)) out.push({ icon: 'undo', text: `״${c.title}״ הוחזרה לתיקון`, note: c.hand.note ?? '', to: 'campaigns/' + c.id })
     for (const c of missed) out.push({ icon: 'alert', text: `״${c.title}״ לא נשלח במועד`, note: 'צריך לבחור מועד חדש', to: 'campaigns/' + c.id })
     if (db.held.length) out.push({ icon: 'mail', text: db.held.length === 1 ? 'פנייה אחת מחכה לאישור' : `${db.held.length} פניות מחכות לאישור`, note: 'לא ניתן לאמת מי שלח', to: 'groups' })
     if (typos.length) out.push({ icon: 'contacts', text: typos.length === 1 ? 'כתובת אחת לבדיקה' : `${typos.length} כתובות לבדיקה`, note: 'כנראה שגיאת הקלדה', to: 'subscribers' })

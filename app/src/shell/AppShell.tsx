@@ -7,8 +7,9 @@ import type { Doc } from '../workspace/model'
 import { fullDate, hour } from '../data/calendar'
 import { api, connected } from '../data/api'
 import { can, db, load, me, place, useData } from '../data/db'
+import { toBin } from '../data/drafts'
 import { ROLES } from '../data/roles'
-import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
+import { emit, newSession, openChat, refOf, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
 import { addressOf } from '../data/join'
 import { copyString } from '../ui/overlay'
 import { Bubble } from './Bubble'
@@ -32,6 +33,8 @@ const go = (to: string) => { ws.overlay = false; navigate(to) }
 function removeChat(doc: Doc) {
   const mail = db().campaigns.find((c) => c.docId === doc.id && c.status === 'scheduled')
   if (mail) return confirmDialog({ title: 'הדיוור מתוזמן לשליחה', text: `״${doc.title}״ יישלח ב${fullDate(new Date(mail.at!))}, ${hour(mail.at!)}. כדי למחוק את השיחה צריך קודם לבטל את התזמון.`, action: 'לדיוור המתוזמן', tone: 'dark', run: () => go('campaigns/' + mail.id) })
+  // A draft belongs to the business, so it goes to the bin that everyone shares.
+  if (doc.rev && (doc.kind || db().campaigns.some((c) => c.id === doc.key && c.status === 'draft'))) return void toBin(doc, doc.key!)
   confirmDialog({ title: 'למחוק את השיחה?', text: `השיחה ״${doc.title}״ תימחק מההיסטוריה במכשיר הזה.`, action: 'מחיקת השיחה', run: () => { const back = removeDoc(doc); toast('השיחה נמחקה', { label: 'ביטול', run: back }) } })
 }
 
@@ -47,7 +50,7 @@ function chatMenu(doc: Doc, el: HTMLElement) {
 function History() {
   useData() // deleting a conversation needs to know about its scheduled mail
   const { data, current } = useWorkspace(), route = useRoute()
-  const groups = ['נעוצות', 'היום', 'אתמול', 'השבוע'].map((day) => ({ day, docs: data.filter((x) => (x.pin ? 'נעוצות' : x.day) === day) })).filter((g) => g.docs.length)
+  const groups = ['נעוצות', 'היום', 'אתמול', 'השבוע', 'מוקדם יותר'].map((day) => ({ day, docs: data.filter((x) => !x.quiet && (x.pin ? 'נעוצות' : x.day) === day) })).filter((g) => g.docs.length)
   if (!groups.length) return <small>השיחות שלך יופיעו כאן</small>
   return groups.flatMap((g) => [
     <div className="group" key={g.day}>{g.day}</div>,
@@ -65,7 +68,7 @@ function Ways() {
   const hands = !byLaiby(), { path, id } = useRoute()
   if (REFERENCE) return null
   if (hands) lastPlace = path === 'import' ? 'import' : path + (path === 'write' && id ? '/' + id : '')
-  const alone = () => go(ws.current && !ws.current.kind && !ws.job ? 'write/' + ws.current.id : lastPlace.startsWith('write') ? 'campaigns' : lastPlace)
+  const alone = () => go(ws.current && !ws.current.kind && !ws.job ? 'write/' + refOf(ws.current) : lastPlace.startsWith('write') ? 'campaigns' : lastPlace)
   return (
     <div className="ways" role="group" aria-label="אופן העבודה">
       <IconButton icon="chats" label="עבודה עם לייבי" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }} />

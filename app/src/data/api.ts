@@ -8,7 +8,8 @@ import type { Account, Me, Team } from './roles'
 import type { Log } from './activity'
 import type { Correction, CorrectionChange } from './corrections'
 import type { TeamChange } from './team'
-import type { Campaign, Db } from './types'
+import type { Campaign, Db, Made } from './types'
+import type { Doc } from '../workspace/model'
 
 export const API = globalThis.document?.querySelector<HTMLMetaElement>('meta[name=laiby-api]')?.content ?? ''
 export const connected = !!API
@@ -24,7 +25,10 @@ async function call<T>(path: string, body?: unknown | Blob, again = false): Prom
   if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה', data.code)
   return data
 }
-export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect' | 'trash' | 'names'> & { owner: string; me: Me; business: string }
+/** One draft as the server keeps it. */
+export type Kept = { id: string; title: string; rev: number; kind?: 'flow' | 'form'; blocks: Block[]; history?: Pick<Doc, 'versions' | 'designHistory' | 'notes' | 'pending'>; updated: string; deleted?: true; names?: Record<string, string> } & Made
+export type Saving = { id: string; rev: number; title: string; kind?: string; blocks: Block[]; history?: Kept['history']; audience?: string; gone?: string }
+export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect' | 'pieces' | 'trash' | 'names'> & { owner: string; me: Me; business: string }
 export type Entry = { stage: 'out' | 'second' | 'setup' | 'ready'; email?: string; google?: string; nonce?: string; ways?: Ways }
 export type Ways = { app: boolean; passkey: boolean }
 export type AccountChange = { do: 'name'; name: string } | { do: 'end' | 'dropPasskey'; id: string } | { do: 'others' | 'dropApp' | 'recovery' | 'unlinkGoogle' } | { do: 'switch' | 'join' | 'decline'; tenant: string }
@@ -53,6 +57,7 @@ export const api = {
   corrections: { read: () => call<Correction[]>('/corrections'), change: (c: CorrectionChange) => call('/corrections', c) },
   leave: () => call('/auth/leave', {}),
   content: async (id: string) => (await call<{ content: Block[] }>('/campaigns/' + id)).content,
+  draft: { read: (id: string) => call<Kept>('/drafts/' + id), save: (d: Saving) => call<{ rev: number }>('/drafts', d) },
   mailsTo: async (person: string) => (await call<{ mails: string[] }>('/people/' + person)).mails,
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
@@ -64,10 +69,11 @@ export const api = {
   support: (m: { id: string; text: string; page: string; files?: string[] }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
       then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */
-  listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) {
+  listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void, onDraft: (d: { id: string; rev: number; by: string }) => void) {
     let e: EventSource, timer = 0
     const open = () => {
       e = new EventSource(API + '/events'); e.addEventListener('change', onChange); e.addEventListener('hello', onChange); e.addEventListener('campaign', (m) => onCount(JSON.parse((m as MessageEvent<string>).data)))
+      e.addEventListener('draft', (m) => onDraft(JSON.parse((m as MessageEvent<string>).data)))
       e.addEventListener('error', () => { if (e.readyState === EventSource.CLOSED) { onChange(); timer = window.setTimeout(open, 5000) } })
     }
     open()

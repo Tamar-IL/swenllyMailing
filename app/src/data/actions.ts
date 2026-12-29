@@ -11,10 +11,12 @@ import type { Campaign, Db } from './types'
 
 /** `content` is what the owner approved, frozen at that moment. `try` sends it to the owner only. */
 export type CampaignAction =
-  | { do: 'plan'; id: string; title: string; audience: string; at: string; content: Block[] }
-  | { do: 'send'; id: string; title: string; audience: string; content: Block[] }
-  | { do: 'content'; id: string; title: string; content: Block[] }
-  | { do: 'unplan' | 'discard'; id: string }
+  | { do: 'plan'; id: string; title: string; audience: string; at: string; content: Block[]; /** The save that was on the screen. The server refuses when the draft has moved on since. */ rev?: number }
+  | { do: 'send'; id: string; title: string; audience: string; content: Block[]; rev?: number }
+  | { do: 'content'; id: string; title: string; content: Block[]; rev?: number }
+  | { do: 'unplan' | 'discard' | 'restoreDraft' | 'purgeDraft'; id: string }
+  | { /** The writer asks whoever may send to look and send. */ do: 'handDraft'; id: string; audience: string; note: string }
+  | { do: 'returnDraft'; id: string; note: string }
   | { do: 'archive'; id: string; on: boolean }
   | { do: 'try'; content: Block[] }
 export type Action =
@@ -79,7 +81,10 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'send': { const bad = ops.sendError(db, a.audience, a.content); return bad ? { error: bad } : moved(db, ops.beginSend(db, a.id, a.audience, a.content)) }
     case 'content': { const bad = ops.contentError(a.content); return bad ? { error: bad } : moved(db, ops.updateContent(db, a.id, a.content)) }
     case 'unplan': return moved(db, ops.unschedule(db, a.id))
-    case 'discard': return ops.removeCampaign(db, a.id)
+    case 'discard': { const c = db.campaigns.find((x) => x.id === a.id), next = ops.removeCampaign(db, a.id); return c?.stored && next !== db ? bin(next, { kind: 'draft', id: a.id, title: c.title }) : next }
+    case 'handDraft': case 'returnDraft': return moved(db, ops.hand(db, a.id, a.note, a.do === 'returnDraft', 'audience' in a ? a.audience : undefined))
+    case 'restoreDraft': return unbin(db, 'draft', a.id)
+    case 'purgeDraft': return purge(db, 'draft', a.id)
     case 'archive': return ops.archive(db, a.id, a.on)
     default: return db // imports are applied by importBatch; the rest happens on the server only
   }
@@ -98,6 +103,7 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'renameFile': { const f = db.files.find((x) => x.id === a.id); return f ? [{ ...a, title: f.title }] : [] }
     case 'restore': return [{ do: 'remove', ids: a.ids }]
     case 'deleteFile': return [{ do: 'restoreFile', id: a.id }]
+    case 'discard': return [{ do: 'restoreDraft', id: a.id }]
     case 'dismiss': return [{ do: 'recall', id: a.id }]
     case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }, ...db.campaigns.filter((x) => x.audience === a.id).flatMap(again)]
     case 'join': { const was = ops.joinOf(db, a.group); return was ? [{ ...a, set: Object.fromEntries(Object.keys(a.set).map((k) => [k, was[k as keyof Join]])) }] : [] }

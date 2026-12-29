@@ -13,7 +13,7 @@ import { BlockView } from './Blocks'
 import { pickFile } from './files'
 import { historyOpen, linkDialog, settings, testOpen } from './dialogs'
 import { GLYPH, isRich, labelFor, NAMES, readImage, type BlockType, type Doc } from './model'
-import { askBlock, blocks, deleteBlock, duplicateBlock, edit, editChosen, editing, emit, favoriteNow, finishEdit, insertBlock, isFavorite, moveBlock, panel, reverse, save, saveRich, sourceMode, toggleShelf, useWorkspace, ws } from './store'
+import { askBlock, blocks, keeper, deleteBlock, duplicateBlock, edit, editChosen, editing, emit, favoriteNow, finishEdit, insertBlock, isFavorite, moveBlock, panel, reverse, save, saveRich, sourceMode, toggleShelf, useWorkspace, ws } from './store'
 
 const $ = (s: string) => document.querySelector<HTMLElement>(s)
 
@@ -35,9 +35,9 @@ function positionTools() {
 }
 
 /** Says when this conversation's mail is already scheduled or sent, and leads to it. */
-function MailState({ doc, children }: { doc: Doc; children: React.ReactNode }) {
+function MailState({ doc, children, first }: { doc: Doc; children: React.ReactNode; /** Something about the saving matters more. */ first?: boolean }) {
   const c = useData().db.campaigns.find((x) => x.docId === doc.id)
-  if (REFERENCE || !c || c.status === 'draft' || !ws.storageOK) return children
+  if (REFERENCE || !c || c.status === 'draft' || !ws.storageOK || first) return children
   const text = c.status === 'scheduled' ? (hasEdits(c) ? 'השינויים לא נכנסו לדיוור המתוזמן' : `מתוזמן: ${when(c.at!, true)}`) : c.status === 'sent' ? `נשלח: ${when(c.at!)}` : 'בשליחה'
   return <button type="button" className="saveMark mailState" onClick={() => navigate('campaigns/' + c.id)}>{text}</button>
 }
@@ -136,13 +136,13 @@ export function Artifact({ hands }: { hands?: { head: React.ReactNode; tail: Rea
   const parts = flow ? list.length * 2 - 1 : list.length, shown = (i: number) => !job || job.progress >= i / parts * .94
   const typed = list.findIndex((b) => b.type === 'text' && !b.rich)
   const frame = (w: boolean) => () => { ws.phone = w; emit() }
-  const saveWords = s.storageOK ? <><Icon name="check" />כל השינויים נשמרו</> : 'לא נשמר · ניסיון נוסף'
+  const kept = keeper.mark?.(cur), saveWords = kept ? kept.text || <><Icon name="check" />כל השינויים נשמרו</> : s.storageOK ? <><Icon name="check" />כל השינויים נשמרו</> : 'לא נשמר · ניסיון נוסף'
   const zoom = (by: number) => () => { ws.zoom = by ? Math.max(65, Math.min(145, ws.zoom + by)) : 100; emit() }
   return (
     <div className={'art ' + (live ? 'designing' : '') + (job ? ' reveal' : '')}>
       <header>
         <div className="row">{hands ? hands.head : <IconButton icon="back" label="חזרה לשיחה" cls="mini" onClick={() => panel(0)} />}
-          <div className="caption8">{!hands && <b>{labelFor(cur.kind)}</b>}<MailState doc={cur}><button type="button" className={'saveMark ' + (s.storageOK ? '' : 'fail')} data-tip={s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit() }}>{s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>
+          <div className="caption8">{!hands && <b>{labelFor(cur.kind)}</b>}<MailState doc={cur} first={kept?.bad}><button type="button" className={'saveMark ' + ((kept ? !kept.bad : s.storageOK) ? '' : 'fail')} data-tip={kept ? kept.tip : s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit(); kept?.run() }}>{kept || s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>
         <div className="row act">
           {!flow && <><IconButton icon="pc" label="מחשב" cls={s.phone ? '' : 'active'} onClick={frame(false)} /><IconButton icon="phone" label="נייד" cls={s.phone ? 'active' : ''} onClick={frame(true)} /></>}
           <IconButton icon="star" label={isFavorite() ? 'עדכון המועדף' : 'שמירה במועדפים'} cls={isFavorite() ? 'favStar on' : 'favStar'} onClick={favoriteNow} />

@@ -7,6 +7,7 @@ import type { Answer } from '../data/ask'
 import { Records } from '../ui/records'
 import { askSubject } from '../data/files'
 import { connected } from '../data/api'
+import { when } from '../data/calendar'
 import { contentError } from '../data/campaign'
 import { liveContent, withPictures } from '../data/content'
 import { send, useData } from '../data/db'
@@ -94,6 +95,13 @@ export function historyOpen() {
   if (ws.job) return toast('הטיוטה עדיין בהכנה')
   checkpoint(); ws.ed = null; save(); emit()
   openDialog({ title: 'היסטוריית גרסאות', cls: 'timeline', body: <History /> })
+}
+
+/** Two people wrote in one draft. Both see both, one goes on, and the other stays among the versions. */
+export function conflict(o: { who: string; self: boolean; at: string; mine: Block[]; theirs: Block[]; pick: (mine: boolean) => void }) {
+  const Side = ({ title, note, list, cls, keep }: { title: string; note: string; list: Block[]; cls: string; keep: boolean }) => <section aria-label={title}><div className="sideTop"><b>{title}</b><small>{note}</small></div><article inert className="mail">{list.map((b, i) => <BlockView key={i} b={b} n={-1} kind={undefined} />)}</article><Button cls={cls} onClick={() => o.pick(keep)}>{keep ? 'להמשיך עם שלי' : 'להמשיך עם האחרת'}</Button></section>
+  openDialog({ title: 'יש שתי גרסאות לטיוטה', cls: 'clash', body: <><p>{o.self ? 'הטיוטה נערכה גם במקום אחר.' : `הטיוטה נערכה באותו זמן אצלך ואצל ${o.who}.`} בוחרים עם מה ממשיכים, והגרסה השנייה תישמר בהיסטוריית הגרסאות.</p>
+    <div className="sides"><Side title="הגרסה שלך" note="עוד לא נשמרה" list={o.mine} cls="dark" keep /><Side title={o.self ? 'הגרסה האחרת' : `הגרסה של ${o.who}`} note={when(o.at, true)} list={o.theirs} cls="line" keep={false} /></div></> })
 }
 
 /* Test send. Only addresses already verified on the account are offered. */

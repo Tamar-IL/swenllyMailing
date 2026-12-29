@@ -6,8 +6,10 @@ import { connected } from '../data/api'
 import { db, me, resetDemo } from '../data/db'
 import { hebrewDate, when, whenHebrew } from '../data/calendar'
 import { useDates } from '../data/dates'
+import { again, missing } from '../data/drafts'
 import type { Made } from '../data/types'
-import { Button, closeDialog, confirmDialog, IconButton, StateMessage, toast } from '../ui'
+import type { Doc } from '../workspace/model'
+import { Button, closeDialog, confirmDialog, IconButton, SkeletonRows, StateMessage, toast } from '../ui'
 import { dialogOpen, popOpen } from '../ui/overlay'
 import { shell, type SPLIT } from '../workspace/store'
 
@@ -57,6 +59,8 @@ export function When({ at, time }: { at: string; time?: boolean }) {
   return <time className="when" dateTime={at}>{style === 'hebrew' ? whenHebrew(at, time) : when(at, time)}{style === 'both' && <small>{hebrewDate(new Date(at))}</small>}</time>
 }
 /** Who added this, and who changed it last. Says nothing when nobody is known, as for people who joined by mail. */
+/** A draft that is on its way from the server, or did not arrive. */
+export function Arriving({ doc }: { doc: Doc }) { const why = missing(doc); return why ? <StateMessage icon="alert" title="הטיוטה לא נפתחה" action={<Button cls="line" onClick={() => again(doc)}>ניסיון נוסף</Button>}>{why}</StateMessage> : <SkeletonRows rows={6} /> }
 export function MadeBy({ of }: { of: Made }) {
   const names = db().names ?? {}, by = of.by && names[of.by], last = of.edited, who = last?.by && names[last.by]
   if (!by && !last) return null

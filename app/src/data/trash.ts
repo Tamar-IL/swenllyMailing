@@ -5,7 +5,7 @@ import type { OwnField } from './table'
 
 export const KEEP_DAYS = 30
 export const keepsFrom = (now = new Date()) => new Date(now.getTime() - KEEP_DAYS * 864e5)
-export type Trashed = { kind: 'group' | 'file' | 'held' | 'field'; id: string; title: string; at: string; by?: string; /** Members of a group, or bytes of a file. */ size?: number
+export type Trashed = { kind: 'group' | 'file' | 'held' | 'field' | 'draft'; id: string; title: string; at: string; by?: string; /** Members of a group, or bytes of a file. */ size?: number
   /** What to put back at once on this screen. Never sent anywhere. */ was?: { group?: Group; members?: string[]; file?: SharedFile; held?: Held; field?: OwnField } }
 /** Whole days until it is gone for good. */
 export const daysLeft = (at: string, now = Date.now()) => Math.max(0, Math.ceil((Date.parse(at) + KEEP_DAYS * 864e5 - now) / 864e5))
@@ -24,6 +24,7 @@ export function unbin(db: Db, kind: Trashed['kind'], id: string): Db {
   if (was?.group) { const g = { ...was.group, name: freeName(was.group.name, db.groups.map((x) => x.name)) }, in_ = new Set(was.members); return { ...next, groups: [...db.groups, g], subscribers: db.subscribers.map((s) => (in_.has(s.id) && !s.groups.includes(id) ? { ...s, groups: [...s.groups, id] } : s)) } }
   if (was?.file) return { ...next, files: [was.file, ...db.files] }
   if (was?.field) return { ...next, fields: [...(db.fields ?? []), { ...was.field, name: freeName(was.field.name, (db.fields ?? []).map((f) => f.name)) }] }
+  if (kind === 'draft') return next // the server knows what was in it, and the list is read again
   if (was?.held) return { ...next, held: [was.held, ...db.held] }
   return next
 }

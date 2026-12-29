@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { initBlocks, makeDoc, type Block, type Doc } from '../workspace/model'
 import { emit, save, ws } from '../workspace/store'
 import { api, connected } from './api'
+import { settled, turnOf } from './drafts'
+import { hosted } from './pictures'
 import { subjectIn, withExit } from './campaign'
 import { db } from './db'
 import type { Campaign } from './types'
@@ -42,27 +44,15 @@ export const copyToDraft = (c: Campaign, content = contentOf(c)): Doc => toDoc(`
 /** A mail that was written in another browser gets a conversation here, so it can be edited. */
 export const reopen = (c: Campaign, claim: (docId: number) => void): Doc => toDoc(c.title, `עריכת הדיוור ״${c.title}״`, 'הבאתי את הדיוור לכאן. אפשר להמשיך לערוך אותו.', contentOf(c), claim)
 
-const DATA = /data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+/gi
-const heavy = (list: Block[]) => list.some((b) => b.src?.startsWith('data:') || (b.type === 'html' && /data:image\//i.test(b.text)))
-/** Mail cannot carry pictures inside it, so with a server they are made lighter and stored there. The conversation then points to the stored picture too.
-    Without pictures `then` runs at once. */
-export function withPictures(content: Block[], c: Campaign | undefined, then: (content: Block[]) => void, failed: (why: string) => void) {
-  if (!connected || !heavy(content)) return then(content)
-  const done = new Map<string, Promise<string>>(), host = (src: string) => { let p = done.get(src); if (!p) done.set(src, p = lighter(src).then(api.picture)); return p }
-  const move = async (list: Block[]) => { for (const b of list) { if (b.src?.startsWith('data:')) b.src = await host(b.src); if (b.type === 'html') for (const src of new Set(b.text.match(DATA) ?? [])) { const to = await host(src); b.text = b.text.split(src).join(to) } } }
-  const copy = structuredClone(content), doc = c && docOf(c)
-  void move(copy).then(async () => { if (doc?.blocks) { await move(doc.blocks); save(); emit() } }).then(() => then(copy), (e: Error) => failed(e.message || 'התמונה לא הועלתה. אפשר לנסות שוב'))
-}
-const WIDTH = 1200
-async function lighter(src: string): Promise<Blob> {
-  const img = new Image(); img.src = src; await img.decode()
-  const k = Math.min(1, WIDTH / img.naturalWidth), box = document.createElement('canvas'), pen = box.getContext('2d')!
-  box.width = Math.max(1, Math.round(img.naturalWidth * k)); box.height = Math.max(1, Math.round(img.naturalHeight * k))
-  pen.drawImage(img, 0, 0, box.width, box.height)
-  const data = pen.getImageData(0, 0, box.width, box.height).data
-  let clear = false
-  for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 250
-  const blob = await new Promise<Blob | null>((ok) => box.toBlob(ok, clear ? 'image/png' : 'image/jpeg', .84))
-  if (!blob || blob.size > 2_000_000) throw new Error('התמונה כבדה מדי. אפשר לבחור תמונה קטנה יותר')
-  return blob
+/** Before a mail is approved: with a server its pictures are stored there and the draft is saved, so what goes out is what everyone sees. `then` gets the content and the save it belongs to.
+    Without a server, or with nothing to wait for, `then` runs at once. */
+export function withPictures(content: Block[], c: Campaign | undefined, then: (content: Block[], rev?: number) => void, failed: (why: string) => void) {
+  if (!connected) return then(content)
+  const doc = c && docOf(c), turn = turnOf(doc), oops = (e: Error) => failed(e.message || 'התמונה לא הועלתה. אפשר לנסות שוב')
+  if (!doc) { const copy = structuredClone(content); return void hosted(copy).then(() => then(copy), oops) }
+  void settled(doc).then(async (bad) => {
+    if (bad) return failed(bad)
+    if (turnOf(doc) !== turn) return failed('הטיוטה השתנתה בינתיים. כדאי לעבור עליה שוב')
+    const copy = liveContent(c); await hosted(copy); then(copy, doc.rev)
+  }).catch(oops)
 }

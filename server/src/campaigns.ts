@@ -11,6 +11,7 @@ import type { Database, Q, Row } from './db.ts'
 import { attach, Busy, doubt, enqueue, Refused, toOwner, Unready, Unsure, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
 import { attachedIn, bytesOf, filesIn, needFiles } from './files.ts'
+import { discard, handDraft, purgeDraft, restoreDraft, returnDraft } from './drafts.ts'
 import { made, Problem, studio, type Day } from './studio.ts'
 
 const iso = (d: Date) => d.toISOString()
@@ -18,23 +19,27 @@ const iso = (d: Date) => d.toISOString()
 /* The owner's content. Only known fields with sane values are stored. */
 const KINDS: BlockType[] = ['subject', 'cover', 'heading', 'text', 'cta', 'button', 'file', 'picture', 'rule', 'gap', 'footer', 'html']
 const NUMBERS = { slot: [0, 1000], size: [8, 80], pad: [0, 200], radius: [0, 100], width: [10, 100], height: [0, 400] } as const
-export function blocksOf(raw: unknown, name: string): Block[] {
-  const bad = (why = 'תוכן הדיוור לא תקין') => { throw new Problem(why, 400) }
+const PARTS: BlockType[] = [...KINDS, 'field', 'submit', 'trigger', 'send', 'pause', 'tag', 'notify', 'end'], bad = (why = 'תוכן הדיוור לא תקין'): never => { throw new Problem(why, 400) }
+/** `loose` is for a draft: a colour or a size that makes no sense is left out, so one odd value never keeps a draft from being saved. Words and pictures are never left out. */
+export function cleanBlocks(raw: unknown, loose = false): Block[] {
   if (!Array.isArray(raw) || raw.length > 200) return bad()
+  const odd = () => (loose ? undefined : bad())
   const list = raw.map((r): Block => {
-    if (!r || typeof r !== 'object' || !KINDS.includes(r.type)) return bad()
+    if (!r || typeof r !== 'object' || !(loose ? PARTS : KINDS).includes(r.type)) return bad()
     const word = (k: string, max: number) => { const v = r[k]; if (v == null) return; if (typeof v !== 'string') return bad(); if (v.length > max) return bad('הדיוור ארוך מדי'); return v.replace(/\u0000/g, '') }
-    const src = word('src', 5_000_000), b: Record<string, unknown> = { type: r.type, text: word('text', r.type === 'html' ? 100_000 : r.type === 'subject' ? 250 : 20_000) ?? '', caption: word('caption', 200), file: word('file', 60), rich: word('rich', 100_000), plain: word('plain', 20_000), url: word('url', 2000), fromType: KINDS.includes(r.fromType) ? r.fromType : undefined }
+    const src = word('src', 5_000_000), b: Record<string, unknown> = { type: r.type, text: word('text', r.type === 'html' ? 100_000 : r.type === 'subject' ? 250 : 20_000) ?? '', caption: word('caption', 200), file: word('file', 60), rich: word('rich', 100_000), plain: word('plain', 20_000), url: word('url', 2000), fromType: KINDS.includes(r.fromType) ? r.fromType : undefined, ...(loose ? { placeholder: word('placeholder', 500), fieldType: ['text', 'email', 'tel', 'number', 'date'].includes(r.fieldType) ? r.fieldType : undefined, required: r.required === true ? true : undefined } : {}) }
     if (src) { if (!/^\/media\/[\w-]{10,60}$/.test(src)) return bad('התמונה לא הועלתה. אפשר לנסות שוב'); b.src = src }
     for (const k of ['photo', 'bold'] as const) if (typeof r[k] === 'boolean') b[k] = r[k]
-    for (const k of ['fg', 'bg'] as const) if (r[k] != null) { if (!/^#[0-9a-f]{6}$/i.test(r[k])) return bad(); b[k] = r[k] }
+    for (const k of ['fg', 'bg'] as const) if (r[k] != null) { if (typeof r[k] === 'string' && /^#[0-9a-f]{6}$/i.test(r[k])) b[k] = r[k]; else odd() }
     if (r.type === 'file' && r.ask === true) b.ask = true
-    if (r.align != null) { if (!['left', 'center', 'right'].includes(r.align)) return bad(); b.align = r.align }
-    for (const [k, [min, max]] of Object.entries(NUMBERS)) if (r[k] != null) { if (typeof r[k] !== 'number' || !Number.isFinite(r[k])) return bad(); b[k] = Math.max(min, Math.min(max, r[k])) }
+    if (r.align != null) { if (['left', 'center', 'right'].includes(r.align)) b.align = r.align; else odd() }
+    for (const [k, [min, max]] of Object.entries(NUMBERS)) if (r[k] != null) { if (typeof r[k] === 'number' && Number.isFinite(r[k])) b[k] = Math.max(min, Math.min(max, r[k])); else odd() }
     return Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) as Block
   })
-  if (JSON.stringify(list).length > 200_000) return bad('הדיוור ארוך מדי')
-  const why = contentError(list)
+  return JSON.stringify(list).length > 200_000 ? bad('הדיוור ארוך מדי') : list
+}
+export function blocksOf(raw: unknown, name: string): Block[] {
+  const list = cleanBlocks(raw), why = contentError(list)
   if (why) throw new Problem(why)
   const all = withExit(list, name)
   // Gmail cuts a mail at 102 KB, and the way out is at the end.
@@ -42,9 +47,9 @@ export function blocksOf(raw: unknown, name: string): Block[] {
   return all
 }
 
-const line = (v: unknown, max: number) => { if (typeof v !== 'string' || v.length > max) throw new Problem('ערך לא תקין', 400); return v.replace(/[\u0000\r\n]+/g, ' ').trim() }
-const key = (v: unknown) => { const s = line(v, 80); if (!/^[\w-]+$/.test(s)) throw new Problem('מזהה לא תקין', 400); return s }
-const GONE = 'מצב הדיוור השתנה, והפעולה לא בוצעה'
+export const line = (v: unknown, max: number) => { if (typeof v !== 'string' || v.length > max) throw new Problem('ערך לא תקין', 400); return v.replace(/[\u0000\r\n]+/g, ' ').trim() }
+export const key = (v: unknown) => { const s = line(v, 80); if (!/^[\w-]+$/.test(s)) throw new Problem('מזהה לא תקין', 400); return s }
+export const GONE = 'מצב הדיוור השתנה, והפעולה לא בוצעה'
 /** The people of an audience who may get mail right now. A deleted group has none; it never widens to everyone. */
 const PEOPLE = "from subscribers s where s.status = 'active' and ($1 = 'all' or exists (select 1 from memberships m join groups g on g.tenant_id = m.tenant_id and g.id = m.group_id where m.tenant_id = s.tenant_id and m.subscriber_id = s.id and m.group_id = $1 and g.deleted_at is null))"
 async function audienceOf(q: Q, raw: unknown) {
@@ -54,20 +59,26 @@ async function audienceOf(q: Q, raw: unknown) {
   return a
 }
 
-const STEPS = ['plan', 'send', 'content', 'unplan', 'discard', 'archive', 'try']
+const STEPS = ['plan', 'send', 'content', 'unplan', 'discard', 'restoreDraft', 'purgeDraft', 'handDraft', 'returnDraft', 'archive', 'try']
 export const isStep = (a: Action): a is CampaignAction => STEPS.includes(a.do)
 
 const OPEN = 100
+/** The draft was saved by someone else after the sender looked at it, so what they approved is not what is written now. */
+const MOVED = 'הטיוטה השתנתה בינתיים. כדאי לעבור עליה שוב לפני השליחה'
+async function seen(q: Q, id: string, rev: unknown) {
+  const [c] = await q('select rev from campaigns where id = $1 for update', [id])
+  if (c && typeof rev === 'number' && rev !== c.rev) throw new Problem(MOVED, 409)
+}
 /** Stores the approved mail. A mail that already started can never be written again. */
-async function store(q: Q, d: Day, a: { id: string; title: string; content: Block[] }, audience: string, status: 'draft' | 'scheduled', at: Date | null) {
+async function store(q: Q, d: Day, a: { id: string; title: string; content: Block[]; rev?: number }, audience: string, status: 'draft' | 'scheduled', at: Date | null) {
   const s = await studio(q, d.tenant, d.domain), content = blocksOf(a.content, s.name)
-  await needFiles(q, d.tenant, content)
+  await needFiles(q, d.tenant, content); await seen(q, key(a.id), a.rev)
   const ok = await q(`insert into campaigns (tenant_id, id, title, status, audience, subject, content, at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    on conflict (tenant_id, id) do update set title = excluded.title, status = excluded.status, audience = excluded.audience, subject = excluded.subject, content = excluded.content, at = excluded.at, updated_at = excluded.updated_at, missed = null where campaigns.status in ('draft', 'scheduled') returning 1`,
+    on conflict (tenant_id, id) do update set title = excluded.title, status = excluded.status, audience = excluded.audience, subject = excluded.subject, content = excluded.content, at = excluded.at, updated_at = excluded.updated_at, missed = null, hand = null where campaigns.status in ('draft', 'scheduled') and campaigns.deleted_at is null and campaigns.kind is null returning 1`,
   [d.tenant, key(a.id), line(a.title, 300) || subjectIn(content), status, audience, subjectIn(content), JSON.stringify(content), at, d.now])
   if (!ok.length) throw new Problem(GONE, 409)
-  const [n] = await q("select count(*)::int as n from campaigns where status <> 'sent'")
-  if (n.n > OPEN) throw new Problem('יש יותר מדי דיוורים פתוחים. אפשר למחוק טיוטות או לבטל תזמונים')
+  const [n] = await q("select count(*)::int as n from campaigns where status in ('scheduled', 'sending')")
+  if (n.n > OPEN) throw new Problem('יש יותר מדי דיוורים מתוזמנים. אפשר לבטל חלק מהם')
 }
 /** Starts a send: the content is closed and the recipients are written down, in one step. Returns false when the time or the audience does not allow it. */
 async function begin(q: Q, d: Day, id: string): Promise<boolean> {
@@ -101,12 +112,16 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
     }
     case 'content': {
       const content = blocksOf(a.content, (await studio(q, d.tenant, d.domain)).name)
-      await needFiles(q, d.tenant, content)
+      await needFiles(q, d.tenant, content); await seen(q, key(a.id), a.rev)
       need(await q("update campaigns set content = $2, subject = $3, title = $4, updated_at = $5 where id = $1 and status = 'scheduled' returning 1", [key(a.id), JSON.stringify(content), subjectIn(content), line(a.title, 300) || subjectIn(content), d.now]))
       return { id: a.id }
     }
     case 'unplan': need(await q("update campaigns set status = 'draft', at = null, updated_at = $2 where id = $1 and status = 'scheduled' returning 1", [key(a.id), d.now])); return { id: a.id }
-    case 'discard': await q("delete from campaigns where id = $1 and status = 'draft'", [key(a.id)]); return { id: a.id }
+    case 'discard': return discard(q, d, a.id)
+    case 'restoreDraft': return restoreDraft(q, d, a.id)
+    case 'purgeDraft': return purgeDraft(q, a.id)
+    case 'handDraft': return handDraft(q, d, a)
+    case 'returnDraft': return returnDraft(q, d, a)
     case 'archive': await q("update campaigns set archived = $2 where id = $1 and status = 'sent'", [key(a.id), a.on === true]); return { id: a.id, on: a.on }
     case 'try': {
       const [n] = await q("select count(*)::int as n from audit where action in ('test', 'try') and at > $1", [new Date(d.now.getTime() - 36e5)]), closed = slotError(d.now, d.now)
@@ -124,11 +139,11 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
 export const loseGroup = (q: Q, group: string, now: Date) => q("update campaigns set status = 'draft', at = null, audience = '', updated_at = $2 where audience = $1 and status in ('draft', 'scheduled')", [group, now])
 
 /** Campaigns for the screen. Content comes along only while it can still change; the rest is read when it is opened. */
-export async function campaigns(q: Q, groups: Set<string>): Promise<(Campaign & { subject: string })[]> {
-  const rows = await q("select id, title, status, archived, audience, audience_name, subject, at, missed, updated_at, created_by, edited_by, edited_at, results, case when status in ('draft', 'scheduled') then content end as content from campaigns order by updated_at desc limit 2000")
+export async function campaigns(q: Q, groups: Set<string>, pieces = false): Promise<(Campaign & { subject: string })[]> {
+  const rows = await q("select kind, rev, hand, case when status = 'scheduled' then doc end as doc, id, title, status, archived, audience, audience_name, subject, at, missed, updated_at, created_by, edited_by, edited_at, results, case status when 'draft' then coalesce(doc, content) when 'scheduled' then content end as content from campaigns where deleted_at is null and (kind is not null) = $1 order by updated_at desc limit 2000", [pieces])
   return rows.map((c) => {
     const lost = c.audience !== 'all' && !groups.has(c.audience), past = c.status === 'sent' || c.status === 'sending'
-    return { id: c.id, title: c.title, status: c.status, stored: true, subject: c.subject, audience: lost && !past ? '' : c.audience, updated: iso(c.updated_at), ...made(c), ...(lost && past && c.audience_name ? { audienceName: c.audience_name } : {}), ...(c.archived ? { archived: true } : {}), ...(c.at ? { at: iso(c.at) } : {}), ...(c.missed ? { missed: iso(c.missed) } : {}), ...(c.content ? { content: c.content } : {}), ...(c.results ? { results: c.results } : {}) }
+    return { id: c.id, title: c.title, status: c.status, stored: true, rev: c.rev, ...(c.kind ? { kind: c.kind } : {}), ...(c.hand ? { hand: c.hand } : {}), ...(c.doc ? { doc: c.doc } : {}), subject: c.subject, audience: lost && !past ? '' : c.audience, updated: iso(c.updated_at), ...made(c), ...(lost && past && c.audience_name ? { audienceName: c.audience_name } : {}), ...(c.archived ? { archived: true } : {}), ...(c.at ? { at: iso(c.at) } : {}), ...(c.missed ? { missed: iso(c.missed) } : {}), ...(c.content ? { content: c.content } : {}), ...(c.results ? { results: c.results } : {}) }
   })
 }
 export const contentIn = async (q: Q, id: string) => (await q('select content from campaigns where id = $1', [id]))[0]?.content as Block[] | undefined

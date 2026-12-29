@@ -145,7 +145,7 @@ describe('found in review', () => {
     await sendSome(k.db, site, k.provider, () => later(WED, 2)); assert.equal(k.sent.length, 26); assert.ok(k.sent.some((m) => m.to === 'theirs@post.example')); await work(later(WED, 2)); assert.equal(k.sent.length, 181)
   })
   it('the number of open campaigns and the weight of a mail are limited', async () => {
-    await people(1); await k.db.system((q) => q("insert into campaigns (tenant_id, id, title, status, audience, subject, content, updated_at) select $1, 'x' || i, '', 'draft', 'all', '', '[]', now() from generate_series(1, 100) i", [k.tenant]))
+    await people(1); await k.db.system((q) => q("insert into campaigns (tenant_id, id, title, status, audience, subject, content, updated_at, at) select $1, 'x' || i, '', 'scheduled', 'all', '', '[]', now(), now() + interval '30 days' from generate_series(1, 100) i", [k.tenant]))
     await assert.rejects(act(plan(later(WED, 60))), /יותר מדי/); await assert.rejects(act(send({ content: [...MAIL, { type: 'html', text: '<p>א</p>'.repeat(11_000) }] })), /ארוך מדי/)
   })
   it('content cannot push the way out far away', () => {
@@ -191,7 +191,7 @@ describe('the owner', () => {
     await people(1); await act(plan(later(WED, 60))); await act({ do: 'content', id: 'c1', title: 'חדש', content: [{ type: 'subject', text: 'עדכון' }, MAIL[1]] })
     assert.deepEqual([(await camp()).title, (await camp()).subject], ['חדש', 'עדכון']); await act({ do: 'unplan', id: 'c1' }); assert.equal((await camp()).status, 'draft'); await assert.rejects(act({ do: 'unplan', id: 'c1' }))
     await act(send()); for (const a of [plan(later(WED, 60)), { do: 'unplan', id: 'c1' }, { do: 'content', id: 'c1', title: '', content: MAIL }] as Action[]) await assert.rejects(act(a), /מצב הדיוור השתנה/)
-    await act({ do: 'discard', id: 'c1' }); assert.equal((await camp()).status, 'sending'); await work(); await act({ do: 'archive', id: 'c1', on: true }); assert.equal((await camp()).archived, true)
+    await assert.rejects(act({ do: 'discard', id: 'c1' }), /מצב הדיוור השתנה/); assert.equal((await camp()).status, 'sending'); await work(); await act({ do: 'archive', id: 'c1', on: true }); assert.equal((await camp()).archived, true)
     const log = await rows("select action, detail from audit where action in ('plan', 'send', 'content')"); assert.ok(log.length === 3 && !JSON.stringify(log).includes('יש סדנה'))
   })
   it('a deleted group never widens to everyone', async () => {

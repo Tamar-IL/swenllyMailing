@@ -1,6 +1,7 @@
 /** Domain rules as pure functions: (db, input) => new db. The safety rules of PRD section 9 live here and in import.ts. */
 import { bin, keepsFrom } from './trash'
 import type { Block } from '../workspace/model'
+import { NOTE_MAX } from './draft'
 import { clean, addressError, suggestion } from './email'
 import { instant, slotError, wall } from './calendar'
 import { FORGOTTEN } from './forgotten'
@@ -108,16 +109,19 @@ export const canPlan = (c?: Campaign) => c?.status === 'draft' || c?.status === 
 /** The reason this mail cannot go out at `at`, or nothing when it can. */
 export const sendError = (db: Db, audience: string, content: Block[], at = new Date(), now = new Date()) => (!audience ? 'יש לבחור קהל' : !recipients(db, audience).length ? 'אין נמענים בקהל הזה' : contentError(content) ?? slotError(at, now))
 /** Freezes the content the owner approved. Later edits stay in the draft until updateContent. */
-export const schedule = (db: Db, id: string, at: Date, audience: string, content: Block[], now = new Date()) => (sendError(db, audience, content, at, now) ? db : from(db, id, ['draft', 'scheduled'], (c) => ({ ...c, status: 'scheduled', at: at.toISOString(), audience, content: structuredClone(withExit(content, db.studio.name)), missed: undefined })))
+export const schedule = (db: Db, id: string, at: Date, audience: string, content: Block[], now = new Date()) => (sendError(db, audience, content, at, now) ? db : from(db, id, ['draft', 'scheduled'], (c) => ({ ...c, status: 'scheduled', at: at.toISOString(), audience, content: structuredClone(withExit(content, db.studio.name)), missed: undefined, hand: undefined })))
 export const updateContent = (db: Db, id: string, content: Block[]) => (contentError(content) ? db : from(db, id, ['scheduled'], (c) => ({ ...c, content: structuredClone(withExit(content, db.studio.name)) })))
 export const unschedule = (db: Db, id: string) => from(db, id, ['scheduled'], (c) => ({ ...c, status: 'draft', at: undefined, content: c.docId == null ? c.content : undefined, updated: iso() }))
 export const archive = (db: Db, id: string, archived: boolean) => mapCampaign(db, id, (c) => ({ ...c, archived }))
-export const removeCampaign = (db: Db, id: string): Db => ({ ...db, campaigns: db.campaigns.filter((c) => c.id !== id || c.status !== 'draft') })
+export const removeCampaign = (db: Db, id: string): Db => ({ ...db, campaigns: db.campaigns.filter((c) => c.id !== id || c.status !== 'draft'), ...(db.pieces ? { pieces: db.pieces.filter((c) => c.id !== id) } : {}) })
+/** Passes a draft on to whoever may send it, or back to its writer. */
+
+export const hand = (db: Db, id: string, note: string, back: boolean, audience?: string) => from(db, id, ['draft'], (c) => { const { hand: _, ...rest } = c; return { ...rest, ...(audience ? { audience } : {}), hand: { at: iso(), ...(db.me ? { by: db.me.id } : {}), ...(note.trim() ? { note: note.trim().slice(0, NOTE_MAX) } : {}), ...(back ? { back: true as const } : {}) } } })
 /** Starts a send, fixing its content and its recipients. Refuses closed times and anything already sent. */
 export function beginSend(db: Db, id: string, audience: string, content: Block[], now = new Date()): Db {
   if (sendError(db, audience, content, now, now)) return db
   const to = recipients(db, audience).map((s) => s.id)
-  return from(db, id, ['draft', 'scheduled'], (c) => ({ ...c, audience, status: 'sending', at: now.toISOString(), missed: undefined, content: structuredClone(withExit(content, db.studio.name)), to, results: { sent: to.length, delivered: 0, bounced: 0, replies: 0, removed: 0, complaints: 0 } }))
+  return from(db, id, ['draft', 'scheduled'], (c) => ({ ...c, audience, status: 'sending', at: now.toISOString(), missed: undefined, hand: undefined, content: structuredClone(withExit(content, db.studio.name)), to, results: { sent: to.length, delivered: 0, bounced: 0, replies: 0, removed: 0, complaints: 0 } }))
 }
 /** A scheduled mail whose time has come. If it can no longer go out on time it returns to draft, and the owner decides. */
 export function runDue(db: Db, id: string, now = new Date()): Db {
@@ -143,11 +147,11 @@ export function syncDrafts(db: Db, docs: { id: number; kind?: string; title: str
   return !added.length && kept.length === db.campaigns.length && kept.every((c, i) => c === db.campaigns[i]) ? db : { ...db, campaigns: [...added, ...kept] }
 }
 
-/** Joins the server's list with the drafts of this browser. The server decides everything except which conversation a mail came from.
-    A mail this browser remembers as scheduled, but the server does not know, never left the draft. */
-export function mergeDrafts(there: Campaign[], here: Campaign[]): Campaign[] {
-  const mine = new Map(here.map((c) => [c.id, c.docId])), known = new Set(there.map((c) => c.id))
-  return [...here.filter((c) => !known.has(c.id) && !c.stored && c.docId != null).map((c): Campaign => ({ ...c, status: 'draft' })), ...there.map((c) => (mine.get(c.id) == null ? c : { ...c, docId: mine.get(c.id) }))]
+/** With a server: which conversation of this browser belongs to which mail, and the mails that were not stored yet. Nothing that is stored ever disappears here. */
+export function joinDocs(db: Db, docs: { id: number; key?: string; kind?: string; title: string; partial?: boolean }[], audience: (id: number) => string = () => 'all'): Db {
+  const by = new Map(docs.filter((d) => d.key).map((d) => [d.key!, d])), known = new Set([...db.campaigns, ...(db.pieces ?? [])].map((c) => c.id)), added = docs.filter((d) => !d.kind && d.key && !d.partial && !known.has(d.key)).map((d): Campaign => ({ id: d.key!, docId: d.id, title: d.title, status: 'draft', audience: audience(d.id), updated: iso() }))
+  const kept = db.campaigns.filter((c) => c.stored || by.has(c.id)).map((c) => { const d = by.get(c.id), title = d && !d.partial && canPlan(c) ? d.title : c.title; return c.docId === d?.id && c.title === title ? c : { ...c, docId: d?.id, title } })
+  return !added.length && kept.length === db.campaigns.length && kept.every((c, i) => c === db.campaigns[i]) ? db : { ...db, campaigns: [...added, ...kept] }
 }
 
 export * from './calendar'

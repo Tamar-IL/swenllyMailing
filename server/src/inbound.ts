@@ -167,5 +167,6 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   // Deleted thirty days ago: gone for good. The row stays, because its address may be printed somewhere.
   await q('update files set bytes = null, size = 0 where deleted_at < $1 and bytes is not null', [old(30)])
   await q('with gone as (update groups set purged_at = $2 where deleted_at < $1 and purged_at is null returning tenant_id, id) delete from memberships m using gone where m.tenant_id = gone.tenant_id and m.group_id = gone.id', [old(30), now])
+  await q("delete from campaigns where status = 'draft' and deleted_at < $1", [old(30)])
   await q('delete from sessions where expires_at < $1 or seen_at < $2', [now, old(1)]); await q('delete from invitations where expires_at < $1', [now]); await q('delete from browsers where at < $1', [old(400)]); await q('delete from login_codes where created_at < $1', [old(1)])
 })

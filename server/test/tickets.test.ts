@@ -76,10 +76,10 @@ describe('tickets', () => {
     await mail(); const [{ id }] = await list(); await post('/tickets', { do: 'answer', id, key: 'k', text: 'א' }); const to = `support+${id}@${DOMAIN}`
     await arrive(k.db, DOMAIN, Buffer.concat([Buffer.from('X-SES-Spam-Verdict: FAIL\r\n'), await letter({ to })]), [to], 'sp', clock, resolver); assert.deepEqual((await list()).map((t: any) => t.status), ['open'])
   })
-  it('a character the database cannot hold does not stop a mail, and attached files are named', async () => {
+  it('a character the database cannot hold does not stop a mail, and a program that was attached is named, not kept', async () => {
     await mail({ subject: 'א\u0000ב', text: 'ג\u0000ד' }); const [t] = await list(); assert.equal(t.subject, 'אב'); assert.equal((await talk(t.id))[0].text, 'גד')
-    const m = 'From: dan@post.example\r\nTo: ' + DESK + '\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: image/png; name=shot.png\r\nContent-Disposition: attachment; filename=shot.png\r\n\r\nxx\r\n--b--\r\n'
-    await arrive(k.db, DOMAIN, Buffer.from(m), [DESK], 'files', clock, resolver); const f = (await list()).find((x: any) => x.subject === 'x'); assert.match((await talk(f.id))[0].text, /^hello[\s\S]*לא נשמרו: shot\.png$/)
+    const m = 'From: dan@post.example\r\nTo: ' + DESK + '\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: image/png; name=shot.exe\r\nContent-Disposition: attachment; filename=shot.exe\r\n\r\nxx\r\n--b--\r\n'
+    await arrive(k.db, DOMAIN, Buffer.from(m), [DESK], 'files', clock, resolver); const f = (await list()).find((x: any) => x.subject === 'x'); assert.match((await talk(f.id))[0].text, /^hello[\s\S]*לא נשמרו: shot\.exe$/)
   })
   it('an answer that was refused or came back opens the ticket again', async () => {
     await mail(); const [{ id }] = await list(), end = async () => [(await list())[0].status, (await talk(id)).at(-1).mail]
@@ -89,5 +89,47 @@ describe('tickets', () => {
   })
   it('a founder without a second step is not let in', async () => {
     await k.db.system((q) => q("update members set role = 'viewer'")); await k.db.system((q) => q('update users set totp_on = null')); assert.equal((await get('/tickets')).status, 403)
+  })
+})
+describe('files in tickets', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a00ff80', 'hex')
+  const up = (name: string, bytes: Buffer, cookie = admin) => fetch(`${url}/ticket-files?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie }, body: new Uint8Array(bytes) }), id = async (name = 'צילום.png', cookie = admin) => (await json(await up(name, PNG, cookie))).id as string
+  const withFile = (o: { from?: string; name?: string; head?: string } = {}) => Buffer.from(`${o.head ?? ''}From: ${o.from ?? 'dan@post.example'}\r\nTo: ${DESK}\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${o.name ?? 'shot.png'}"\r\n\r\n${PNG.toString('base64')}\r\n--b--\r\n`)
+  it('a file from inside the app arrives whole, once, and only the founder opens it', async () => {
+    await join(k, 'two@studio.example', 'admin'); const two = await signedIn(k, 'two@studio.example'), f = await id('צילום.png', two), m = { id: 's1', text: 'ראו', files: [f] }
+    assert.equal((await get('/ticket-files?id=' + f)).status, 404, 'not sent yet'); assert.equal((await post('/support', m, two)).status, 200); assert.equal((await post('/support', m, two)).status, 200, 'a second try')
+    const [t] = await list(), [l] = await talk(t.id); assert.deepEqual(l.files, [{ id: f, name: 'צילום.png', size: PNG.length }])
+    const r = await get('/ticket-files?id=' + f); assert.deepEqual([r.headers.get('content-type'), r.headers.get('x-content-type-options')], ['image/png', 'nosniff']); assert.ok(Buffer.from(await r.arrayBuffer()).equals(PNG)); assert.equal((await get('/ticket-files?id=' + f, two)).status, 404)
+    await assert.rejects(k.db.tenant(k.tenant, (q) => q('select * from ticket_files')), /permission denied/)
+  })
+  it('nobody can send a file of someone else, one that was sent before, or one that is not there', async () => {
+    await join(k, 'two@studio.example', 'admin'); const two = await signedIn(k, 'two@studio.example'), f = await id()
+    assert.equal((await post('/support', { id: 's1', text: 'א', files: [f] }, two)).status, 400); assert.equal((await list()).length, 0, 'and no half message stays'); assert.equal((await post('/support', { id: 's2', text: 'א', files: [f] })).status, 200)
+    for (const files of [[f], ['f' + '0'.repeat(32)], ['../x'], Array(6).fill(0).map((_, i) => 'f' + String(i).repeat(32))]) assert.equal((await post('/support', { id: 's3', text: 'א', files })).status, 400)
+  })
+  it('refuses a program, an empty file, a huge one, a stranger and too many', async () => {
+    assert.ok((await up('a.exe', PNG)).status >= 400); assert.ok((await up('a.html', PNG)).status >= 400); assert.ok((await up('a.png', Buffer.alloc(0))).status >= 400); assert.equal((await up('a.png', Buffer.alloc(10_000_001))).status, 413); assert.equal((await up('a.png', PNG, '')).status, 401)
+    for (let i = 0; i < 30; i++) assert.equal((await up('a.png', PNG)).status, 200); assert.equal((await up('a.png', PNG)).status, 429)
+  })
+  it('a page never opens as a page', async () => { const f = await id('a.pdf'); await post('/support', { id: 's1', text: 'א', files: [f] }); const r = await get('/ticket-files?id=' + f); assert.equal(r.headers.get('content-type'), 'application/octet-stream'); assert.match(r.headers.get('content-disposition')!, /^attachment/); assert.match(r.headers.get('content-security-policy')!, /sandbox/) })
+  it('a file that came by mail is kept; with suspected spam it is only named', async () => {
+    await arrive(k.db, DOMAIN, withFile(), [DESK], 'f1', clock, resolver); await arrive(k.db, DOMAIN, withFile({ head: 'X-SES-Spam-Verdict: FAIL\r\n' }), [DESK], 'f2', clock, resolver)
+    const all = await list(), of = async (s: string) => (await talk(all.find((t: any) => t.status === s).id))[0], good = await of('open'), bad = await of('spam'); assert.equal(good.text, 'hello'); assert.equal(good.files[0].name, 'shot.png'); assert.ok(Buffer.from(await (await get('/ticket-files?id=' + good.files[0].id)).arrayBuffer()).equals(PNG)); assert.equal(bad.files, undefined); assert.match(bad.text, /shot\.png/)
+  })
+  it('strangers have room of their own', async () => {
+    await k.db.system((q) => q("insert into ticket_files (id, name, size, bytes, stranger, at) values ('big', 'x', $1, 'x', true, now())", [2 ** 28])); await arrive(k.db, DOMAIN, withFile(), [DESK], 'f1', clock, resolver); const [t] = await list(); assert.match((await talk(t.id))[0].text, /לא נשמרו: shot\.png/); assert.equal((await up('a.png', PNG)).status, 200)
+  })
+  it('one bad day does not take the room of the next', async () => {
+    await k.db.system((q) => q("insert into ticket_files (id, name, size, bytes, stranger, at) values ('big', 'x', $1, 'x', true, $2)", [50 * 2 ** 20, clock])); const last = async (key: string) => { await arrive(k.db, DOMAIN, withFile(), [DESK], key, clock, resolver); return (await k.db.system((q) => q('select count(*)::int as n from ticket_files where stranger')))[0].n }
+    assert.equal(await last('f1'), 1); clock = new Date(clock.getTime() + 25 * 36e5); assert.equal(await last('f2'), 2)
+  })
+  it('an answer carries its files, and one that cannot travel by mail is refused', async () => {
+    await mail(); const [t] = await list(), f = await id('מדריך.pdf'), a = { do: 'answer', id: t.id, key: 'k1', text: 'מצורף', files: [f] }; assert.equal((await post('/tickets', a)).status, 200); assert.equal((await post('/tickets', a)).status, 200); await send()
+    assert.equal(k.sent.length, 1); assert.deepEqual(k.sent[0].attachments, [{ name: 'מדריך.pdf', content: PNG.toString('base64') }]); assert.equal((await talk(t.id))[1].files[0].name, 'מדריך.pdf')
+    assert.equal((await post('/tickets', { ...a, key: 'k2', files: [await id('a.mp4')] })).status, 400); assert.equal((await post('/tickets', { ...a, key: 'k3' })).status, 400, 'the same file twice')
+  })
+  it('an unsent file goes after a day, and files of a closed ticket later: a stranger’s after a week, a customer’s after ninety days', async () => {
+    await arrive(k.db, DOMAIN, withFile(), [DESK], 'f1', clock, resolver); await id(); const [t] = await list(), left = async () => (await k.db.system((q) => q('select bytes is null as gone from ticket_files'))).map((r) => r.gone); await post('/tickets', { do: 'close', id: t.id })
+    await tidy(k.db, new Date(clock.getTime() + 2 * 864e5)); assert.deepEqual(await left(), [false]); await k.db.system((q) => q('update ticket_files set stranger = false')); await tidy(k.db, new Date(clock.getTime() + 8 * 864e5)); assert.deepEqual(await left(), [false]); await k.db.system((q) => q('update ticket_files set stranger = true')); await tidy(k.db, new Date(clock.getTime() + 8 * 864e5)); assert.deepEqual(await left(), [true]); await k.db.system((q) => q("update ticket_files set stranger = false, bytes = 'x'")); await tidy(k.db, new Date(clock.getTime() + 91 * 864e5)); assert.deepEqual(await left(), [true]); admin = await signedIn(k); assert.equal((await talk(t.id))[0].files[0].gone, true)
   })
 })

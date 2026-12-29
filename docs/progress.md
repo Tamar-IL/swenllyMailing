@@ -48,7 +48,8 @@ Sentry: the project `laiby` is open, and test errors from the server and a scree
 Next: Google client ID in the server's settings; then group 3.
 
 **2026-12-29: Tickets.** Founder's decision: no support mail in their own mailbox. `SUPPORT_EMAIL` is gone, and `FOUNDER_EMAIL` is now required. Questions from the app and mail to `support@` wait on the screen "פניות לתמיכה", and are answered there.
-Open: attached files are not kept in a ticket; there is no notice outside Laiby that a ticket waits, only the number in the menu.
+Files and Loom links go both ways: from the app, by mail, and with an answer.
+Open: a Loom link may be blocked for the person who gets it on a filtered connection; there is no notice outside Laiby that a ticket waits, only the number in the menu.
 
 **2026-12-29: The third group of the standard.** Hebrew dates and festivals beside every date, a bell, erasing a person for good, axe checks on every screen, public accessibility and privacy statements (drafts), and the list of people as a table of the business's own: fields, conditions, columns, saved views, a file to take away.
 Checked: server tests on PGlite and PostgreSQL, browser QA (405), five end-to-end runs, the prototype comparison, two independent reviews with the findings fixed. Not checked: live accounts; screen readers by ear.

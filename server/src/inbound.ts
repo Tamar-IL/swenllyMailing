@@ -4,6 +4,7 @@ import { dkimVerify, dmarc } from 'mailauth'
 import PostalMime, { addressParser } from 'postal-mime'
 import { addressError, clean } from '../../app/src/data/email.ts'
 import { localPart, ownText, safeName, wantsOut } from '../../app/src/data/join.ts'
+import { cleanName } from '../../app/src/data/files.ts'
 import type { Database, Q } from './db.ts'
 import { credit } from './campaigns.ts'
 import { fileAt, partsOf, serveFile } from './files.ts'
@@ -19,7 +20,7 @@ export const REASONS = { sender: 'לא ניתן לאמת שהמייל נשלח �
 const LIMIT = { sender: 5, unverified: 200, tenant: 300, forward: 500 }
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex').slice(0, 40)
-type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; answers?: string; doubled: boolean; /** Names of what was attached. The files themselves are not read. */ files: string[] }
+type Letter = { from: string; name: string; subject: string; text: string; id: string; messageId?: string; to: string[]; cc: string[]; automatic: boolean; answer: boolean; answers?: string; doubled: boolean; /** What was attached, as it came. */ files: { name: string; bytes: Uint8Array }[]; /** How many more there were. */ more: number }
 const SINGLE = ['from', 'to', 'cc', 'subject', 'message-id', 'date', 'content-type']
 export async function read(mime: Buffer): Promise<Letter | undefined> {
   const m = await PostalMime.parse(mime), head = (k: string) => m.headers.filter((h) => h.key === k).map((h) => h.value.toLowerCase())
@@ -31,7 +32,7 @@ export async function read(mime: Buffer): Promise<Letter | undefined> {
   const bare = (s: string) => s.replace(/\u0000/g, ''), plain = bare(m.text ?? words(m.html ?? '')).slice(0, 50_000), list = (l: typeof m.to) => (l ?? []).slice(0, 200).flatMap((a) => ('address' in a && a.address ? [a.address] : ((a as { group?: { address?: string }[] }).group ?? []).map((x) => x.address ?? ''))).map((a) => a.toLowerCase())
   const auto = head('auto-submitted')[0], automatic = (!!auto && !auto.startsWith('no')) || head('precedence').some((v) => /bulk|junk|list|auto_reply/.test(v)) || head('x-autoreply').length > 0 || head('x-autorespond').length > 0 || head('list-id').length > 0 || head('content-type').some((v) => v.startsWith('multipart/report')) || /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounces?)([+._-].*)?@/.test(from)
   return { from, name: safeName(bare(m.from.name ?? '').slice(0, 200)), subject: bare(m.subject ?? '').slice(0, 500), text: plain, messageId: /^<[^<>\s]{3,250}>$/.test(m.messageId ?? '') ? m.messageId : undefined, id: 'u' + sha(m.messageId ? from + m.messageId : mime),
-    to: list(m.to), cc: list(m.cc), automatic, answers: /<[^<>\s]{3,250}>/.exec(m.inReplyTo ?? '')?.[0], answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1), files: m.attachments.slice(0, 20).map((a) => bare(a.filename ?? '').slice(0, 120) || 'קובץ ללא שם') }
+    to: list(m.to), cc: list(m.cc), automatic, answers: /<[^<>\s]{3,250}>/.exec(m.inReplyTo ?? '')?.[0], answer: head('in-reply-to').length > 0 || head('references').length > 0, doubled: SINGLE.some((k) => head(k).length > 1), files: m.attachments.slice(0, 20).map((a) => ({ name: cleanName(a.filename ?? '') || 'קובץ.' + (/^(?:image|video|application)\/(png|jpeg|gif|webp|pdf|mp4)$/.exec(a.mimeType)?.[1] ?? 'bin'), bytes: typeof a.content === 'string' ? Buffer.from(a.content) : new Uint8Array(a.content as ArrayBuffer) })), more: Math.max(0, m.attachments.length - 20) }
 }
 
 /** What a passing signature proves: who wrote it, when, which lines it covers, and a fingerprint nobody can change. */
@@ -157,6 +158,8 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("update inbound set body = null, name = '' where at < $1 and body is not null", [old(30)])
   await q("update inbound set outcome = 'expired' where at < $1 and outcome = 'held'", [old(30)])
   await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
+  await q('delete from ticket_files where line_id is null and at < $1', [old(1)])
+  await q("update ticket_files f set bytes = null from ticket_lines l join tickets t on t.id = l.ticket_id where f.line_id = l.id and f.bytes is not null and t.status = 'closed' and t.closed_at < case when f.stranger then $2::timestamptz else $1::timestamptz end", [old(90), old(7)])
   await q("delete from tickets where status = 'spam' and updated_at < $1", [old(30)])
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
   await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])

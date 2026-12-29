@@ -1,12 +1,15 @@
 /** Questions to the people who run Laiby, from the app and from support@. Only the founder sees them, and answers here; the answer leaves by mail. */
 import { useState } from 'react'
-import { connected } from '../data/api'
+import { api, connected } from '../data/api'
+import { idsOf, waitsFor, withVideo, type Box } from '../data/attach'
 import { me, newId } from '../data/db'
 import { changeTicket, drafts, readTalk, readTickets, useTickets } from '../data/desk'
+import { kindOf, sizeText } from '../data/files'
 import * as ops from '../data/ops'
-import { ANSWER_MAX, answerError, TABS, type Ticket, type TicketChange, type TicketLine, type TicketStatus } from '../data/tickets'
+import { ANSWER_MAX, answerError, isLoom, pieces, TABS, type Ticket, type TicketChange, type TicketFile, type TicketLine, type TicketStatus } from '../data/tickets'
+import { Attach, pasted } from '../shell/Attach'
 import { navigate, useRoute } from '../shell/router'
-import { Button, Field, IconButton, SkeletonRows, StateMessage, Tabs, toast } from '../ui'
+import { Button, Field, Icon, IconButton, SkeletonRows, StateMessage, Tabs, toast } from '../ui'
 import { pageName } from './Corrections'
 import { ListFrame, LoadError, PanelHead, rowKeys, When } from './frame'
 
@@ -41,15 +44,26 @@ export function Tickets() {
 }
 
 const LEFT: Record<NonNullable<TicketLine['mail']>, string> = { waiting: 'בדרך', sent: 'נשלחה', failed: 'לא נשלחה' }
+/** Words of a line. Links can be opened, always with their own address in sight; a Loom video by its name. */
+const Said = ({ text }: { text: string }) => <p dir="auto">{pieces(text).map((x, i) => (x.url ? <a key={i} href={x.url} target="_blank" rel="noopener noreferrer nofollow">{isLoom(x.url) ? 'צפייה ב־Loom' : <bdi dir="ltr">{x.text}</bdi>}</a> : x.text))}</p>
+const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'webp']
+function Files({ files }: { files: TicketFile[] }) {
+  return <ul className="ticketFiles">{files.map((f) => {
+    const picture = connected && !f.gone && PICTURES.includes(kindOf(f.name)), inside = <>{picture ? <img src={api.ticketFileUrl(f.id)} alt="" loading="lazy" /> : <Icon name={PICTURES.includes(kindOf(f.name)) ? 'image' : 'attachment'} />}<span><bdi>{f.name}</bdi><small>{f.gone ? 'הקובץ נמחק' : sizeText(f.size)}</small></span></>
+    return <li key={f.id}>{connected && !f.gone ? <a href={api.ticketFileUrl(f.id)} target="_blank" rel="noopener noreferrer">{inside}</a> : <div>{inside}</div>}</li>
+  })}</ul>
+}
+const fresh = (): { key: string; text: string; box: Box } => ({ key: newId('a'), text: '', box: { files: [] } })
 function Detail({ t, lines }: { t: Ticket; lines?: TicketLine[] | 'error' }) {
-  const [draft, set] = useState(drafts.get(t.id) ?? { key: newId('a'), text: '' }), [error, setError] = useState<string>(), [busy, setBusy] = useState(false)
+  const [draft, set] = useState(() => drafts.get(t.id) ?? fresh()), [error, setError] = useState<string>(), [busy, setBusy] = useState(false)
   // Changed words are a new answer. The same words sent again after a lost connection are the same one.
-  const write = (text: string) => { const next = { key: text === draft.text ? draft.key : newId('a'), text }; drafts.set(t.id, next); set(next); setError(undefined) }
+  const write = (text: string) => { const next = { key: text === draft.text ? draft.key : newId('a'), text, box: draft.box }; drafts.set(t.id, next); set(next); setError(undefined) }
+  const edited = () => { const next = { ...(drafts.get(t.id) ?? draft), key: newId('a') }; drafts.set(t.id, next); set(next); setError(undefined) }
   const send = async () => {
-    const bad = answerError(draft.text); if (bad) return setError(bad)
-    setBusy(true); const no = await changeTicket({ do: 'answer', id: t.id, ...draft }); setBusy(false)
+    const { box, key } = draft, text = withVideo(draft.text, box), bad = answerError(draft.text) ?? waitsFor(box) ?? answerError(text); if (bad) return setError(bad)
+    setBusy(true); const no = await changeTicket({ do: 'answer', id: t.id, key, text, files: idsOf(box) }, box.files.map((f) => ({ id: f.id!, name: f.name, size: f.size }))); setBusy(false)
     if (no) return setError(no)
-    drafts.delete(t.id); set({ key: newId('a'), text: '' }); toast(connected ? 'התשובה בדרך במייל' : 'התשובה נוספה כאן. זו הדגמה, ולכן לא נשלח מייל')
+    drafts.delete(t.id); set(fresh()); toast(connected ? 'התשובה בדרך במייל' : 'התשובה נוספה כאן. זו הדגמה, ולכן לא נשלח מייל')
   }
   const shut = t.status === 'closed', to = shut || t.status === 'spam' ? 'open' : 'close'
   return (
@@ -59,9 +73,10 @@ function Detail({ t, lines }: { t: Ticket; lines?: TicketLine[] | 'error' }) {
         <div className="who"><h2 className="big"><bdi>{t.subject}</bdi></h2><p className="quiet">{t.name && <><bdi>{t.name}</bdi> · </>}<bdi dir="ltr">{t.email}</bdi>{t.business && t.business !== t.name && <> · <bdi>{t.business}</bdi></>}{t.page && ` · נכתב במסך ${pageName(t.page)}`}</p>
           {t.unproven && <p className="quiet">הגיע במייל, ולא ניתן לאמת שנשלח מהכתובת הזאת. לא כדאי למסור כאן פרטים על חשבון.</p>}</div>
         {lines === 'error' ? <LoadError retry={() => void readTalk(t.id)} /> : !lines ? <SkeletonRows rows={3} />
-          : <ol className="ticketTalk">{lines.map((l) => <li key={l.id} className={l.ours ? 'ours' : undefined}><small>{l.ours ? 'התשובה שלך' : t.name || <bdi dir="ltr">{t.email}</bdi>} · {ops.when(l.at, true)}{l.mail && connected && ` · ${LEFT[l.mail]}`}</small><p dir="auto">{l.text}</p></li>)}</ol>}
+          : <ol className="ticketTalk">{lines.map((l) => <li key={l.id} className={l.ours ? 'ours' : undefined}><small>{l.ours ? 'התשובה שלך' : t.name || <bdi dir="ltr">{t.email}</bdi>} · {ops.when(l.at, true)}{l.mail && connected && ` · ${LEFT[l.mail]}`}</small><Said text={l.text} />{l.files && <Files files={l.files} />}</li>)}</ol>}
         <form id="answer" className="answer" onSubmit={(e) => { e.preventDefault(); if (!busy) void send() }}>
-          <Field label="תשובה" error={error}>{(id, d) => <textarea id={id} rows={5} maxLength={ANSWER_MAX} value={draft.text} aria-invalid={!!error} aria-describedby={d} onChange={(e) => write(e.target.value)} />}</Field>
+          <Field label="תשובה" error={error}>{(id, d) => <textarea id={id} rows={5} maxLength={ANSWER_MAX} value={draft.text} aria-invalid={!!error} aria-describedby={d} onChange={(e) => write(e.target.value)} onPaste={pasted(draft.box, 'answer', edited, busy)} />}</Field>
+          <Attach box={draft.box} rule="answer" off={busy} onEdit={edited} />
         </form>
       </div>
       <div className="bar"><Button type="submit" form="answer" cls="dark" disabled={busy}>{busy ? 'שולחים' : 'שליחת התשובה'}</Button></div>

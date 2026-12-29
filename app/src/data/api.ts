@@ -59,7 +59,9 @@ export const api = {
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
   notices: { read: () => call<Notices>('/notices'), change: (c: NoticeChange) => call('/notices', c) },
   tickets: { read: () => call<Ticket[]>('/tickets'), lines: (id: string) => call<TicketLine[]>('/tickets?id=' + encodeURIComponent(id)), change: (c: TicketChange) => call('/tickets', c) },
-  support: (m: { id: string; text: string; page: string }) => call('/support', m),
+  ticketFile: (name: string, b: Blob) => call<{ id: string }>('/ticket-files?name=' + encodeURIComponent(name), new Blob([b], { type: 'application/octet-stream' })),
+  ticketFileUrl: (id: string) => `${API}/ticket-files?id=${encodeURIComponent(id)}`,
+  support: (m: { id: string; text: string; page: string; files?: string[] }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
       then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */
   listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) {

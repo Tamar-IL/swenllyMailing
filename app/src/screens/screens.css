@@ -621,11 +621,18 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
 .tickets .tr { grid-template-columns: minmax(0, 1fr) minmax(0, 190px) 130px; min-height: 54px; }
 .tickets .cName, .tickets .cMail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticketTalk { display: grid; gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
-.ticketTalk li { padding: 12px 15px; border-radius: var(--r-bubble); background: var(--fill-soft); }
+.ticketTalk > li { padding: 12px 15px; border-radius: var(--r-bubble); background: var(--fill-soft); }
 .ticketTalk .ours { background: none; border: 1px solid var(--line-soft); }
 .ticketTalk small { font-size: var(--text-12); }
 .ticketTalk p { margin: 4px 0 0; font-size: var(--text-14); white-space: pre-wrap; overflow-wrap: anywhere; }
-.answer { margin-top: 22px; }
+.ticketTalk a { color: var(--link, inherit); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.ticketFiles { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.ticketFiles :is(a, div) { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 12px; border: 1px solid var(--line-soft); border-radius: var(--r-control); background: var(--surface); font-size: var(--text-13); text-decoration: none; }
+.ticketFiles a:hover { border-color: var(--line-input); }
+.ticketFiles svg { width: 18px; height: 18px; flex: none; }
+.ticketFiles img { width: 72px; height: 54px; object-fit: cover; border-radius: var(--r-control); }
+.ticketFiles small { display: block; }
+.answer { margin-top: 22px; padding-bottom: 64px; }
 .answer textarea { height: 130px; margin: 5px 0 0; padding: 10px; border: 1px solid var(--line-input); border-radius: var(--r-control); font-size: var(--text-15); }
 @container page (max-width: 620px) {
   .tickets .tr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; min-height: 62px; }

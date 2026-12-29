@@ -33,7 +33,10 @@ const edit = (c: Campaign) => { writeDoc((docOf(c) ?? link(c)).id); editMail() }
 const link = (c: Campaign) => reopen(c, (docId) => commit({ ...current(), campaigns: current().campaigns.map((x) => (x.id === c.id ? { ...x, docId } : x)) }))
 async function duplicate(c: Campaign) { let content; try { content = await wholeContent(c) } catch (e) { return toast((e as Error).message) } const d = copyToDraft(c, content); if (!connected) commit(ops.syncDrafts(current(), [d, ...docs()])); writeDoc(d.id); editMail(); toast('נוצרה טיוטה חדשה') }
 /** Applies a send transition, or says why it is no longer possible. */
-const attempt = (a: Action, message: string, undo = true) => { const why = act(a, message, undo); if (why) toast(why); return !why }
+/** The mail that was planned from this page, a moment ago. */
+let planned = ''
+export const plannedHere = (id: string) => planned === id
+const attempt = (a: Action, message: string, undo = true) => { if (a.do === 'plan') planned = a.id; const why = act(a, message, undo); if (why) toast(why); return !why }
 const cancelPlan = (c: Campaign) => attempt({ do: 'unplan', id: c.id }, 'התזמון בוטל והדיוור חזר לטיוטות')
 const refresh = (c: Campaign) => (connected ? void openDialog({ title: 'עדכון הדיוור המתוזמן', cls: 'planDlg', body: <Renew c={c} /> }) : withPictures(liveContent(c), c, (content, rev) => attempt({ do: 'content', id: c.id, title: c.title, content, rev }, 'הדיוור המתוזמן עודכן'), toast))
 const setArchived = (c: Campaign, on: boolean) => attempt({ do: 'archive', id: c.id, on }, on ? 'הועבר לארכיון' : 'הוחזר מהארכיון')
@@ -81,8 +84,8 @@ function Outbox({ c, children }: { c: Campaign; children: React.ReactNode }) {
 function Plan({ c: { id } }: { c: Campaign }) {
   const { db } = useData(), c = db.campaigns.find((x) => x.id === id), [begin] = useState(() => (c?.at ? ops.wall(new Date(c.at)) : firstSlot())), [day, setDay] = useState(begin), [hour, setHour] = useState(`${begin.getHours()}:${begin.getMinutes() ? '30' : '00'}`), [audience, setAudience] = useState(c?.audience ?? ''), [busy, setBusy] = useState(false), open = useOpen(), eye = useLooked(c)
   if (!c || !ops.canPlan(c)) return <Gone />
-  const planned = c.status === 'scheduled' && !!c.content, slot = ops.instant(at(day, hour)), bad = ops.slotError(slot), count = ops.recipients(db, audience).length, content = contentOf(c), warnings = ops.filterCheck(content), missing = ops.sendError(db, audience, content, slot)
-  const go = () => { if (ops.sendError(current(), audience, content, slot)) return toast('המועד כבר אינו פתוח לשליחה'); const done = `הדיוור תוזמן ל${ops.fullDate(slot)}, ${hour}`; if (planned) { closeDialog(); return void attempt({ do: 'move', id, audience, at: slot.toISOString() }, done) } setBusy(true); withPictures(content, c, (ready, rev) => { if (!open.current) return; closeDialog(); attempt({ do: 'plan', id, title: c.title, audience, at: slot.toISOString(), content: ready, rev }, done) }, (why) => { if (!open.current) return; setBusy(false); toast(why) }, eye.turn) }
+  const fixed = c.status === 'scheduled' && !!c.content, slot = ops.instant(at(day, hour)), bad = ops.slotError(slot), count = ops.recipients(db, audience).length, content = contentOf(c), warnings = ops.filterCheck(content), missing = ops.sendError(db, audience, content, slot)
+  const go = () => { if (ops.sendError(current(), audience, content, slot)) return toast('המועד כבר אינו פתוח לשליחה'); const done = `הדיוור תוזמן ל${ops.fullDate(slot)}, ${hour}`; if (fixed) { closeDialog(); return void attempt({ do: 'move', id, audience, at: slot.toISOString() }, done) } setBusy(true); withPictures(content, c, (ready, rev) => { if (!open.current) return; closeDialog(); attempt({ do: 'plan', id, title: c.title, audience, at: slot.toISOString(), content: ready, rev }, done) }, (why) => { if (!open.current) return; setBusy(false); toast(why) }, eye.turn) }
   return (
     <Outbox c={c}>
       <Audience db={db} value={audience} onChange={setAudience} />
@@ -91,8 +94,8 @@ function Plan({ c: { id } }: { c: Campaign }) {
       <Field label="שעה" error={bad}>{(id) => <Select id={id} labelledBy={id + 'l'} value={hour} onChange={setHour} invalid={!!bad} options={HOURS.map((h) => ({ ...h, disabled: !!ops.slotError(ops.instant(at(day, h.value))) }))} />}</Field>
       {!!warnings.length && <Warnings list={warnings} />}
       <Pace db={db} count={count} />
-      {!planned && <Newer {...eye} c={c} />}
-      <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : missing ? <span className="quiet">{missing}.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!missing || busy || (!planned && eye.changed)} onClick={go}>{busy ? 'מעלה תמונות…' : c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
+      {!fixed && <Newer {...eye} c={c} />}
+      <div className="planEnd"><p>{bad ? <span className="quiet">יש לבחור מועד פתוח לשליחה.</span> : missing ? <span className="quiet">{missing}.</span> : <><b>{ops.fullDate(slot)}, {hour}</b><small>{ops.hebrewDate(slot)} · {to(count)}</small></>}</p><Button cls="dark" disabled={!!missing || busy || (!fixed && eye.changed)} onClick={go}>{busy ? 'מעלה תמונות…' : c.status === 'scheduled' ? 'עדכון המועד' : 'תזמון'}</Button></div>
     </Outbox>
   )
 }

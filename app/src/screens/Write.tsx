@@ -8,7 +8,7 @@ import { Artifact } from '../workspace/Artifact'
 import { rename } from '../workspace/dialogs'
 import { useKeys } from '../workspace/Workspace'
 import { checkpoint, edit, refOf, save, useWorkspace, writeDoc, ws } from '../workspace/store'
-import { handOver, plan, send, useDrafts, waitsFor } from './Campaigns'
+import { handOver, plan, plannedHere, send, useDrafts, waitsFor } from './Campaigns'
 import { Arriving, LoadError } from './frame'
 
 export function Write() {
@@ -20,7 +20,8 @@ export function Write() {
   useEffect(() => { if (cur?.kind && s.job && !waiting) navigate(''); else if (!id && !cur && !s.job) replaceRoute('templates') }, [cur?.id, waiting, s.job]) // a form or a flow is made in the workspace; a stopped request has nothing to show
   useEffect(() => () => { if (ws.current?.pending) checkpoint(); save() }, [])
   const c = db.campaigns.find((x) => x.docId === cur?.id), was = useRef(c?.status)
-  useEffect(() => { if (was.current === 'draft' && c && c.status !== 'draft') navigate('campaigns/' + c.id); was.current = c?.status }, [c?.id, c?.status])
+  // Whoever planned it goes on to its page. Someone who is writing in it at that moment is not taken out of the editor.
+  useEffect(() => { if (was.current === 'draft' && c && c.status !== 'draft' && (c.status !== 'scheduled' || plannedHere(c.id))) navigate('campaigns/' + c.id); was.current = c?.status }, [c?.id, c?.status])
   const settle = () => { if (ws.current?.pending) checkpoint(); save() }
   const open = cur && !waiting && !cur.kind && !cur.partial && refOf(cur) === id
   return (

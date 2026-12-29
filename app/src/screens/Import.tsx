@@ -4,7 +4,8 @@ import { act, db as current, load, newId, useData } from '../data/db'
 import { freeSlug } from '../data/join'
 import { addressError } from '../data/email'
 import { begin, pause, put, restart, resume, useImport, type Job, type Step } from '../data/importJob'
-import { assign, guess, leftoverCsv, review, ROLES, tally, type Role, type Row } from '../data/importer'
+import { LIMITS } from '../data/table'
+import { assign, fits, guess, leftoverCsv, review, ROLES, tally, type Role, type Row } from '../data/importer'
 import * as ops from '../data/ops'
 import { check, FileProblem, parsePaste, readFile, type Sheet } from '../data/parse'
 import { sampleSheet } from '../data/sample'
@@ -22,7 +23,7 @@ export function Import() {
   const { status, db } = useData(), job = useImport(), ready = status === 'ready'
   const rows = useMemo(() => (job.sheet && job.roles.includes('email') ? review(job.sheet.rows, job.header, job.roles, job.fixes, db, job.kept, job.sheet.top) : []), [job.sheet, job.header, job.roles, job.fixes, job.kept, db])
   const at = STEPS.findIndex(([s]) => s === job.step), fits = rows.filter((r) => r.verdict === 'new'), join = job.group ? rows.filter((r) => r.verdict === 'known') : []
-  const start = (sheet: Sheet) => { const g = guess(sheet.rows); put({ sheet, header: g.header, roles: g.roles, fixes: {}, kept: [], step: 'columns' }) }
+  const start = (sheet: Sheet) => { const g = guess(sheet.rows, db.fields); put({ sheet, header: g.header, roles: g.roles, fixes: {}, kept: [], step: 'columns' }) }
   const problem = job.step === 'confirm' && (!job.origin ? 'יש לציין מאיפה הרשימה' : job.origin === 'other' && !job.note.trim() ? 'יש לתאר את המקור' : !job.agreed ? 'יש לאשר שהנמענים ביקשו לקבל דיוורים' : '')
   const [tried, setTried] = useState(false)
   const next = () => {
@@ -75,14 +76,19 @@ function FileStep({ onSheet, sample }: { onSheet: (s: Sheet) => void; sample: ()
 }
 
 function Columns({ job }: { job: Job }) {
-  const { rows, name } = job.sheet!, body = rows.slice(job.header ? 1 : 0), roles = (r: Role) => ({ value: r, label: ROLES[r] })
+  const { rows, name } = job.sheet!, body = rows.slice(job.header ? 1 : 0), { db } = useData(), fields = db.fields ?? [], options = [...(Object.keys(ROLES) as (keyof typeof ROLES)[]).filter((r) => r !== 'skip').map((r) => ({ value: r as string, label: ROLES[r] })), ...fields.map((f) => ({ value: 'f:' + f.id, label: f.name })), ...(fields.length < LIMITS.fields ? [{ value: 'new', label: 'שדה חדש בשם העמודה' }] : []), { value: 'skip', label: ROLES.skip }]
+  const choose = (i: number, title: string, v: string) => {
+    if (v === 'new') { const id = newId('f'), bad = act({ do: 'addField', id, name: title.trim().slice(0, 40), type: 'text' }, 'השדה נוסף'); if (bad) return toast(bad); v = 'f:' + id }
+    put({ roles: assign(job.roles, i, v as Role), fixes: {}, kept: [] })
+  }
+  const lost = (role: Role, i: number) => { const f = fields.find((x) => 'f:' + x.id === role); return f ? body.filter((r) => r[i]?.trim() && fits(f, r[i]) === undefined).length : 0 }
   return (
     <>
       <div className="stepHead"><h2>מה יש בכל עמודה?</h2><p><bdi>{name}</bdi> · {body.length === 1 ? 'שורה אחת' : `${ops.num(body.length)} שורות`}</p></div>
       <Switch label="השורה הראשונה היא כותרות" checked={job.header} onChange={(header) => put({ header, fixes: {}, kept: [] })} />
       <div className="columns">{job.roles.map((role, i) => {
         const title = (job.header && rows[0][i]) || `עמודה ${i + 1}`, some = [...new Set(body.map((r) => r[i]).filter(Boolean))].slice(0, 3)
-        return <div key={i} className={role === 'skip' ? 'skip' : ''}><div><b id={'col' + i}>{title}</b><small>{some.length ? some.map((s, k) => <bdi key={k}>{s}</bdi>) : 'עמודה ריקה'}</small></div><Select id={'role' + i} labelledBy={'col' + i} value={role} onChange={(v) => put({ roles: assign(job.roles, i, v as Role), fixes: {}, kept: [] })} options={(Object.keys(ROLES) as Role[]).map(roles)} /></div>
+        return <div key={i} className={role === 'skip' ? 'skip' : ''}><div><b id={'col' + i}>{title}</b><small>{some.length ? some.map((s, k) => <bdi key={k}>{s}</bdi>) : 'עמודה ריקה'}</small>{lost(role, i) > 0 && <small className="error">{lost(role, i) === 1 ? 'ערך אחד לא מתאים לשדה, ולא ייובא' : `${ops.num(lost(role, i))} ערכים לא מתאימים לשדה, ולא ייובאו`}</small>}</div><Select id={'role' + i} labelledBy={'col' + i} value={role} onChange={(v) => choose(i, title, v)} options={options} /></div>
       })}</div>
     </>
   )

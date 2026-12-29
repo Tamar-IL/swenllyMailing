@@ -160,6 +160,7 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("delete from tickets where status = 'spam' and updated_at < $1", [old(30)])
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
   await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])
+  for (const f of await q('delete from fields where deleted_at < $1 returning tenant_id, id', [old(30)])) await q('update subscribers set extra = extra - $2::text where tenant_id = $1 and extra ? $2', [f.tenant_id, f.id])
   // Deleted thirty days ago: gone for good. The row stays, because its address may be printed somewhere.
   await q('update files set bytes = null, size = 0 where deleted_at < $1 and bytes is not null', [old(30)])
   await q('with gone as (update groups set purged_at = $2 where deleted_at < $1 and purged_at is null returning tenant_id, id) delete from memberships m using gone where m.tenant_id = gone.tenant_id and m.group_id = gone.id', [old(30), now])

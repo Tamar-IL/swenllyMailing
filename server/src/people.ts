@@ -8,6 +8,7 @@ import type { Q, Row } from './db.ts'
 import { campaigns, isStep, loseGroup, plan } from './campaigns.ts'
 import { join, welcome } from './inbound.ts'
 import { ownDomain } from './domains.ts'
+import { changeField, fieldsOf, importExtras, isField, viewsOf } from './fields.ts'
 import { deleteFile, filesFor, renameFile, restoreFile } from './files.ts'
 import { freeName, keepsFrom, type Trashed } from '../../app/src/data/trash.ts'
 import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
@@ -19,7 +20,8 @@ async function trash(q: Q, now: Date): Promise<Trashed[]> {
   const from = [keepsFrom(now)], groups = await q('select id, name as title, deleted_at as at, deleted_by as by, (select count(*)::int from memberships m where m.tenant_id = g.tenant_id and m.group_id = g.id) as size from groups g where deleted_at > $1 and purged_at is null', from)
   const files = await q('select id, title, deleted_at as at, deleted_by as by, size from files where deleted_at > $1 and bytes is not null', from), held = await q("select id, coalesce(nullif(name, ''), sender) as title, closed_at as at, closed_by as by from inbound where outcome = 'dismissed' and closed_at > $1 and at > $1 order by closed_at desc limit 200", from)
   const all = (kind: Trashed['kind'], rows: Row[]) => rows.map((r) => ({ kind, id: r.id, title: r.title, at: iso(r.at), ...(r.by ? { by: r.by } : {}), ...(r.size != null ? { size: r.size } : {}) }))
-  return [...all('group', groups), ...all('file', files), ...all('held', held)].sort((a, b) => b.at.localeCompare(a.at))
+  const fields = await q('select id, name as title, deleted_at as at, deleted_by as by from fields where deleted_at > $1', from)
+  return [...all('field', fields), ...all('group', groups), ...all('file', files), ...all('held', held)].sort((a, b) => b.at.localeCompare(a.at))
 }
 
 export async function state(q: Q, tenant: string, domain: string, now = new Date()) {
@@ -29,10 +31,10 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
   for (const m of await q('select m.subscriber_id, m.group_id from memberships m join groups g on g.tenant_id = m.tenant_id and g.id = m.group_id where g.deleted_at is null')) { const l = in_.get(m.subscriber_id); if (l) l.push(m.group_id); else in_.set(m.subscriber_id, [m.group_id]) }
   const subscribers = (await q('select * from subscribers order by joined_at desc, id')).map((p) => {
     const all = (proof.get(p.id) ?? []).map((c) => ({ email: c.email, request: { at: iso(c.at), text: c.body } })), last = all.pop()
-    return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
+    return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  return { owner: s.owner, ...shared, studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
+  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */
@@ -67,6 +69,7 @@ const barred = async (q: Q, d: Day, emails: string[]) => { const by = new Map(em
 export async function perform(q: Q, d: Day, a: Action): Promise<void> {
   const { tenant, now } = d; let was: string | undefined, after: string | undefined, left = 0
   await act(q, d.by?.id)
+  if (isField(a)) return void await q('insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)', [tenant, now, a.do, JSON.stringify(await changeField(q, d, a, id)), d.by?.id ?? 'owner'])
   if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a)), d.by?.id ?? 'owner'])
   switch (a.do) {
     case 'add': {
@@ -146,13 +149,13 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       if (!Array.isArray(a.people) || a.people.length > 2000) throw new Problem('יותר מדי שורות בבת אחת', 400)
       const source = text(a.source, 300).trim(), g = a.group ? await group(q, a.group) : ''
       if (!source) throw new Problem('חסר מקור הרשימה')
-      const people = new Map<string, { id: string; name: string }>()
-      for (const p of a.people) { const email = clean(text(p?.email, 300)); if (addressError(email)) throw new Problem(`הכתובת ${email} אינה תקינה`); people.set(email, { id: id(p.id), name: name(p.name) }) }
+      const people = new Map<string, { id: string; name: string; extra: string }>(), extra = await importExtras(q, a.people.map((p) => p?.extra))
+      for (const [i, p] of a.people.entries()) { const email = clean(text(p?.email, 300)); if (addressError(email)) throw new Problem(`הכתובת ${email} אינה תקינה`); people.set(email, { id: id(p.id), name: name(p.name), extra: JSON.stringify(extra[i]) }) }
       // Whoever was erased does not come back from an old file. Someone who wrote again since is on the list, and is treated like everyone else.
       const gone = await barred(q, d, [...people.keys()]); for (const r of await q('select email from subscribers where email = any($1)', [[...gone]])) gone.delete(r.email); for (const e of gone) people.delete(e); left = gone.size
       const emails = [...people.keys()], rows = [...people.values()]
       // People who left or were blocked already have a row, so they are skipped here and keep their status.
-      const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) select $1, i, e, n, 'active', 'import', $5 from unnest($2::text[], $3::text[], $4::text[]) as x(i, e, n) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now])
+      const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at, extra) select $1, i, e, n, 'active', 'import', $5, x::jsonb from unnest($2::text[], $3::text[], $4::text[], $6::text[]) as y(i, e, n, x) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now, rows.map((p) => p.extra)])
       if (added.length) await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) select $1, i, e, $4, 'import', $5 from unnest($2::text[], $3::text[]) as x(i, e)", [tenant, added.map((r) => r.id), added.map((r) => r.email), now, source])
       if (g) await q("insert into memberships select $1, id, $2 from subscribers where email = any($3) and status = 'active' on conflict do nothing", [tenant, g, emails])
       break

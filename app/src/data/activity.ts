@@ -9,7 +9,7 @@ export type Entry = { id: string; at: string; /** A person's id, or mail, system
 export type Log = { items: Entry[]; more: boolean; /** Who the ids are. */ names?: Record<string, string> }
 
 const TABLE: Record<string, [Kind, string]> = {
-  add: ['people', 'הוספת מנוי'], rename: ['people', 'שינוי שם'], address: ['people', 'שינוי כתובת'], remove: ['people', 'הסרה מהרשימה'], restore: ['people', 'החזרה לרשימה'], erase: ['people', 'מחיקת כל הפרטים של נמען'], admit: ['people', 'אישור פנייה'], dismiss: ['people', 'דחיית פנייה'], recall: ['people', 'שחזור פנייה'], purgeHeld: ['people', 'מחיקת פנייה לצמיתות'], import: ['people', 'ייבוא רשימה'],
+  add: ['people', 'הוספת מנוי'], rename: ['people', 'שינוי שם'], address: ['people', 'שינוי כתובת'], remove: ['people', 'הסרה מהרשימה'], restore: ['people', 'החזרה לרשימה'], setField: ['people', 'עדכון פרט'], addField: ['people', 'שדה חדש'], editField: ['people', 'עדכון שדה'], deleteField: ['people', 'מחיקת שדה'], restoreField: ['people', 'שחזור שדה'], purgeField: ['people', 'מחיקת שדה לצמיתות'], saveView: ['people', 'שמירת תצוגה'], deleteView: ['people', 'מחיקת תצוגה'], exportList: ['people', 'הורדת רשימת מנויים'], erase: ['people', 'מחיקת כל הפרטים של נמען'], admit: ['people', 'אישור פנייה'], dismiss: ['people', 'דחיית פנייה'], recall: ['people', 'שחזור פנייה'], purgeHeld: ['people', 'מחיקת פנייה לצמיתות'], import: ['people', 'ייבוא רשימה'],
   joined: ['people', 'הצטרפות במייל'], returned: ['people', 'חזרה לרשימה במייל'], grouped: ['people', 'הצטרפות לקבוצה במייל'], removed: ['people', 'בקשת הסרה במייל'], held: ['people', 'פנייה שממתינה לאישור'], forwarded: ['people', 'מייל שהועבר אליך'], ignored: ['people', 'מייל שלא דרש טיפול'], left: ['people', 'הסרה מתוך דיוור'], spam: ['people', 'דיווח כדואר זבל'], bounce: ['people', 'כתובת שלא קיימת'],
   'group.on': ['people', 'צירוף לקבוצה'], 'group.off': ['people', 'הוצאה מקבוצה'],
   plan: ['mail', 'תזמון דיוור'], send: ['mail', 'שליחת דיוור'], started: ['mail', 'דיוור מתוזמן יצא'], missed: ['mail', 'דיוור שלא יצא בזמן'], content: ['mail', 'עדכון דיוור מתוזמן'], unplan: ['mail', 'ביטול תזמון'], discard: ['mail', 'מחיקת טיוטה'], 'archive.on': ['mail', 'העברה לארכיון'], 'archive.off': ['mail', 'החזרה מהארכיון'], try: ['mail', 'מייל בדיקה'],
@@ -36,7 +36,8 @@ const role = (r?: string) => (r && Object.hasOwn(ROLES, r) ? ROLES[r as Role].la
 /** The smaller line: what changed, from what, and why. */
 export function noteOf(e: Pick<Entry, 'do' | 'facts'>): string {
   const f = e.facts, list = [
-    f.was != null && f.now != null ? `${f.was || 'ללא שם'} ← ${f.now || 'ללא שם'}` : undefined,
+    e.do === 'setField' ? f.title : undefined,
+    f.was != null && f.now != null ? `${f.was || (e.do === 'setField' ? 'ריק' : 'ללא שם')} ← ${f.now || (e.do === 'setField' ? 'ריק' : 'ללא שם')}` : undefined,
     f.group, f.source && `מקור: ${f.source}`, f.fields?.map((x) => FIELDS[x] ?? x).join(', '),
     f.from && f.to ? `${role(f.from.role)} ← ${role(f.to.role)}` : role(f.role),
     f.how && WAYS[f.how], f.agent, f.reason, f.barred && (f.barred === 1 ? 'כתובת אחת שנמחקה לבקשת הנמען לא נוספה' : `${f.barred} כתובות שנמחקו לבקשת הנמענים לא נוספו`), f.erased && 'הפרטים נמחקו לבקשת הנמען',

@@ -1,18 +1,22 @@
 /** Column mapping and row review for an import. Pure functions. */
 import { addressError, clean, extract, suggestion } from './email'
 import { isForgotten } from './ops'
+import { cleanOptions, cleanValue, withOptions, type OwnField } from './table'
 import type { Db, Subscriber } from './types'
 
-export type Role = 'email' | 'name' | 'first' | 'last' | 'skip'
+type Known = 'email' | 'name' | 'first' | 'last' | 'skip'
+/** A column of the file goes to one of these, or to a field of the business: "f:<id>". */
+export type Role = Known | `f:${string}`
 export type Verdict = 'new' | 'known' | 'invalid' | 'repeat' | 'left'
-export type Row = { line: number; email: string; name: string; verdict: Verdict; reason?: string; hint?: string; /** Valid, but probably a slip: waits for the owner. */ soft?: boolean; existing?: string }
+export type Row = { line: number; email: string; name: string; verdict: Verdict; reason?: string; hint?: string; extra?: Record<string, string>; /** Valid, but probably a slip: waits for the owner. */ soft?: boolean; existing?: string }
 
-export const ROLES: Record<Role, string> = { email: 'כתובת מייל', name: 'שם מלא', first: 'שם פרטי', last: 'שם משפחה', skip: 'לא לייבא' }
+export const ROLES: Record<Known, string> = { email: 'כתובת מייל', name: 'שם מלא', first: 'שם פרטי', last: 'שם משפחה', skip: 'לא לייבא' }
 const HEADS: [Role, RegExp][] = [['email', /mail|מייל|דוא|כתובת אלקטרונית/i], ['first', /first|given|פרטי/i], ['last', /last|family|surname|משפחה/i], ['name', /name|שם/i]]
 
 export const isHeader = (row: string[]) => !row.some((c) => c.includes('@')) && row.some((c) => HEADS.some(([, re]) => re.test(c)))
 
-export function guess(rows: string[][]): { header: boolean; roles: Role[] } {
+/** A title that is the name of one of the business's fields goes to that field. */
+export function guess(rows: string[][], fields: OwnField[] = []): { header: boolean; roles: Role[] } {
   const header = isHeader(rows[0]), body = rows.slice(header ? 1 : 0, 60), cols = rows[0].length
   const share = (i: number, f: (s: string) => boolean) => { const v = body.map((r) => r[i]).filter(Boolean); return v.length ? v.filter(f).length / v.length : 0 }
   const roles: Role[] = Array(cols).fill('skip')
@@ -21,6 +25,7 @@ export function guess(rows: string[][]): { header: boolean; roles: Role[] } {
   if (mail.s > 0) roles[mail.i] = 'email'
   if (header) rows[0].forEach((h, i) => { const r = HEADS.find(([, re]) => re.test(h))?.[0]; if (r && r !== 'email' && roles[i] === 'skip' && !roles.includes(r)) roles[i] = r })
   else { const i = roles.findIndex((r, k) => r === 'skip' && share(k, (v) => /^[\p{L}\s,'"׳״־.-]{2,60}$/u.test(v)) > .7); if (i >= 0) roles[i] = 'name' }
+  if (header) rows[0].forEach((h, i) => { const f = fields.find((x) => x.name === h.trim()); if (f && roles[i] !== 'email' && !roles.includes(`f:${f.id}`)) roles[i] = `f:${f.id}` })
   if (roles.includes('name') && roles.includes('first')) roles[roles.indexOf('name')] = 'skip'
   return { header, roles }
 }
@@ -30,6 +35,13 @@ export function assign(roles: Role[], at: number, role: Role): Role[] {
   return roles.map((r, i) => (i === at ? role : role !== 'skip' && (r === role || (role === 'name' && (r === 'first' || r === 'last')) || ((role === 'first' || role === 'last') && r === 'name')) ? 'skip' : r))
 }
 
+/** The value of one cell for a field. A new choice is welcome; what does not fit the type is left out. */
+export function fits(f: OwnField, raw: string) { const v = cleanValue(f, raw); return 'value' in v ? v.value : f.type === 'choice' ? cleanOptions([raw])[0] ?? '' : undefined }
+function extras(cells: string[], roles: Role[], fields: OwnField[] = []) {
+  const out: Record<string, string> = {}
+  roles.forEach((r, i) => { const f = r.startsWith('f:') && fields.find((x) => 'f:' + x.id === r), v = f && fits(f, cells[i] ?? ''); if (v) out[(f as OwnField).id] = v })
+  return Object.keys(out).length ? out : undefined
+}
 const REASON: Record<Subscriber['status'], string> = { active: 'כבר ברשימה', removed: 'הוסרו בעבר', blocked: 'הכתובת חסומה' }
 /** `fixes` maps a line number to a corrected address, or to null when the row is dropped.
     People who left or were blocked are skipped with no override (consent invariant). */
@@ -41,6 +53,7 @@ export function review(sheet: string[][], header: boolean, roles: Role[], fixes:
     const name = (at('name') >= 0 ? cells[at('name')] : [cells[at('first')], cells[at('last')]].filter(Boolean).join(' ')).trim()
     const cell = extract(cells[at('email')] ?? ''), email = clean(fixes[line] ?? cell.email), bad = addressError(email), found = known.get(email)
     const row: Row = { line, email, name: name || cell.name, verdict: 'new' }
+    const extra = extras(cells, roles, db.fields); if (extra) row.extra = extra
     if (bad) Object.assign(row, { verdict: 'invalid', reason: bad })
     else if (seen.has(email)) Object.assign(row, { verdict: 'repeat', reason: `זהה לשורה ${seen.get(email)}` })
     else if (found) Object.assign(row, { verdict: found.status === 'active' ? 'known' : 'left', reason: REASON[found.status], existing: found.id })
@@ -59,9 +72,10 @@ export const tally = (rows: Row[]) => rows.reduce((n, r) => { n[r.verdict]++; re
 /** Everyone enters as active, on the owner's recorded statement of consent. Known subscribers only gain the chosen group; their status never changes. */
 export function importBatch(db: Db, rows: Row[], group: string, source: string, at = new Date().toISOString()): Db {
   const fresh = rows.filter((r) => r.verdict === 'new' && !isForgotten(db, r.email) && !db.subscribers.some((s) => s.email === r.email)), known = new Set(rows.filter((r) => r.verdict === 'known').map((r) => r.existing))
-  const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'active', groups: group ? [group] : [], source: 'import', joined: at, consent: { request: { at, text: source } } }))
+  const added = fresh.map((r, i): Subscriber => ({ id: `i${at.replace(/\D/g, '')}-${r.line}-${i}`, email: r.email, name: r.name, status: 'active', groups: group ? [group] : [], ...(r.extra ? { extra: r.extra } : {}), source: 'import', joined: at, consent: { request: { at, text: source } } }))
   const existing = group && known.size ? db.subscribers.map((s) => (known.has(s.id) && !s.groups.includes(group) ? { ...s, groups: [...s.groups, group] } : s)) : db.subscribers
-  return { ...db, subscribers: [...added, ...existing] }
+  const fields = db.fields?.map((f) => withOptions(f, fresh.flatMap((r) => r.extra?.[f.id] ?? [])))
+  return { ...db, ...(fields ? { fields } : {}), subscribers: [...added, ...existing] }
 }
 /** A downloadable list of the rows that were not imported. Cells that could run as formulas are neutralised. */
 export function leftoverCsv(rows: Row[]) {

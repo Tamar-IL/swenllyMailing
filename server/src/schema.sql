@@ -159,6 +159,11 @@ do $$ declare t text; begin
   end loop;
 end $$;
 
+-- The business's own fields, and the views it saved. What a person has in them stands on the person, by field id.
+create table if not exists fields (tenant_id text not null references tenants on delete cascade, id text not null, name text not null, type text not null check (type in ('text', 'number', 'date', 'choice', 'check')), options text[], n bigint generated always as identity, created_at timestamptz not null, deleted_at timestamptz, deleted_by text, primary key (tenant_id, id));
+create unique index if not exists fields_name on fields (tenant_id, name) where deleted_at is null;
+create table if not exists views (tenant_id text not null references tenants on delete cascade, id text not null, name text not null, spec jsonb not null, n bigint generated always as identity, created_at timestamptz not null, created_by text, primary key (tenant_id, id), unique (tenant_id, name));
+alter table subscribers add column if not exists extra jsonb not null default '{}';
 -- Whoever asked to be erased. Only a keyed fingerprint of the address stays, so that an old file cannot bring the person back; it cannot be read without SECRET_KEY.
 create table if not exists forgotten (tenant_id text not null references tenants on delete cascade, print text not null, at timestamptz not null, primary key (tenant_id, print));
 -- The count of a mail outlives the person: their row stays in the send log with no address and a random id.
@@ -175,15 +180,15 @@ begin
   update inbound set sender = '', name = '', body = null, reason = null, outcome = 'erased' where tenant_id = t and sender = any(mails);
   update file_requests set email = '', name = '', pass = null, reason = null, outcome = case when outcome = 'asked' then 'refused' else outcome end where tenant_id = t and email = any(mails);
   update deliveries set email = '', error = null, subscriber_id = 'gone-' || gen_random_uuid(), status = case when status = 'queued' then 'cancelled' else status end where tenant_id = t and subscriber_id = person;
-  update audit set detail = (detail - '{id,ids,subscriber,email,name,sender,was,now,reason}'::text[]) || '{"erased": true}' where tenant_id = t and split_part(action, '.', 1) not in ('member', 'second', 'login', 'notices', 'sessions', 'domain')
-    and ((action in ('add', 'rename', 'address') and detail->>'id' = person) or detail->>'subscriber' = person or detail->'ids' = jsonb_build_array(person) or detail->>'email' = any(mails) or detail->>'sender' = any(mails));
+  update audit set detail = (detail - '{id,ids,subscriber,email,name,sender,was,now,value,reason}'::text[]) || '{"erased": true}' where tenant_id = t and split_part(action, '.', 1) not in ('member', 'second', 'login', 'notices', 'sessions', 'domain')
+    and ((action in ('add', 'rename', 'address', 'setField') and detail->>'id' = person) or detail->>'subscriber' = person or detail->'ids' = jsonb_build_array(person) or detail->>'email' = any(mails) or detail->>'sender' = any(mails));
   update audit set detail = jsonb_set(detail, '{ids}', (detail->'ids') - person) where tenant_id = t and detail->'ids' ? person;
   delete from subscribers where tenant_id = t and id = person;
 end $$;
 revoke all on function erase_person(text) from public; grant execute on function erase_person(text) to laiby_app;
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations', 'notice_marks', 'forgotten'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations', 'notice_marks', 'forgotten', 'fields', 'views'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -194,6 +199,6 @@ drop policy if exists own on tenants;
 create policy own on tenants to laiby_app using (id = current_setting('app.tenant', true));
 grant usage on schema public to laiby_app;
 grant select on tenants to laiby_app;
-grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains to laiby_app;
+grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains, fields, views to laiby_app;
 grant select, insert, update on deliveries, files, file_requests, notice_marks to laiby_app;
 grant select, insert on consents, audit, outbox, media, support, forgotten to laiby_app;

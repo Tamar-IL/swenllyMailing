@@ -3,6 +3,7 @@ import type { Block } from '../workspace/model'
 import type { OwnDomain } from './domain'
 import type { FileRequest, SharedFile } from './files'
 import type { Join } from './join'
+import type { OwnField, SavedView } from './table'
 import type { Trashed } from './trash'
 
 /** Who added a record, and who changed it last. Ids; `Db.names` says whose. */
@@ -16,6 +17,7 @@ type Proof = { request: { at: string; text: string } }
 export type Consent = Proof & { past?: (Proof & { email: string })[] }
 export type Subscriber = {
   id: string; email: string; name: string; status: SubscriberStatus; groups: string[]; source: Source; joined: string
+  /** The business's own fields, by field id. */ extra?: Record<string, string>
   consent: Consent; ended?: { at: string; reason: string; /** The studio took them off; they did not ask to leave. */ mine?: true }
 } & Made
 export type Group = { id: string; name: string; join: Join } & Made
@@ -37,7 +39,7 @@ export type Campaign = {
   /** The time that passed without a send, so the owner must choose a new one. */
   missed?: string
 } & Made
-export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** DEMO only: marks of addresses that were erased on request. */ forgotten?: string[]; /** Deleted in the last 30 days. */ trash?: Trashed[]; names?: Record<string, string>; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
+export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; fields?: OwnField[]; views?: SavedView[]; /** DEMO only: marks of addresses that were erased on request. */ forgotten?: string[]; /** Deleted in the last 30 days. */ trash?: Trashed[]; names?: Record<string, string>; /** Whether this server can connect a domain. */ canConnect?: boolean; /** Who is signed in, and what they may do. */ me?: Me }
 
 /** The seam to the server. The demo ships MockRepository; production supplies one backed by the API. */
 export interface Repository { readonly mock: boolean; load(): Promise<Db>; save(db: Db): Promise<void>; reset(): void }

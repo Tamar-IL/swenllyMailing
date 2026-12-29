@@ -126,11 +126,34 @@ describe('the trash', () => {
   })
 })
 
+describe('fields and views', () => {
+  it('are kept, checked, logged and shared by the whole team', async () => {
+    await join(k, 'v@studio.example', 'viewer'); const v = await signedIn(k, 'v@studio.example'); await add('s1')
+    assert.equal(await act({ do: 'addField', id: 'fcity', name: 'עיר', type: 'choice', options: ['אלעד', 'אלעד', ' '] }), undefined); assert.equal(await act({ do: 'addField', id: 'fage', name: 'גיל', type: 'number' }), undefined)
+    for (const a of [{ do: 'addField', id: 'x', name: 'עיר', type: 'text' }, { do: 'addField', id: 'x y', name: 'א', type: 'text' }, { do: 'addField', id: 'email', name: 'א', type: 'text' }, { do: 'addField', id: 'x', name: 'א', type: 'constructor' }, { do: 'setField', id: 's1', field: 'fcity', value: 'צפת' }, { do: 'setField', id: 's1', field: 'fage', value: 'abc' }, { do: 'setField', id: 'nobody', field: 'fage', value: '1' }] as Action[]) assert.ok(await act(a), JSON.stringify(a))
+    assert.equal(await act({ do: 'setField', id: 's1', field: 'fage', value: '1,200' }), undefined); await act({ do: 'setField', id: 's1', field: 'fcity', value: 'אלעד' }); assert.match((await act({ do: 'setField', id: 's1', field: 'fage', value: '1' }, v))!, /הרשאה/)
+    const spec = { view: 'active', rules: [{ key: 'fcity', op: 'is', value: 'אלעד' }, { key: 'x', op: 'evil', value: '' }] } as never; assert.equal(await act({ do: 'saveView', id: 'v1', name: 'שלי', spec }), undefined); assert.match((await act({ do: 'saveView', id: 'v2', name: 'שלי', spec }))!, /כבר יש/)
+    const s = await json(await get('/state', v)); assert.deepEqual([s.fields.map((f: any) => [f.id, f.options]), s.views[0].spec.rules.length, s.subscribers[0].extra], [[['fcity', ['אלעד']], ['fage', undefined]], 1, { fage: '1200', fcity: 'אלעד' }])
+    const e = (await log()).find((x) => x.do === 'setField')!; assert.deepEqual([e.on, e.facts.title, e.facts.was, e.facts.now], ['s1', 'עיר', '', 'אלעד'])
+    await act({ do: 'setField', id: 's1', field: 'fage', value: '' }); assert.deepEqual((await state()).subscribers[0].extra, { fcity: 'אלעד' })
+  })
+  it('a deleted field waits thirty days with its values, and then nothing of it stays', async () => {
+    await add('s1'); await act({ do: 'addField', id: 'f1', name: 'הערה', type: 'text' }); await act({ do: 'setField', id: 's1', field: 'f1', value: 'חשוב' }); await act({ do: 'deleteField', id: 'f1' }); assert.deepEqual((await state()).fields, []); assert.equal((await state()).trash[0].kind, 'field')
+    await act({ do: 'addField', id: 'f2', name: 'הערה', type: 'text' }); assert.equal(await act({ do: 'restoreField', id: 'f1' }), undefined); assert.deepEqual((await state()).fields.map((f: any) => f.name).sort(), ['הערה', 'הערה 2'])
+    await act({ do: 'deleteField', id: 'f1' }); await tidy(k.db, new Date(clock.getTime() + 31 * 864e5)); assert.deepEqual((await k.db.system((q) => q('select extra from subscribers')))[0].extra, {}); assert.equal((await k.db.system((q) => q('select 1 from fields'))).length, 1)
+  })
+  it('an import fills them, and only managers may take the list away', async () => {
+    await act({ do: 'addField', id: 'fcity', name: 'עיר', type: 'choice', options: ['אלעד'] }); await act({ do: 'addField', id: 'fage', name: 'גיל', type: 'number' })
+    assert.equal(await act({ do: 'import', people: [{ id: 'i1', email: 'i1@post.example', name: '', extra: { fcity: 'צפת', fage: 'לא ידוע', evil: 'x' } }, { id: 'i2', email: 'i2@post.example', name: '' }], group: '', source: 'קובץ', at: '' }), undefined)
+    const s = await state(); assert.deepEqual([s.subscribers.find((x: any) => x.id === 'i1').extra, s.subscribers.find((x: any) => x.id === 'i2').extra, s.fields[0].options], [{ fcity: 'צפת' }, undefined, ['אלעד', 'צפת']])
+    await join(k, 'st@studio.example', 'staff'); assert.match((await act({ do: 'exportList', count: 2, name: 'הכול' }, await signedIn(k, 'st@studio.example')))!, /הרשאה/); await act({ do: 'exportList', count: 2, name: 'הכול' }); assert.equal((await log())[0].facts.count, 2)
+  })
+})
 describe('erasing a person', () => {
   const rows = (sql: string, args: unknown[] = []) => k.db.system((q) => q(sql, args))
   it('leaves nothing of them anywhere in the business, and keeps the count of the mail', async () => {
     await receive(k.deps, 'egoz@' + DOMAIN, await letter({ name: 'מרים לוי', text: 'סודי מאוד' })); await add('s1')
-    const s = (await state()).subscribers.find((x: any) => x.email === 'miriam@post.example'); await act({ do: 'rename', id: s.id, name: 'מרים כהן' }); await act({ do: 'address', id: s.id, email: 'new@post.example' }); await act({ do: 'group', ids: [s.id, 's1'], group: 'g1', on: true })
+    const s = (await state()).subscribers.find((x: any) => x.email === 'miriam@post.example'); await act({ do: 'rename', id: s.id, name: 'מרים כהן' }); await act({ do: 'addField', id: 'fnote', name: 'הערה', type: 'text' }); await act({ do: 'setField', id: s.id, field: 'fnote', value: 'סודי מאוד' }); await act({ do: 'address', id: s.id, email: 'new@post.example' }); await act({ do: 'group', ids: [s.id, 's1'], group: 'g1', on: true })
     await receive(k.deps, 'egoz@' + DOMAIN, await letter({ from: 'new@post.example', text: 'שאלה פרטית', sign: false })); await k.db.system((q) => q("insert into campaigns (tenant_id, id, title, status, audience, subject, content, at, updated_at) values ($1, 'c1', 'x', 'sent', 'all', 'x', '[]', now(), now())", [k.tenant])); await k.db.system((q) => q("insert into deliveries (tenant_id, campaign_id, subscriber_id, email, status, next_at) values ($1, 'c1', $2, 'new@post.example', 'delivered', now()), ($1, 'c1', 's1', 's1@post.example', 'delivered', now())", [k.tenant, s.id]))
     const other = await k.db.system((q) => createStudio(q, { name: 'אחר', handle: 'other', owner: 'o@other.example' })); await k.db.system((q) => q("insert into subscribers (tenant_id, id, email, status, source, joined_at) values ($1, 'z', 'miriam@post.example', 'active', 'manual', now())", [other]))
     assert.equal(await act({ do: 'erase', id: s.id }), undefined)

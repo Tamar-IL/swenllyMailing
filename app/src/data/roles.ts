@@ -34,14 +34,16 @@ export const may = (r: Rights | undefined, a: Ability) => !r || abilities(r).inc
 export const needsSecond = (r: Rights) => r.role === 'admin' || r.role === 'manager' || abilities(r).some((a) => a === 'send' || a === 'domain' || a === 'import')
 
 export const NEEDS: Record<Action['do'], Ability> = {
-  add: 'people', rename: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', erase: 'people', admit: 'people', dismiss: 'people', import: 'import',
+  add: 'people', rename: 'people', address: 'people', group: 'people', remove: 'people', restore: 'people', erase: 'people', addField: 'people', editField: 'people', deleteField: 'people', restoreField: 'people', purgeField: 'people', setField: 'people', saveView: 'people', deleteView: 'people', exportList: 'people', admit: 'people', dismiss: 'people', import: 'import',
   createGroup: 'groups', renameGroup: 'groups', deleteGroup: 'groups', restoreGroup: 'groups', purgeGroup: 'groups', join: 'groups', test: 'groups', renameFile: 'files', deleteFile: 'files', restoreFile: 'files', purgeFile: 'files', recall: 'people', purgeHeld: 'people',
   try: 'write', discard: 'write', plan: 'send', send: 'send', content: 'send', unplan: 'send', archive: 'send',
 }
 /** Cannot be undone, so it is for full managers alone. */
 const ADMIN: readonly string[] = ['erase']
+/** The whole list in a file leaves the business, so it is for whoever manages. */
+const MANAGE: readonly string[] = ['exportList']
 /** Whether this person may do this action. The one question both sides ask. */
-export const mayDo = (r: Rights | undefined, action: string) => { const need = needs({ do: action }); return !!need && may(r, need) && (!r || r.role === 'admin' || !ADMIN.includes(action)) }
+export const mayDo = (r: Rights | undefined, action: string) => { const need = needs({ do: action }); return !!need && may(r, need) && (!r || r.role === 'admin' || (!ADMIN.includes(action) && (r.role === 'manager' || !MANAGE.includes(action)))) }
 /** Undefined for something that is not an action at all. */
 export const needs = (a: { do: string }): Ability | undefined => (Object.hasOwn(NEEDS, a.do) ? NEEDS[a.do as Action['do']] : undefined)
 export const REFUSED = 'אין לך הרשאה לפעולה הזאת. אפשר לבקש ממי שמנהלים את הצוות'

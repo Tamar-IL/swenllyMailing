@@ -94,12 +94,6 @@ export const initials = (name: string) => name.trim().split(/\s+/).map((w) => w[
 export const replyRate = (c: Campaign) => c.results!.replies / (c.results!.delivered || c.results!.sent || 1) * 100
 /** This mail and the ones before it to the same audience, oldest first. */
 export const replyHistory = (db: Db, c: Campaign, max = 7) => db.campaigns.filter((x) => x.status === 'sent' && x.audience === c.audience && (x.id === c.id || x.at! < c.at!)).sort((a, b) => a.at!.localeCompare(b.at!)).slice(-max)
-export type Filter = { view: SubscriberView; q: string; group: string; source: string }
-export type SubscriberView = 'active' | 'removed' | 'blocked' | 'all'
-export function filterSubscribers(db: Db, f: Filter) {
-  const q = f.q.trim().toLowerCase()
-  return db.subscribers.filter((s) => (f.view === 'all' || s.status === f.view) && (!f.group || (f.group === 'none' ? !s.groups.length : s.groups.includes(f.group))) && (!f.source || s.source === f.source) && (!q || s.email.includes(q) || s.name.toLowerCase().includes(q)))
-}
 export const suspicious = (db: Db) => db.subscribers.filter((s) => s.status === 'active' && suggestion(s.email))
 /** What was sent to one person, from the recipient list saved with each send. Group changes later do not rewrite it. */
 export const deliveries = (db: Db, s: Subscriber) => db.campaigns.filter((c) => c.status === 'sent' && c.to?.includes(s.id)).sort((a, b) => b.at!.localeCompare(a.at!))

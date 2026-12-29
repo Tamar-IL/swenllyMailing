@@ -3,6 +3,8 @@
 import * as ops from './ops'
 import type { Join } from './join'
 import { bin, purge, unbin } from './trash'
+import { cleanValue, type FieldType, type Spec } from './table'
+import { deleteField, editField, addField, saveView } from './fields'
 import type { Block } from '../workspace/block'
 import type { Campaign, Db } from './types'
 
@@ -27,10 +29,16 @@ export type Action =
   | { do: 'deleteGroup' | 'restoreGroup'; id: string }
   | { do: 'join'; group: string; set: Partial<Join> }
   | { do: 'admit' | 'dismiss'; id: string }
-  | { do: 'import'; people: { id: string; email: string; name: string }[]; group: string; source: string; at: string }
+  | { do: 'import'; people: { id: string; email: string; name: string; extra?: Record<string, string> }[]; group: string; source: string; at: string }
   | { do: 'renameFile'; id: string; title: string }
   | { do: 'deleteFile' | 'restoreFile' | 'recall' | 'purgeFile' | 'purgeGroup' | 'purgeHeld'; id: string }
   | { do: 'test'; group: string }
+  | { do: 'addField'; id: string; name: string; type: FieldType; options?: string[] }
+  | { do: 'editField'; id: string; name: string; options?: string[] }
+  | { do: 'deleteField' | 'restoreField' | 'purgeField' | 'deleteView'; id: string }
+  | { do: 'setField'; id: string; field: string; value: string }
+  | { do: 'saveView'; id: string; name: string; spec: Spec }
+  | { /** Only written down: the list itself is already on the screen. */ do: 'exportList'; count: number; name: string }
 
 const deleteFile = (db: Db, id: string): Db => { const f = db.files.find((x) => x.id === id); return f ? { ...bin(db, { kind: 'file', id, title: f.title, size: f.size, was: { file: f } }), files: db.files.filter((x) => x.id !== id) } : db }
 /** The rules answer with the same data when a mail has moved on since the screen was drawn. */
@@ -56,6 +64,14 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'recall': return unbin(db, 'held', a.id)
     case 'purgeGroup': return purge(db, 'group', a.id)
     case 'purgeFile': return purge(db, 'file', a.id)
+    case 'addField': return addField(db, a)
+    case 'editField': return editField(db, a)
+    case 'deleteField': return deleteField(db, a.id)
+    case 'restoreField': return unbin(db, 'field', a.id)
+    case 'purgeField': return purge(db, 'field', a.id)
+    case 'setField': { const f = db.fields?.find((x) => x.id === a.field), v = f && cleanValue(f, a.value); return !f ? { error: 'השדה לא נמצא' } : 'error' in v! ? v : { ...db, subscribers: db.subscribers.map((s) => { if (s.id !== a.id) return s; const { [a.field]: _, ...rest } = s.extra ?? {}; return { ...s, extra: v!.value ? { ...rest, [a.field]: v!.value } : rest } }) } }
+    case 'saveView': return saveView(db, a)
+    case 'deleteView': return { ...db, views: db.views?.filter((v) => v.id !== a.id) }
     case 'purgeHeld': return purge(db, 'held', a.id)
     case 'dismiss': return ops.dismissHeld(db, a.id)
     case 'plan': { const bad = ops.sendError(db, a.audience, a.content, new Date(a.at)); return bad ? { error: bad } : moved(db, ops.schedule(db, a.id, new Date(a.at), a.audience, a.content)) }
@@ -88,6 +104,10 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'unplan': return again(c)
     case 'content': return c?.content ? [{ ...a, title: c.title, content: c.content }] : []
     case 'archive': return [{ ...a, on: !a.on }]
+    case 'setField': return [{ ...a, value: s?.extra?.[a.field] ?? '' }]
+    case 'deleteField': return [{ do: 'restoreField', id: a.id }]
+    case 'editField': { const f = db.fields?.find((x) => x.id === a.id); return f ? [{ do: 'editField', id: f.id, name: f.name, ...(f.options ? { options: f.options } : {}) }] : [] }
+    case 'deleteView': case 'saveView': { const v = db.views?.find((x) => x.id === a.id); return v ? [{ do: 'saveView', id: v.id, name: v.name, spec: v.spec }] : a.do === 'saveView' ? [{ do: 'deleteView', id: a.id }] : [] }
     default: return []
   }
 }

@@ -3,6 +3,7 @@ import type { Action } from './actions'
 import { kindOf, nameOf, type Entry, type Kind, type Log } from './activity'
 import { DEMO_ME, DEMO_NAMES } from './roles'
 import { weekday } from './seed'
+import { valueText } from './table'
 import type { Db } from './types'
 
 export const JOURNAL = 'laiby.log.v1'
@@ -10,10 +11,13 @@ const mine = (): Entry[] => { try { return JSON.parse(localStorage.getItem(JOURN
 /** One action in the words of the log. */
 export function entryOf(before: Db, next: Db, a: Action, at: string, by: string): Entry {
   const id = 'id' in a ? a.id : 'ids' in a && a.ids.length === 1 ? a.ids[0] : '', both = <K extends 'subscribers' | 'groups' | 'files' | 'campaigns'>(k: K) => ({ was: (before[k] as { id: string }[]).find((x) => x.id === id) as Db[K][number] | undefined, now: (next[k] as { id: string }[]).find((x) => x.id === id) as Db[K][number] | undefined })
+  if (a.do === 'exportList') return { id: at, at, by, do: a.do, facts: { count: a.count, name: a.name } }
+  if (/Field$|View$/.test(a.do) && a.do !== 'setField') { const at_ = (db: Db) => [...(db.fields ?? []), ...(db.views ?? [])].find((x) => x.id === (a as { id: string }).id)?.name; return { id: at, at, by, do: a.do, facts: {}, on: at_(next) ?? at_(before) ?? before.trash?.find((x) => x.id === (a as { id: string }).id)?.title } }
   if (a.do === 'erase') return { id: at, at, by, do: 'erase', facts: {} }
   const p = both('subscribers'), g = both('groups'), f = both('files'), c = both('campaigns'), t = before.trash?.find((x) => x.id === id), group = 'group' in a ? (a.group === 'all' ? 'הרשימה הכללית' : next.groups.find((x) => x.id === a.group)?.name) : undefined, any = p.now ?? p.was
   const [on, to] = any ? [any.name || any.email, 'subscribers/' + any.id] : g.now ?? g.was ? [(g.now ?? g.was)!.name, g.now && 'groups/' + id] : f.now ?? f.was ? [(f.now ?? f.was)!.title, f.now && 'files/' + id] : c.now ?? c.was ? [(c.now ?? c.was)!.title, c.now && 'campaigns/' + id] : [t?.title, undefined]
   const change = a.do === 'rename' ? [p.was?.name, p.now?.name] : a.do === 'address' ? [p.was?.email, p.now?.email] : a.do === 'renameGroup' ? [g.was?.name, g.now?.name] : a.do === 'renameFile' ? [f.was?.title, f.now?.title] : undefined
+  if (a.do === 'setField') { const f = before.fields?.find((x) => x.id === a.field), v = (d?: Db['subscribers'][number]) => (f ? valueText(f, d?.extra?.[f.id]) : ''); return { id: at, at, by, do: a.do, facts: { title: f?.name, was: v(p.was), now: v(p.now) }, on, to: to as string } }
   const count = 'ids' in a ? a.ids.length : a.do === 'import' ? a.people.length : undefined, sender = a.do === 'admit' || a.do === 'dismiss' ? before.held.find((h) => h.id === a.id)?.email : undefined
   return { id: at, at, by, do: nameOf(a.do, 'on' in a ? a.on : undefined), facts: { ...(change ? { was: change[0] ?? '', now: change[1] ?? '' } : {}), ...(count ? { count } : {}), ...(sender ? { sender } : {}), ...(group ? { group } : {}), ...(a.do === 'import' ? { source: a.source } : {}), ...(a.do === 'join' ? { fields: Object.keys(a.set) } : {}) }, ...(on ? { on } : {}), ...(to ? { to } : {}) }
 }

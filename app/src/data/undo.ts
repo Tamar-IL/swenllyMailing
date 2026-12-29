@@ -25,6 +25,6 @@ export function revert(cur: Db, before: Db, next: Db): Db {
     return changed ? out : cur
   }
   const studio = same(before.studio, next.studio) || !same(cur.studio, next.studio) ? cur.studio : before.studio
-  const r = { ...cur, studio, held: one(cur.held, before.held, next.held), subscribers: one(cur.subscribers, before.subscribers, next.subscribers), groups: one(cur.groups, before.groups, next.groups), campaigns: one(cur.campaigns, before.campaigns, next.campaigns), files: one(cur.files, before.files, next.files), ...(cur.trash ? { trash: one(cur.trash, before.trash ?? [], next.trash ?? []) } : {}) }
-  return studio === cur.studio && r.subscribers === cur.subscribers && r.groups === cur.groups && r.campaigns === cur.campaigns && r.held === cur.held && r.files === cur.files && r.trash === cur.trash ? cur : r
+  const r = { ...cur, studio, held: one(cur.held, before.held, next.held), subscribers: one(cur.subscribers, before.subscribers, next.subscribers), groups: one(cur.groups, before.groups, next.groups), campaigns: one(cur.campaigns, before.campaigns, next.campaigns), files: one(cur.files, before.files, next.files), ...(cur.fields ? { fields: one(cur.fields, before.fields ?? [], next.fields ?? []) } : {}), ...(cur.views ? { views: one(cur.views, before.views ?? [], next.views ?? []) } : {}), ...(cur.trash ? { trash: one(cur.trash, before.trash ?? [], next.trash ?? []) } : {}) }
+  return studio === cur.studio && r.subscribers === cur.subscribers && r.groups === cur.groups && r.campaigns === cur.campaigns && r.held === cur.held && r.files === cur.files && r.fields === cur.fields && r.views === cur.views && r.trash === cur.trash ? cur : r
 }

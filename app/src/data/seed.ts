@@ -4,6 +4,7 @@ import type { Block } from '../workspace/model'
 import type { FileRequest, SharedFile } from './files'
 import { defaultJoin } from './join'
 import { DEMO_NAMES } from './roles'
+import { PLAIN, type OwnField, type SavedView } from './table'
 import type { Trashed } from './trash'
 import type { Campaign, Db, Group, Held, Source, Studio, Subscriber } from './types'
 
@@ -106,5 +107,9 @@ export function seed(now = Date.now()): Db {
     { kind: 'file', id: 'f9', title: 'מחירון 2026', at: weekday(now, -23, 10), by: 'u1', size: 790_000, was: { file: { id: 'f9', title: 'מחירון 2026', name: 'mechiron-2026.pdf', size: 790_000, code: 'yashandemoabcdef', updated: weekday(now, -300, 10) } } },
   ]
   files[0].by = 'u1'; files[1].by = 'u3'
-  return { trash, names: DEMO_NAMES, files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups, campaigns: [...planned, ...drafts, ...sent] }
+  const CITIES = ['ירושלים', 'בני ברק', 'בית שמש', 'אלעד', 'ביתר עילית', 'מודיעין עילית']
+  const fields: OwnField[] = [{ id: 'fcity', name: 'עיר', type: 'choice', options: CITIES }, { id: 'fphone', name: 'טלפון', type: 'text' }]
+  all.forEach((s, i) => { if (i % 5 !== 3) s.extra = { fcity: CITIES[(i * 7 + (i >> 2)) % 6], ...(i % 3 ? {} : { fphone: `052-555-${String(1000 + ((i * 37) % 9000))}` }) } })
+  const views: SavedView[] = [{ id: 'v1', name: 'לקוחות בירושלים', spec: { ...PLAIN, rules: [{ key: 'fcity', op: 'is', value: 'ירושלים' }], sort: [{ key: 'name', up: true }], cols: ['email', 'fcity', 'fphone', 'joined'] } }]
+  return { fields, views, trash, names: DEMO_NAMES, files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups, campaigns: [...planned, ...drafts, ...sent] }
 }

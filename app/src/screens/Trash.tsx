@@ -12,11 +12,12 @@ import { ListFrame, LoadError, rowKeys, When } from './frame'
 
 type Kind = Trashed['kind'] | 'people' | 'doc'
 type Row = { key: string; kind: Kind; title: string; note: string; at: string; by?: string; restore?: () => string | undefined | void; purge?: () => string | undefined | void; purgeText?: string }
-const KINDS: Record<Kind | 'all', string> = { all: 'הכול', people: 'מנויים', doc: 'טיוטות ושיחות', group: 'קבוצות', file: 'קבצים', held: 'פניות' }
-const ONE: Record<Kind, string> = { people: 'מנויים', doc: 'טיוטה', group: 'קבוצה', file: 'קובץ', held: 'פנייה להצטרפות' }, ICON: Record<Kind, IconName> = { people: 'contacts', doc: 'draft', group: 'tag', file: 'attachment', held: 'envelope' }
-const BACK: Record<Trashed['kind'], { need: 'groups' | 'files' | 'people'; back: 'restoreGroup' | 'restoreFile' | 'recall'; gone: 'purgeGroup' | 'purgeFile' | 'purgeHeld'; text: string }> = {
+const KINDS: Record<Kind | 'all', string> = { all: 'הכול', people: 'מנויים', doc: 'טיוטות ושיחות', group: 'קבוצות', file: 'קבצים', held: 'פניות', field: 'שדות' }
+const ONE: Record<Kind, string> = { people: 'מנויים', doc: 'טיוטה', group: 'קבוצה', file: 'קובץ', held: 'פנייה להצטרפות', field: 'שדה' }, ICON: Record<Kind, IconName> = { people: 'contacts', doc: 'draft', group: 'tag', file: 'attachment', held: 'envelope', field: 'columns' }
+const BACK: Record<Trashed['kind'], { need: 'groups' | 'files' | 'people'; back: 'restoreGroup' | 'restoreFile' | 'recall' | 'restoreField'; gone: 'purgeGroup' | 'purgeFile' | 'purgeHeld' | 'purgeField'; text: string }> = {
   group: { need: 'groups', back: 'restoreGroup', gone: 'purgeGroup', text: 'המנויים יישארו ברשימה, אבל השיוך שלהם לקבוצה יימחק.' },
   file: { need: 'files', back: 'restoreFile', gone: 'purgeFile', text: 'מי שיבקשו אותו מדיוור שכבר נשלח יקבלו הודעה שהקובץ אינו זמין.' },
+  field: { need: 'people', back: 'restoreField', gone: 'purgeField', text: 'גם מה שנרשם בשדה הזה אצל כל המנויים יימחק.' },
   held: { need: 'people', back: 'recall', gone: 'purgeHeld', text: 'התוכן והשם יימחקו. הכתובת נשארת ביומן הפעילות.' },
 }
 let view: Kind | 'all' = 'all'

@@ -21,8 +21,8 @@ MAILGUN_API_KEY=
 MAILGUN_REGION=eu
 # Optional: "Sign in with Google". A client ID is public, not a secret. See README.md, step 7.
 GOOGLE_CLIENT_ID=
-# Optional: where errors are reported. See README.md, step 7.
-SENTRY_DSN=
+# Where errors are reported: the project "laiby" in Sentry. The address is public, not a secret. Empty turns it off.
+SENTRY_DSN=https://d68c86b8f5c88011d3e4049148676844@o4512686833860608.ingest.de.sentry.io/4512687032893520
 # Optional: the address you sign in with. Only this person sees the corrections tool.
 FOUNDER_EMAIL=
 EOF

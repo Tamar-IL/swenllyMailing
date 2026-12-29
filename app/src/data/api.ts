@@ -2,6 +2,7 @@
     opened from anywhere else, the app runs as a demo in the browser. */
 import type { Action } from './actions'
 import type { Block } from '../workspace/block'
+import type { Ticket, TicketChange, TicketLine } from './tickets'
 import type { Account, Me, Team } from './roles'
 import type { Log } from './activity'
 import type { Correction, CorrectionChange } from './corrections'
@@ -55,6 +56,7 @@ export const api = {
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
+  tickets: { read: () => call<Ticket[]>('/tickets'), lines: (id: string) => call<TicketLine[]>('/tickets?id=' + encodeURIComponent(id)), change: (c: TicketChange) => call('/tickets', c) },
   support: (m: { id: string; text: string; page: string }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
       then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */

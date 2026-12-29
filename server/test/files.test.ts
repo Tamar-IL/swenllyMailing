@@ -133,7 +133,7 @@ describe('the button in a mail', () => {
   it('comes attached to every copy unless the owner chose a button', async () => {
     await member(); await member('dvora@post.example', 's-2'); await act({ do: 'send', id: 'c-1', title: 'מחירון', audience: 'all', content: mail('f-price', false) }, WED)
     while (await sendSome(k.db, { domain: DOMAIN, base: '' }, k.provider, () => WED) === 'more');
-    assert.equal(k.sent.length, 2); for (const m of k.sent) { assert.deepEqual(m.attachments, [{ name: 'mechiron_2027.pdf', content: PDF.toString('base64') }]); assert.equal('files' in m, false); assert.match(m.text, /מצורף למייל הזה/); assert.ok(m.text.includes(to)) }
+    assert.equal(k.sent.length, 2); for (const m of k.sent) { assert.deepEqual(m.attachments, [{ name: 'mechiron_2027.pdf', content: PDF.toString('base64') }]); assert.equal('files' in m, false); assert.match(m.text, /מצורף למייל הזה/); assert.ok(!m.text.includes(to)) }
     await ask(); await out(); assert.equal((await view()).files[0].got, 2, 'a person is counted once')
   })
   it('a test mail carries the file too', async () => { await act({ do: 'try', content: mail('f-price', false) } as Action, WED); await flush(k.db, k.provider, WED); assert.equal(k.sent[0].attachments!.length, 1) })

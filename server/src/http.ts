@@ -15,6 +15,7 @@ import { askExport, writeExport } from './export.ts'
 import { changeTeam, team } from './team.ts'
 import type { Made } from '../../app/src/data/types.ts'
 import type { Google } from './google.ts'
+import type { Listener, Post } from './amazon.ts'
 import { report as alarm } from './monitor.ts'
 import { same, sha } from './safe.ts'
 import { check, connect, disconnect, type Carriers } from './domains.ts'
@@ -26,8 +27,9 @@ import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
 import type { Guard } from './rest.ts'
 import { askSupport } from './support.ts'
+import { arrive, changeTicket, isDesk, ticketLines, tickets, waiting } from './tickets.ts'
 
-export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; secret?: string; founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
+export type Config = { /** Amazon, when it carries the mail. Then the two hooks below are closed. */ amazon?: Post; mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; secret?: string; /** The address of whoever runs Laiby. Only they see the tickets and the corrections. */ founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 export { same }
 
@@ -63,6 +65,8 @@ export function serve(deps: Deps, config: Config) {
   const { db, domain } = deps, now = () => deps.now?.() ?? new Date(), secure = config.publicUrl.startsWith('https:'), streams = new Map<string, Map<ServerResponse, account.Who>>(), used = new Map<string, number>(), knocks = new Map<string, { n: number; at: number }>()
   const tell = (tenant: string, event: 'change' | 'campaign', data: object = {}) => streams.get(tenant)?.forEach((_, r) => r.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
   const changed = (tenant: string) => { config.kick?.(); tell(tenant, 'change') }
+  /** A ticket came or changed: the open pages of whoever runs Laiby show it. */
+  const asked = () => streams.forEach((s) => s.forEach((w, r) => { if (config.founder && w.email === config.founder) r.write('event: change\ndata: {}\n\n') }))
   /** New numbers for one campaign. Sent alone, so a long send does not make every open page load the whole list again and again. */
   const counted = ({ tenant, ...c }: Tally) => tell(tenant, 'campaign', c)
   const inside: Deps = { ...deps, changed }, base = config.publicUrl || 'http://localhost'
@@ -161,10 +165,15 @@ export function serve(deps: Deps, config: Config) {
     const mime = Buffer.from(get('body-mime'), 'latin1')
     if (!mime.length) return reply(req, res, 406, { error: 'raw message missing' })
     const outcomes = []
-    for (const to of [...new Set(get('recipient').split(','))].slice(0, 20)) outcomes.push(await receive(inside, to, mime))
+    for (const to of [...new Set(get('recipient').split(','))].slice(0, 20)) {
+      if (!isDesk(to, domain)) { outcomes.push(await receive(inside, to, mime)); continue }
+      if (!(await arrive(db, domain, mime, [to], sign.slice(0, 40), now(), deps.resolver))) return reply(req, res, 503, { error: 'busy' }) // Mailgun tries again later
+      outcomes.push('ticket'); asked()
+    }
     used.set(sign, Date.now())
     reply(req, res, 200, { outcomes })
   }
+  const listener: Listener = { deps: inside, asked, heard: (tenant) => (tenant ? changed(tenant) : config.kick?.()) }
   async function brevoHook(req: IncomingMessage, res: ServerResponse) {
     if (!config.brevoHook || !same(String(req.headers.authorization ?? ''), 'Bearer ' + config.brevoHook)) return reply(req, res, 401, { error: 'not allowed' })
     const e = JSON.parse((await body(req, MB)).toString()) as Record<string, unknown>, kind = ({ delivered: 'delivered', soft_bounce: 'soft', blocked: 'soft', error: 'soft', hard_bounce: 'bounce', invalid_email: 'bounce', spam: 'spam', complaint: 'spam', unsubscribed: 'left' } as Record<string, Report['kind']>)[String(e.event)]
@@ -209,7 +218,8 @@ export function serve(deps: Deps, config: Config) {
         const ticket = randomBytes(24).toString('base64url'); permits.forEach((p, k) => { if (p.until < Date.now()) permits.delete(k) }); permits.set(ticket, { hash: w.hash, until: Date.now() + 12e4 }); return reply(req, res, 200, { ticket })
       }
       if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
-      if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email }, to: config.support ?? `support@${domain}` }, input, now())); config.kick?.(); return reply(req, res, 200, { ok: true }) }
+      if (route === '/tickets') { await changeTicket(db, await who(req), config.founder, domain, input, now()); config.kick?.(); asked(); return reply(req, res, 200, { ok: true }) }
+      if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email } }, input, now())); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email } = await who(req, need); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
       if (route === '/auth/me') {
@@ -222,9 +232,10 @@ export function serve(deps: Deps, config: Config) {
       if (route === '/account') return reply(req, res, 200, await account.account(site, await who(req), now()))
       if (route === '/team') return reply(req, res, 200, await team(site, await who(req)))
       if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.trash].flatMap((x: Made) => [x.by, x.edited?.by]))
-        return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true } : {}) }, canConnect: !!config.carriers }) }
+        return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true, tickets: await waiting(db) } : {}) }, canConnect: !!config.carriers }) }
       if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
       if (route === '/corrections') return reply(req, res, 200, await corrections(db, await who(req), config.founder))
+      if (route === '/tickets') { const w = await who(req), id = new URL(req.url!, 'http://x').searchParams.get('id'); return reply(req, res, 200, id ? await ticketLines(db, w, config.founder, id) : await tickets(db, w, config.founder)) }
       if (route === '/export') return await download(req, res)
       const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []
       if (kind) { const { tenant } = await who(req), found = await db.tenant<object | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, found) }
@@ -277,6 +288,7 @@ export function serve(deps: Deps, config: Config) {
         return reply(req, res, 200, {})
       }
       if (pathname === '/hooks/mail/mime' && req.method === 'POST') return await mailHook(req, res)
+      if (pathname === '/hooks/amazon' && req.method === 'POST' && config.amazon) return (await config.amazon.hear(await body(req, MB), listener)) ? reply(req, res, 200, { ok: true }) : reply(req, res, 401, { error: 'not allowed' })
       if (pathname === '/hooks/brevo' && req.method === 'POST') return await brevoHook(req, res)
       if (pathname.startsWith('/media/') && req.method === 'GET') {
         const p = await picture(db, pathname.slice(7))
@@ -293,5 +305,5 @@ export function serve(deps: Deps, config: Config) {
   })
   server.requestTimeout = 60_000
   server.on('close', () => clearInterval(beat))
-  return { server, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
+  return { server, listener, changed, counted, tell, close: () => { streams.forEach((s) => s.forEach((_, r) => r.end())); return new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() }) } }
 }

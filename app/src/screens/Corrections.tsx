@@ -9,8 +9,8 @@ import { startPick } from '../shell/Pick'
 import { Button, Checkbox, copyString, IconButton, SkeletonRows, StateMessage, Tabs, toast } from '../ui'
 import { ListFrame, LoadError } from './frame'
 
-const PAGES: Record<string, string> = { '': 'לייבי', home: 'סקירה', templates: 'תבניות', write: 'כתיבה', campaigns: 'דיוורים', groups: 'קבוצות', files: 'קבצים', domain: 'דומיין', team: 'צוות', account: 'החשבון שלי', subscribers: 'מנויים', import: 'ייבוא רשימה', activity: 'יומן פעילות', trash: 'סל מחזור', corrections: 'תיקונים' }
-const pageName = (p: string) => PAGES[p.split('/')[0]] ?? p
+const PAGES: Record<string, string> = { '': 'לייבי', home: 'סקירה', templates: 'תבניות', write: 'כתיבה', campaigns: 'דיוורים', groups: 'קבוצות', files: 'קבצים', domain: 'דומיין', team: 'צוות', account: 'החשבון שלי', subscribers: 'מנויים', import: 'ייבוא רשימה', activity: 'יומן פעילות', trash: 'סל מחזור', tickets: 'פניות לתמיכה', corrections: 'תיקונים' }
+export const pageName = (p: string) => PAGES[p.split('/')[0]] ?? p
 const say = async (c: Parameters<typeof fix>[0], text?: string, back?: Parameters<typeof fix>[0], then?: Parameters<typeof fix>[0]) => { const bad = await fix(c); if (bad ?? text) toast(bad ?? text!, !bad && back ? { label: 'ביטול', run: () => void fix(back).then(() => then && fix(then)) } : undefined) }
 
 export function Corrections() {

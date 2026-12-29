@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, describe, it } from 'node:test'
-import { settings } from '../src/config.ts'
 import { serve } from '../src/http.ts'
 import { enqueue, toOwner } from '../src/mail.ts'
 import { createStudio } from '../src/people.ts'
@@ -44,21 +43,19 @@ describe('Shabbat and festivals: all mail', () => {
 })
 
 describe('a message to support', () => {
-  const ask = (input: object, tenant = k.tenant, now = WED) => k.db.tenant(tenant, (q) => askSupport(q, { tenant, domain: DOMAIN, to: 'help@laiby.example' }, input, now))
-  it('is kept and mailed, and an answer goes to the owner', async () => {
-    await ask({ id: 'm1', text: ' לא מצליחים לייבא ', page: 'import' }); await letters(k.db, k.provider, guard(assur), () => WED)
-    const [m] = k.sent; assert.equal(m.to, 'help@laiby.example'); assert.equal(m.replyTo!.email, 'owner@studio.example'); assert.match(m.text, /^לא מצליחים לייבא\n/); assert.match(m.text, /import/)
-    const [s] = await k.db.system((q) => q('select body, page from support')); assert.deepEqual(s, { body: 'לא מצליחים לייבא', page: 'import' })
+  const ask = (input: object, tenant = k.tenant, now = WED) => k.db.tenant(tenant, (q) => askSupport(q, { tenant, domain: DOMAIN }, input, now))
+  it('is kept, and nothing is mailed', async () => {
+    await ask({ id: 'm1', text: ' לא מצליחים לייבא ', page: 'import' }); assert.deepEqual(await statuses(), [])
+    const [s] = await k.db.system((q) => q('select body, page, email from support')); assert.deepEqual(s, { body: 'לא מצליחים לייבא', page: 'import', email: 'owner@studio.example' })
     assert.equal((await k.db.system((q) => q("select 1 from audit where action = 'support'"))).length, 1)
   })
-  it('the same message sent again is one message', async () => { await ask({ id: 'm1', text: 'א' }); await ask({ id: 'm1', text: 'א' }); assert.deepEqual(await statuses(), ['support queued']) })
-  it('refuses an empty, a too long and a nameless message', async () => { for (const bad of [{ id: 'a', text: '  ' }, { id: 'a', text: 'x'.repeat(SUPPORT_MAX + 1) }, { id: 'a' }, { text: 'x' }, { id: 'a b', text: 'x' }, { id: 'x'.repeat(81), text: 'x' }]) await assert.rejects(ask(bad)); assert.deepEqual(await statuses(), []) })
+  it('the same message sent again is one ticket', async () => { await ask({ id: 'm1', text: 'א' }); await ask({ id: 'm1', text: 'א' }); assert.equal((await k.db.system((q) => q('select 1 from tickets'))).length, 1) })
+  it('refuses an empty, a too long and a nameless message', async () => { for (const bad of [{ id: 'a', text: '  ' }, { id: 'a', text: 'x'.repeat(SUPPORT_MAX + 1) }, { id: 'a' }, { text: 'x' }, { id: 'a b', text: 'x' }, { id: 'x'.repeat(81), text: 'x' }]) await assert.rejects(ask(bad)); assert.equal((await k.db.system((q) => q('select 1 from tickets'))).length, 0) })
   it('no more than ten an hour', async () => { for (let i = 0; i < 10; i++) await ask({ id: 'm' + i, text: 'א' }); await assert.rejects(ask({ id: 'm10', text: 'א' }), /שעה/); await ask({ id: 'm11', text: 'א' }, k.tenant, new Date(WED.getTime() + 37e5)) })
   it('one studio never sees what another wrote', async () => {
     await ask({ id: 'm1', text: 'סוד' }); const other = await k.db.system((q) => createStudio(q, { name: 'אחר', handle: 'acher', owner: 'o@other.example' }))
     assert.equal((await k.db.tenant(other, (q) => q('select * from support'))).length, 0); await ask({ id: 'm1', text: 'משלנו' }, other)
   })
-  it('the address comes from the settings, or support@ our domain', () => { assert.equal(settings({ MAIL_DOMAIN: 'laiby.app' }).support, 'support@laiby.app'); assert.equal(settings({ SUPPORT_EMAIL: 'me@post.example' }).support, 'me@post.example'); assert.throws(() => settings({ SUPPORT_EMAIL: 'a@b.example, c@d.example' }), /SUPPORT_EMAIL/) })
   it('needs a signed-in owner', async () => {
     const web = serve(k.deps, { mailgunKey: '', brevoHook: '', publicUrl: '', app: '.' }); await new Promise<void>((ok) => web.server.listen(0, ok))
     const r = await fetch(`http://localhost:${(web.server.address() as { port: number }).port}/api/support`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"id":"a","text":"b"}' }); await web.close(); assert.equal(r.status, 401)

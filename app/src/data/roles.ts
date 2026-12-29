@@ -42,7 +42,7 @@ export const NEEDS: Record<Action['do'], Ability> = {
 export const needs = (a: { do: string }): Ability | undefined => (Object.hasOwn(NEEDS, a.do) ? NEEDS[a.do as Action['do']] : undefined)
 export const REFUSED = 'אין לך הרשאה לפעולה הזאת. אפשר לבקש ממי שמנהלים את הצוות'
 
-export type Me = Rights & { id: string; name: string; email: string; /** Runs Laiby itself, and may note corrections. */ founder?: true }
+export type Me = Rights & { id: string; name: string; email: string; /** Runs Laiby itself: answers the tickets and notes corrections. */ founder?: true; /** Tickets that wait for an answer. Only for the founder. */ tickets?: number }
 export type Member = Rights & { id: string; name: string; email: string; /** Whether a second step is set. */ second: boolean; seen?: string; since: string }
 export type Invitation = Rights & { id: string; email: string; at: string; until: string }
 export type Team = { members: Member[]; invitations: Invitation[]; /** Who gets the notices of the business. */ notices: string }

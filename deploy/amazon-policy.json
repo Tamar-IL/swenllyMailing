@@ -1,0 +1,64 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Mail",
+      "Effect": "Allow",
+      "Action": [
+        "ses:SendEmail",
+        "ses:SendRawEmail",
+        "ses:GetAccount",
+        "ses:CreateEmailIdentity",
+        "ses:GetEmailIdentity",
+        "ses:PutEmailIdentityFeedbackAttributes",
+        "ses:PutEmailIdentityDkimSigningAttributes",
+        "ses:DescribeActiveReceiptRuleSet",
+        "ses:DescribeReceiptRule",
+        "ses:UpdateReceiptRule"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NeverAsTheOlderSystem",
+      "Effect": "Deny",
+      "Action": [
+        "ses:SendEmail",
+        "ses:SendRawEmail"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "ses:FromAddress": "*@mg.swenlly.com"
+        }
+      }
+    },
+    {
+      "Sid": "NeverChangeTheOlderSystem",
+      "Effect": "Deny",
+      "Action": [
+        "ses:Create*",
+        "ses:Put*",
+        "ses:Update*",
+        "ses:Delete*"
+      ],
+      "Resource": "arn:aws:ses:*:*:identity/*mg.swenlly.com"
+    },
+    {
+      "Sid": "Store",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::laiby-mail-*"
+    },
+    {
+      "Sid": "StoredMail",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::laiby-mail-*/in/*"
+    }
+  ]
+}

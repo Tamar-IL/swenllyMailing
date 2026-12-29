@@ -20,7 +20,7 @@ Checked on 2026-12-29 by reading the code and running the tests. The standard is
 | 13 | Hebrew dates | Part | In the scheduling calendar | Beside the other dates; names of festivals |
 | 14 | Notifications in the app | No | Live arrivals; "needs attention" on the overview | Bell, unread count, settings |
 | 15 | Warning when scheduling for Shabbat or Yom Tov | Done | Such a time cannot be chosen, and the reason is shown. This is stricter than a warning | — |
-| 16 | A message to support | Done | From both menus and from Laiby. Kept in the database, mailed to `SUPPORT_EMAIL`, and an answer goes to the owner | Not tried with a live mail account |
+| 16 | A message to support | Done | From both menus, from Laiby and by mail to `support@`. All become tickets on a screen for `FOUNDER_EMAIL` only; the answer leaves by mail and a reply joins the ticket. Nothing reaches the founder's own mailbox | Not tried with a live mail account |
 
 ## Security in detail
 

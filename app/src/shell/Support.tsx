@@ -1,4 +1,4 @@
-/** A message to the people who run Laiby. It opens from both menus and from the bubble; the answer comes by mail. */
+/** A message to the people who run Laiby. It opens from both menus and from the bubble; it becomes a ticket on their screen, and the answer comes by mail. */
 import { useState } from 'react'
 import { api, connected } from '../data/api'
 import { db, newId } from '../data/db'

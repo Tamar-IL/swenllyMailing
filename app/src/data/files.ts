@@ -7,11 +7,11 @@ export type SharedFile = { id: string; title: string; name: string; size: number
 /** One request. `asked`: not on the list, so the person was asked to answer once. */
 export type FileRequest = { id: string; file: string; email: string; name: string; at: string; outcome: 'sent' | 'asked' | 'refused' | 'failed'; reason?: string }
 
-/** Brevo takes files under 4 MB. */
+/** Under 4 MB: some mailboxes refuse heavy mail, and Brevo takes no more. */
 export const FILE_MAX = 4_000_000
 /** All files attached to one mail. Many mailboxes refuse a mail of more than 10 MB, and packing adds a third. */
 export const MAIL_MAX = 7_000_000
-/** Kinds of file that Brevo sends. Programs and web pages are left out on purpose. */
+/** Kinds of file that mail services carry. Programs and web pages are left out on purpose. */
 export const FILE_KINDS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'txt', 'rtf', 'odt', 'ods', 'jpg', 'jpeg', 'png', 'gif', 'tif', 'tiff', 'zip', 'mp3', 'm4a', 'wav', 'ics']
 export const kindOf = (name: string) => /\.([a-z0-9]{1,5})$/i.exec(name)?.[1].toLowerCase() ?? ''
 export const cleanName = (raw: string) => raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}\\/:*?"<>|]/gu, ' ').replace(/\s+/g, ' ').trim().slice(-120).trim()

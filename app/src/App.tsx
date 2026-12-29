@@ -22,11 +22,12 @@ import { Home } from './screens/Home'
 import { Import } from './screens/Import'
 import { Showcase } from './showcase/Showcase'
 import { Team } from './screens/Team'
+import { Tickets } from './screens/Tickets'
 import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, tickets: Tickets, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()

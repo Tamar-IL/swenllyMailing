@@ -7,7 +7,8 @@ import { Problem } from './studio.ts'
 
 const word = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\u0000/g, '').trim().slice(0, max) : '')
 const PARTS = ['path', 'label', 'kind', 'size', 'menu', 'version', 'role'] as const
-const only = (w: Who, founder?: string) => { if (!founder || w.email !== founder) throw new Problem('not found', 404) }
+/** Whoever runs Laiby, and nobody else. To others the page does not exist. */
+export const only = (w: Who, founder?: string) => { if (!founder || w.email !== founder) throw new Problem('not found', 404); if (!w.has) throw new Problem('כדי לפתוח את המסך הזה צריך להוסיף אימות נוסף בחשבון', 403) }
 export async function corrections(db: Database, w: Who, founder?: string): Promise<Correction[]> {
   only(w, founder)
   const rows = await db.system((q) => q('select * from corrections where user_id = $1 order by at desc limit 500', [w.id]))

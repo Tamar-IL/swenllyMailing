@@ -3,7 +3,7 @@
 One stack, `laiby`: the site (`laiby-web`) and its database (`laiby-db`). It runs on the shared server whose ports 80 and 443
 belong to the Caddy of whatsapp-web-client. It opens no port of its own, and does not touch the older system at `mailing.swenlly.com`.
 
-**Not yet tried:** `docker build` on the real server, and live Mailgun and Brevo accounts. Everything else here was run; see `docs/progress.md`.
+**Not yet tried:** `docker build` on the real server, and Laiby with a live Amazon account. Everything else here was run; see `docs/progress.md`.
 
 ## Addresses
 
@@ -12,61 +12,51 @@ belong to the Caddy of whatsapp-web-client. It opens no port of its own, and doe
 | `https://laiby.app` | The site |
 | `<studio>@laiby.app`, `<studio>.<group>@laiby.app` | Joining. **The address is the sign-up form**, so it is as short as possible |
 | `laiby@laiby.app` | Sign-in codes |
-| `info@`, `support@`, `postmaster@`, `abuse@` | Reserved: no studio can take them. Mailgun forwards them to your own mailbox (step 2) |
+| `info@`, `support@`, `postmaster@`, `abuse@` | Reserved: no studio can take them. Mail to them becomes a ticket on the screen "פניות לתמיכה", which only you see. Nothing is passed on to your own mailbox |
 
-Mail to all of `laiby.app` goes to Mailgun, so do not also connect a Zoho or Google mailbox to this domain.
+Mail to all of `laiby.app` goes to Amazon, so do not also connect a Zoho or Google mailbox to this domain.
 Do not change the mail domain after the first address is printed: the old addresses would stop working.
 
-## 1. Accounts
+## 1. Amazon: a key for Laiby
 
-1. **Mailgun:** add the domain `laiby.app`, region **EU**.
-2. **Brevo:** Senders & Domains → add and authenticate `laiby.app`.
-3. **Cloudflare → DNS:** enter the records both show. Mail records and the site records are all **DNS only** (grey cloud).
+Amazon sends and receives all the mail. The account is the one the older system uses. It is approved for 50,000 mails a day in **Stockholm (`eu-north-1`)**,
+so stay in that region. Nothing of the older system is changed, but both share the daily limit **and the reputation**: too many complaints in one stop both.
 
-| Record | Rule |
-|---|---|
-| MX on `laiby.app` | Mailgun's two hosts only |
-| SPF (TXT, `v=spf1 …`) | **One** record on the name. If both ask for one, join them: `v=spf1 include:<mailgun's> include:<brevo's> ~all` |
-| DKIM | One from each service. They have different names and live side by side |
-| DMARC (TXT on `_dmarc`) | One record. Start with `p=none`; move to `p=quarantine` after two quiet weeks |
-| A on `laiby.app` and `www` | The server's IP address. Add these last, just before step 4 |
+In the AWS console:
 
-## 2. Mailgun routes
+1. **IAM → Policies → Create policy → JSON:** paste `amazon-policy.json` from this folder, and name it `laiby`. Then once more with `amazon-setup-policy.json`, named `laiby-setup`.
+2. **IAM → Users → Create user** `laiby`, without console access. Attach both policies.
+3. In that user: **Security credentials → Create access key → Application running outside AWS.** Keep the page open for step 2.
 
-**First route, priority 0:** forward to your own mailbox, and tick **Stop**. Expression:
+Everything else in Amazon is made by a command, in step 2. `laiby-setup` is needed only for that command: take it off the user at the end of step 3.
+The key can neither send as `mg.swenlly.com`, the older system's domain, nor change it. Other names under `swenlly.com` can be connected like any customer's, and Laiby takes in only the mail of its own domains.
 
-```
-match_recipient("^(info|support|postmaster|abuse)@laiby.app$")
-```
-
-**Second route, priority 10:** forward to `https://laiby.app/hooks/mail/mime`, and tick **Stop**. Expression:
-
-```
-match_recipient(".*@laiby.app")
-```
-
-The address must end in `/mime`: only then does the whole signed message arrive.
-
-## 3. Brevo settings
-
-- **Tracking:** Settings → Transactional emails → Tracking: turn tracking off, or choose anonymous. If the account offers
-  per-contact tracking consent, turn that on; the server already asks for no tracking.
-  Brevo may still add an open pixel and pass **links and buttons through its own address, which a filter can block**. Check a real mail in step 6.
-- **Authorized IPs:** if blocking of unknown addresses is on, add the server's IP address.
-
-## 4. Install, on the server
+## 2. Install, on the server
 
 ```bash
 git clone -b claude/quirky-heisenberg-s8ggaz https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
 cd /opt/laiby/deploy
 ./make-secrets.sh
-nano laiby.env              # MAILGUN_SIGNING_KEY (HTTP webhook signing key) and BREVO_KEY; MAILGUN_API_KEY to open "דומיין". Never in a chat
+nano laiby.env              # AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and FOUNDER_EMAIL (the address you sign in with). Never in a chat
 docker compose build
+docker compose run --rm laiby-web node src/amazon-setup.ts   # prepares Amazon and prints the DNS records of step 3
 RELEASE=$(git rev-parse --short HEAD) docker compose up -d
 docker compose logs laiby-web   # "Laiby is running on https://laiby.app"
 ```
 
 The server refuses to start while a setting is missing or wrong, and says which.
+
+## 3. DNS, in Cloudflare
+
+Save the records that the command printed as a text file, and load it: **DNS → Records → Import and Export**. All are **DNS only** (grey cloud).
+
+| Record | Rule |
+|---|---|
+| MX on `laiby.app` | Amazon's one host only. Remove Mailgun's, if they are there |
+| Three CNAME, `…_domainkey` | Amazon's signature on every mail |
+| MX and TXT on `bounce.laiby.app` | Return address of undelivered mail |
+| DMARC (TXT on `_dmarc`) | One record. Start with `p=none`; move to `p=quarantine` after two quiet weeks |
+| A on `laiby.app` and `www` | The server's IP address |
 
 Then the public address. Append with `>>`: that file is mounted alone, and an editor that replaces it leaves Caddy reading the old copy.
 
@@ -75,18 +65,25 @@ cat Caddyfile.snippet >> /root/whatsapp-web-client/deploy/Caddyfile
 docker exec whatsapp-web-client-caddy-1 caddy validate --config /etc/caddy/Caddyfile
 docker exec whatsapp-web-client-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 curl https://laiby.app/health
-./brevo-webhook.sh
+cd /opt/laiby/deploy && docker compose run --rm laiby-web node src/amazon-setup.ts
 ```
+
+The second run connects Amazon to the site, now that it answers. `docker compose logs laiby-web` then says `Amazon is now connected to this server`.
+It only adds what is missing, and shows whether the domain is verified. Once it says `verified`, detach `laiby-setup` from the user in IAM.
 
 If Cloudflare's orange cloud is ever turned on for the site, change `PROXIES` to `2` and run `docker compose up -d`.
 
 ### Domains of the studios
 
-With `MAILGUN_API_KEY` set, the screen "דומיין" opens a studio's own domain at Brevo and Mailgun, shows its records, checks them and
-adds its Mailgun route (priority 20) by itself. Without the key the screen still guides the purchase, and connecting stays closed.
-Mailgun and Brevo plans limit how many domains one account may hold; check yours before offering this widely.
+The screen "דומיין" opens a studio's own domain at Amazon, shows its records and checks them. Nothing needs to be done by hand.
+Amazon approves a domain by itself, usually within minutes and at most in three days; Laiby looks again every quarter of an hour.
 
-## 5. Open a studio
+### Without Amazon
+
+Brevo (sending) with Mailgun (receiving) still works: leave the `AMAZON_…` lines empty and add `BREVO_KEY`, `BREVO_HOOK_TOKEN` (24 characters or more),
+`MAILGUN_SIGNING_KEY` and, for the studios' domains, `MAILGUN_API_KEY`. Forward Mailgun's route to `https://laiby.app/hooks/mail/mime`, and run `./brevo-webhook.sh`.
+
+## 4. Open a studio
 
 ```bash
 docker compose exec laiby-web node src/tenant.ts "סטודיו אגוז" egoz owner@example.com
@@ -100,7 +97,7 @@ Someone who lost the second step **and** the recovery codes: a full manager of t
 docker compose exec laiby-web node src/tenant.ts reset-second owner@example.com
 ```
 
-## 6. Before the first customer
+## 5. Before the first customer
 
 Do each one from an ordinary mailbox **and** from a filtered device.
 
@@ -112,13 +109,14 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 - [ ] A mail with a **file button**: the button opens a ready mail; the file comes back to a person on the list, and to a stranger after one answer. Try a file close to 4 MB
 - [ ] A test domain connects through "דומיין", and a mail sent from it shows `pass`
 - [ ] "הסרה" removes the person, and the next mail does not reach them
-- [ ] The campaign shows the mail as delivered, so Brevo's reports arrive
+- [ ] The campaign shows the mail as delivered, so Amazon's reports arrive
+- [ ] A mail to `bounce@simulator.amazonses.com`, added as a subscriber, blocks that address
 - [ ] A mail to `info@laiby.app` reaches your own mailbox
 - [ ] A backup was made and restored (below)
 
-Then start small and raise the number week by week: the domain has no history. Brevo's free plan sends 300 mails a day.
+Then start small and raise the number week by week: the domain has no history. Amazon reviews an account from about 5% returned mails or 0.1% complaints, so old lists go out in parts.
 
-## 7. Google, errors and alerts
+## 6. Google, errors and alerts
 
 **Google sign-in.** In Google Cloud: APIs & Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origins: `https://laiby.app` (nothing after it).
 No redirect address and no client secret are needed. Put the client ID in `GOOGLE_CLIENT_ID`. On the consent screen, publish the app. Where a filter blocks Google, the button does not appear and the mailed code still works.

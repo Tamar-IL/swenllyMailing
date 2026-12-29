@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -132,7 +132,7 @@ test('import: interruption and reload', { ...DESK, hash: 'import?fail' }, async 
 })
 test('import: real files and paste', { ...DESK, hash: 'import' }, async (p) => {
   const file = (name, body) => p.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
-  await file('ריק.csv', ''); ok(await p.getByText('הקובץ ריק').isVisible(), 'empty'); await file('a.pdf', 'x'); ok(await p.locator('.dropError').isVisible(), 'type'); await file('רשימה.csv', 'שם;מייל\nדנה לוי;dana.levi@example.com\n'); ok(await p.locator('.columns > div').count() === 2, 'columns')
+  await file('ריק.csv', ''); await p.getByText('הקובץ ריק').waitFor(); await file('a.pdf', 'x'); await p.locator('.dropError', { hasNotText: 'הקובץ ריק' }).waitFor(); await file('רשימה.csv', 'שם;מייל\nדנה לוי;dana.levi@example.com\n'); await p.locator('.columns > div').first().waitFor(); ok(await p.locator('.columns > div').count() === 2, 'columns')
   await p.locator('.steps button').first().click(); await p.getByText('הדבקת רשימה').click(); await p.locator('.pasteBox').fill('דנה <dana2@example.com>\nשרה <sara2@example.com>'); await p.getByText('בדיקת הרשימה').click(); await p.locator('.stepBar .dark').click(); ok(await p.getByText('הרשימה מוכנה').isVisible(), 'ready')
 })
 
@@ -177,7 +177,7 @@ test('review: focus returns to the row; Back closes a dialog', { ...DESK, hash: 
 /* Two ways to work */
 test('the menus differ, and the switch keeps the open mail', { ...DESK, hash: '' }, async (p) => {
   ok(await p.locator('.hist').count() > 3 && !(await p.locator('.places, .laiby').count()), 'with Laiby: conversations'); await p.locator('.hist button', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.ways button').nth(1).click(); await p.locator('.writing .mail').waitFor()
-  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 8 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
+  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 9 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
   await p.locator('.ways button').first().click(); await p.locator('.chat .messages').waitFor(); ok(await p.locator('.art .mail').getByText('נעים להכיר.').isVisible() && !(await p.locator('.laiby').count()), 'and back')
   await p.goto(base + '/#/home'); for (const [t, sel] of [['דיוורים', '.mails'], ['מנויים', '.trend'], ['קבוצות', '.joins'], ['תבניות', '.choices'], ['ייבוא רשימה', '.dropzone, .drop'], ['סקירה', '.overview']]) { const b = p.locator('.places button', { hasText: t }); await b.click(); await p.locator(sel).first().waitFor({ timeout: 4000 }); ok(await b.getAttribute('aria-current') === 'page', t) }
 })
@@ -188,6 +188,11 @@ test('the switch: icons with names, in the wide and the narrow menu', { ...DESK,
 test('a message to support: from the menu and from Laiby, honest in the demo, words kept', { ...DESK, hash: 'home' }, async (p) => {
   await p.locator('.toSupport').click(); ok(await p.locator('dialog').getByText('זו הדגמה').isVisible() && await p.locator('dialog .dark').isDisabled(), 'does not pretend to send'); await p.locator('dialog textarea').fill('הייבוא נעצר'); await p.keyboard.press('Escape')
   await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך פונים לתמיכה?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').click(); ok(await p.locator('dialog textarea').inputValue() === 'הייבוא נעצר', 'kept')
+})
+test('tickets: read, answer, honest in the demo, close and undo', { ...DESK, hash: 'home' }, async (p) => {
+  const item = p.locator('.places button', { hasText: 'פניות לתמיכה' }); ok(await item.locator('.waits').textContent() === '2', 'the menu says how many wait'); await item.click(); await p.locator('.rowMain', { hasText: 'הייבוא נעצר' }).click(); const d = p.locator('.detail')
+  await d.getByText('240 כתובות').waitFor(); await d.locator('.bar .dark').click(); ok(await d.locator('.answer .error').isVisible(), 'empty'); await d.locator('textarea').fill('תודה, זה תוקן'); await p.locator('.rowMain', { hasText: 'חיבור דומיין' }).click(); await d.getByText('לא ניתן לאמת').waitFor(); await p.locator('.rowMain', { hasText: 'הייבוא נעצר' }).click(); await d.getByText('240 כתובות').waitFor(); ok(await d.locator('textarea').inputValue() === 'תודה, זה תוקן', 'words kept')
+  await d.locator('.bar .dark').click(); await p.locator('.toast', { hasText: 'לא נשלח מייל' }).waitFor(); ok(await d.locator('.ours').count() === 1 && await item.locator('.waits').textContent() === '1', 'answered'); await p.locator('.rowMain').first().click(); await d.getByLabel('סגירת הפנייה').click(); await p.getByText('אין פניות שממתינות').waitFor(); await p.locator('.toast button').click(); await p.locator('.rowMain', { hasText: 'חיבור דומיין' }).waitFor()
 })
 /* People and permissions */
 const openMe = async (p, item) => { await p.locator('.desk .meButton').click(); await p.getByRole('menuitem', { name: item }).click() }
@@ -241,7 +246,7 @@ test('files: upload, rename, a mail with its button, refused types', { ...DESK, 
 test('files: the button can be added in the editor', { ...DESK, hash: 'write/0' }, async (p) => {
   if (!(await p.locator('.localTools').count())) { await p.getByLabel('עריכת תוכן').click(); await p.locator('.art .u-text').first().click() }
   await p.locator('.localTools').getByLabel('הוספת בלוק').click(); await p.locator('#blockShelf').getByText('קובץ מצורף').click(); await p.locator('.filePick button').first().click(); ok(await p.locator('.art .u-file').count() === 1, 'added')
-  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await soon(async () => (await p.locator('.art .u-file .attached').textContent()).includes('+'), 'address')
+  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await p.locator('.sEnd .dark').click(); await soon(async () => (await p.locator('.art .u-file .attached').textContent()).includes('רשימת ציוד לסדנה'), 'the other file')
 })
 test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async (p) => {
   const input = p.locator('.domainPage input'); await input.fill('gmail.com'); await p.keyboard.press('Enter'); ok(await p.locator('.domainPage .error').isVisible(), 'refused'); await input.fill('https://egoz.co.il/x'); await p.keyboard.press('Enter')
@@ -249,7 +254,7 @@ test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async 
   await p.getByRole('button', { name: 'בדיקת הרשומות' }).click(); await p.locator('.joinHero').getByText('egoz@egoz.co.il').waitFor(); await p.getByRole('button', { name: 'ניתוק הדומיין' }).click(); await p.locator('dialog .red').click(); await p.locator('.joinHero').getByText('egoz@laiby.example').waitFor()
 })
 test('laiby: tells the DNS records of a domain', { ...DESK, hash: 'home' }, async (p) => {
-  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('חברי את egoz.co.il'); await p.keyboard.press('Enter'); await p.locator('.hers .record').first().waitFor(); ok(await p.locator('.hers .record').count() === 7, 'records'); ok((await p.locator('.hers .record').nth(1).textContent()).includes('mxa.eu.mailgun.org'), 'value')
+  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('חברי את egoz.co.il'); await p.keyboard.press('Enter'); await p.locator('.hers .record').first().waitFor(); ok(await p.locator('.hers .record').count() === 6, 'records'); ok((await p.locator('.hers .record').nth(1).textContent()).includes('inbound-smtp.eu-north-1.amazonaws.com'), 'value')
 })
 test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, async (p) => {
   await p.locator('.composer textarea').fill('איפה קונים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.message.assistant').getByText('Cloudflare').first().waitFor()

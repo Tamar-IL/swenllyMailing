@@ -617,3 +617,19 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .logList li > .grow { flex: 1 1 calc(100% - 100px); }
   .logWho { order: 4; flex: 1 0 100%; max-width: none; padding-inline-start: 44px; font-size: var(--text-12); }
 }
+.tickets .tr { grid-template-columns: minmax(0, 1fr) minmax(0, 190px) 130px; min-height: 54px; }
+.tickets .cName, .tickets .cMail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticketTalk { display: grid; gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
+.ticketTalk li { padding: 12px 15px; border-radius: var(--r-bubble); background: var(--fill-soft); }
+.ticketTalk .ours { background: none; border: 1px solid var(--line-soft); }
+.ticketTalk small { font-size: var(--text-12); }
+.ticketTalk p { margin: 4px 0 0; font-size: var(--text-14); white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { margin-top: 22px; }
+.answer textarea { height: 130px; margin: 5px 0 0; padding: 10px; border: 1px solid var(--line-input); border-radius: var(--r-control); font-size: var(--text-15); }
+@container page (max-width: 620px) {
+  .tickets .tr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; min-height: 62px; }
+  .tickets .head { display: none; }
+  .tickets .cName { grid-area: 1 / 1 / 2 / 3; align-self: end; }
+  .tickets .cMail { grid-area: 2 / 1; align-self: start; font-size: var(--text-13); }
+  .tickets .cDate { grid-area: 2 / 2; align-self: start; font-size: var(--text-12); }
+}

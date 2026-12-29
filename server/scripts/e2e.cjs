@@ -4,7 +4,7 @@ const { chromium } = require('playwright'), { createHmac } = require('node:crypt
 ;(async () => {
   const out = process.argv[2], { setup, letter, giveApp, DOMAIN } = await import('../test/kit.ts'), { serve } = await import('../src/http.ts'), { flush } = await import('../src/mail.ts')
   let n0 = 0; const k = await setup(), app = await giveApp(k), kick = () => setTimeout(() => flush(k.db, k.provider).catch(console.error), 20)
-  const web = serve(k.deps, { mailgunKey: 'mg', brevoHook: '', publicUrl: 'http://localhost', app: path.resolve(__dirname, '../../app/dist'), kick })
+  const web = serve(k.deps, { mailgunKey: 'mg', brevoHook: '', publicUrl: 'http://localhost', app: path.resolve(__dirname, '../../app/dist'), kick, founder: 'owner@studio.example' })
   await new Promise((ok) => web.server.listen(0, '127.0.0.1', ok))
   const url = `http://127.0.0.1:${web.server.address().port}`, until = async (f, what) => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)) } throw new Error('never happened: ' + what) }
   const arrive = async (o, to = 'egoz@' + DOMAIN) => { const t = String(Math.floor(Date.now() / 1000)), r = await fetch(url + '/hooks/mail/mime', { method: 'POST', body: new URLSearchParams({ recipient: to, timestamp: t, token: 'x' + ++n0, signature: createHmac('sha256', 'mg').update(t + 'x' + n0).digest('hex'), 'body-mime': (await letter({ ...o, to })).toString() }) }); return (await r.json()).outcomes[0] }
@@ -28,7 +28,8 @@ const { chromium } = require('playwright'), { createHmac } = require('node:crypt
     await p.goto(url + '/#/subscribers'); await p.getByRole('button', { name: /פעילים/ }).click(); await p.locator('.tr', { hasText: 'מרים כהן' }).locator('.rowMain').click(); await p.locator('.detail').getByLabel('הסרה מהרשימה').click(); await p.waitForTimeout(700)
     await p.locator('.toast button', { hasText: 'ביטול' }).click(); await until(async () => (await (await p.request.get(url + '/api/state')).json()).subscribers.find((x) => x.name === 'מרים כהן').status === 'active', 'undo on the server'); ok('undo works after the server refreshed the list')
     const before = k.sent.length; await p.getByLabel('הודעה לתמיכה').click(); await p.getByLabel('מה קרה, או מה חסר?').fill('שאלה על הייבוא'); await p.locator('dialog').getByRole('button', { name: 'שליחה' }).click(); await p.getByText('ההודעה נשלחה לתמיכה').waitFor()
-    const s = await until(() => k.sent[before], 'support mail'); assert.equal(s.to, 'support@' + DOMAIN); assert.equal(s.replyTo.email, 'owner@studio.example'); assert.match(s.text, /שאלה על הייבוא[\s\S]*מסך: subscribers/); ok('a message to support left as mail, and an answer goes to the owner')
+    await p.goto(url + '/#/tickets'); await p.locator('.rowMain', { hasText: 'שאלה על הייבוא' }).click(); await p.locator('.detail').getByText('נכתב במסך מנויים').waitFor(); assert.equal(k.sent.length, before); await p.locator('.detail textarea').fill('בדקנו, זה תוקן'); await p.locator('.detail').getByRole('button', { name: 'שליחת התשובה' }).click()
+    const s = await until(() => k.sent[before], 'answer'); assert.equal(s.to, 'owner@studio.example'); assert.equal(s.from.email, 'support@' + DOMAIN); assert.match(s.text, /^בדקנו, זה תוקן/); await p.getByText('אין פניות שממתינות').waitFor(); await shot('tickets'); await p.goto(url + '/#/subscribers'); ok('a message to support waited as a ticket, and the answer left by mail')
     await p.reload(); await p.locator('.tr', { hasText: 'מרים כהן' }).waitFor(); ok('everything is still there after a refresh')
     assert.deepEqual(errors, []); ok('no errors in the browser')
   } catch (e) { console.error('FAILED', e); if (out) await shot('failed'); process.exitCode = 1 }

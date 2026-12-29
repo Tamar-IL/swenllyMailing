@@ -40,6 +40,9 @@ aside.desk .ways button[aria-pressed=true] { background: var(--pine-hover); colo
 .places button { height: 46px; justify-content: flex-start; gap: 14px; padding: 0 13px; border-radius: var(--r-control); font-size: var(--text-15); color: var(--mint); transition: background var(--t-fast), color var(--t-fast); }
 .places svg { width: 21px; height: 21px; stroke-width: 1.6; }
 .places button:hover { color: var(--text-inverse); }
+.places .waits { margin-inline-start: auto; color: var(--text-inverse); font-size: var(--text-13); font-weight: 700; font-variant-numeric: tabular-nums; }
+.slim.desk .places button { position: relative; }
+.slim.desk .places .waits { position: absolute; inset-block-start: 3px; inset-inline-end: 5px; font-size: var(--text-12); }
 .desk .places button[aria-current=page] { background: var(--fill-inverse-on); color: var(--text-inverse); font-weight: 700; }
 .desk .places button[aria-current=page] svg { color: var(--lime); }
 .joinTag { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: center; justify-items: start; margin-top: auto; padding: 12px 14px; border: 1px solid var(--line-inverse); border-radius: var(--r-pop); background: var(--fill-inverse); text-align: start; color: var(--text-inverse); }

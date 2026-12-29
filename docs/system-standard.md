@@ -5,14 +5,14 @@ Checked on 2026-12-29 by reading the code and running the tests. The standard is
 
 | # | Requirement | State | What exists | What is missing |
 |---|---|---|---|---|
-| 1 | Google sign-in and One Tap | No | Sign-in with a code by mail, tied to the browser that asked | The button, One Tap and the server check. Needs a Google client ID |
-| 2 | Sentry, uptime, alerts | Part | `GET /health` checks the database | Sentry on both sides, a monitor with alerts, a heartbeat for each job. Needs a Sentry project and a monitor account |
+| 1 | Google sign-in and One Tap | Built, not live | The button and One Tap; the server checks signature, audience, issuer, time, verified address and a question tied to the browser. The mailed code stays, for filtered connections | Needs a Google client ID, then a try with real Google |
+| 2 | Sentry, uptime, alerts | Built, not live | Sentry on both sides with addresses and text removed; the screens report through our own server. `GET /health` names what works, 503 when something does not. Every job reports a sign of life | Needs a Sentry DSN and a monitor on `/health`. Source maps are not uploaded. No performance tracing |
 | 3 | No messages on Shabbat or Yom Tov | Done, one gap | Mail to many stops from 14:00 on the eve until 8:00 after. Every other mail asks Hebcal in that window, and waits on any doubt. Our calendar agreed with Hebcal's on every day of 2026–2046 | Holding and releasing are not written to the activity log. Outside the window Hebcal is not asked, on purpose: its faults must not stop ordinary days |
 | 4 | Airtable-style data screens | Part | Subscribers: group, filter, sort, search, edit in place, select many. Campaigns: tabs, search, calendar | Saved views, choosing columns, several sort levels, AND/OR filters, own fields, pictures on a record, duplicate, CSV export |
 | 5 | Created and edited by; activity log | Part | An `audit` table records every action of the owner and every incoming mail | The screen for it. `created_by` and `updated_by` on every table |
 | 6 | Dashboard with quick actions | Done | Overview: next mail, growth, reply rates, what needs attention, recent mails, new mail | — |
 | 7 | "Send to Claude" corrections, without an API | No | — | Button on every screen, `corrections` table, copy for Claude. Visible to the founder only |
-| 8 | Roles, permissions, invitations | No | Each business is separated in the database (row-level security, tested) | One owner for each business today. Users, roles, invitations, a permissions table with tests |
+| 8 | Roles, permissions, invitations | Done | Four roles, and exact abilities for one person; invite only; every role tested against every ability on the server; removal closes open pages at once; changes are recorded and told to the other full managers | A draft stays in the browser of whoever wrote it, so staff cannot yet hand a draft to a manager to send |
 | 9 | Trash with 30-day restore | Part | Undo after every removal; people removed from a list stay under "הוסרו" | A trash screen. A deleted group can come back for one hour only; a deleted draft or file cannot |
 | 10 | Backups and full export | Part | `deploy/backup.sh`: daily copy, checked, kept 14 days; a restore was tried | Copies away from the server, encryption, 30 days, export of all data from the screen |
 | 11 | Full security | Part | See below | See below |
@@ -27,7 +27,11 @@ Checked on 2026-12-29 by reading the code and running the tests. The standard is
 **Exists:** hashed session tokens in an `HttpOnly` cookie, codes limited by address and by visitor, origin check on every change, row-level security, parameterised queries,
 input checked on the server, content security policy, HSTS, signed incoming hooks, secrets only in the environment, no known faults in the packages (`npm audit`, both sides).
 
-**Missing:** two-step sign-in; list of open sessions and "sign out everywhere"; shorter idle time (a session lives 7 days); request limits on everything beyond sign-in, support and test mail; a firewall in front;
+**Added since:** a second step (passkey or authenticator app, ten recovery codes) that managers and senders cannot skip, asked again after 30 minutes for changes to the team or the account; a list of open sessions and "sign out everywhere"; notice of a sign-in from a new browser; a limit of requests for each person.
+
+**Differs from the standard on purpose:** a quiet session ends after 12 hours, not 30 minutes: a studio's page stays open all day to show who joined. What is sensitive asks again after 30 minutes.
+
+**Missing:** a firewall in front;
 automatic scans for faults and secrets; a scan of uploaded files; a written plan for an incident; an outside security test.
 
 ## Another build in this repository
@@ -37,6 +41,6 @@ A text search found no Sentry and no Hebcal there either. It was not run or test
 
 ## Order proposed
 
-1. **Before the first customer:** Google sign-in, users and roles, two-step sign-in, Sentry and uptime, copies away from the server.
+1. **Before the first customer:** ~~Google sign-in, users and roles, two-step sign-in, Sentry and uptime~~ (built 2026-12-29), copies away from the server.
 2. **Next:** activity log screen with created and edited by, 30-day trash, full export, corrections to Claude.
 3. **Then:** the rest of the data screens, Hebrew dates everywhere, notifications, accessibility statement and privacy policy.

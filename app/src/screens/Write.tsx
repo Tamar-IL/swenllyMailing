@@ -1,6 +1,6 @@
 /** Writing by hand: the approved mail editor across the whole screen. Laiby waits in the bubble. */
 import { useEffect, useRef } from 'react'
-import { load, useData } from '../data/db'
+import { can, load, useData } from '../data/db'
 import { AppShell, MenuButton } from '../shell/AppShell'
 import { navigate, replaceRoute, useRoute } from '../shell/router'
 import { Button, IconButton, SkeletonRows, Signature, StateMessage } from '../ui'
@@ -28,7 +28,7 @@ export function Write() {
       <div className="pair">
         {open ? <Artifact hands={{
           head: <><MenuButton /><IconButton icon="back" label="חזרה לדיוורים" onClick={() => navigate('campaigns')} /><button type="button" className="docName" data-tip="שינוי שם" onClick={() => rename(cur)}>{cur.title}</button></>,
-          tail: c && (c.status === 'draft' || c.status === 'scheduled') ? <span className="row goes"><Button cls="line" icon="schedule" onClick={() => { settle(); plan(c) }}>{c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון'}</Button>{c.status === 'draft' && <Button cls="dark" onClick={() => { settle(); send(c) }}>שליחה</Button>}</span> : null,
+          tail: c && can('send') && (c.status === 'draft' || c.status === 'scheduled') ? <span className="row goes"><Button cls="line" icon="schedule" onClick={() => { settle(); plan(c) }}>{c.status === 'scheduled' ? 'שינוי המועד' : 'תזמון'}</Button>{c.status === 'draft' && <Button cls="dark" onClick={() => { settle(); send(c) }}>שליחה</Button>}</span> : null,
         }} /> : (
           <section className="art writingWait"><header><div className="row"><MenuButton /><IconButton icon="back" label="חזרה לדיוורים" onClick={() => navigate('campaigns')} /></div></header>
             {status === 'error' ? <LoadError retry={load} /> : waiting ? <div className="state" role="status"><Signature /><b>{s.job!.paused ? 'ממתינה להמשך' : s.job!.status}</b></div> : id && !doc ? <StateMessage icon="mail" title="המייל לא נמצא" action={<Button cls="line" onClick={() => navigate('templates')}>דיוור חדש</Button>}>ייתכן שהוא נמחק, או שנכתב בדפדפן אחר.</StateMessage> : <SkeletonRows rows={5} />}

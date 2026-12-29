@@ -157,5 +157,5 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
   await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])
-  await q('delete from sessions where expires_at < $1', [now]); await q('delete from login_codes where created_at < $1', [old(1)])
+  await q('delete from sessions where expires_at < $1 or seen_at < $2', [now, old(1)]); await q('delete from invitations where expires_at < $1', [now]); await q('delete from browsers where at < $1', [old(400)]); await q('delete from login_codes where created_at < $1', [old(1)])
 })

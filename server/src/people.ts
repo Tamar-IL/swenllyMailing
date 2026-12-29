@@ -50,7 +50,7 @@ async function reserve(q: Q, tenant: string, handle: string, g: string, raw: unk
 
 export async function perform(q: Q, d: Day, a: Action): Promise<void> {
   const { tenant, now } = d
-  if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'owner', $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a))])
+  if (isStep(a)) return void await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(await plan(q, d, a)), d.by?.id ?? 'owner'])
   switch (a.do) {
     case 'add': {
       const email = clean(text(a.email, 300)), bad = addressError(email), groups = ids(a.groups, 100)
@@ -124,7 +124,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       const [n] = await q("select count(*)::int as n from audit where action = 'test' and at > $1", [new Date(now.getTime() - 36e5)])
       if (n.n >= 20) throw new Problem('נשלחו הרבה ניסיונות. אפשר לנסות שוב בעוד שעה', 429)
       const s = await studio(q, tenant, d.domain)
-      await welcome(q, d, a.group === 'all' ? 'all' : await group(q, a.group), { email: s.owner, name: '' }, undefined, 'test')
+      await welcome(q, d, a.group === 'all' ? 'all' : await group(q, a.group), { email: d.by?.email ?? s.owner, name: '' }, undefined, 'test')
       break
     }
     case 'renameFile': await renameFile(q, id(a.id), text(a.title, 200, 'שם הקובץ')); break
@@ -132,7 +132,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
     default: throw new Problem('פעולה לא מוכרת', 400)
   }
   const detail = a.do === 'import' ? { count: a.people.length, group: a.group, source: a.source } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group } : {}) } : a
-  await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'owner', $3, $4)", [tenant, now, a.do, JSON.stringify(detail)])
+  await q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, $5, $3, $4)", [tenant, now, a.do, JSON.stringify(detail), d.by?.id ?? 'owner'])
 }
 
 /** Opens a studio. Run by the operator; there is no public sign-up yet. */
@@ -143,6 +143,8 @@ export async function createStudio(q: Q, s: { name: string; handle: string; owne
   if (['laiby', 'admin', 'postmaster', 'abuse', 'support', 'info', 'security', 'hostmaster', 'webmaster', 'login', 'billing'].includes(handle)) throw new Problem('this handle is reserved')
   const tenant = 't-' + handle, j = defaultJoin(s.name.trim(), '', '')
   await q('insert into tenants (id, name, handle, owner_email) values ($1, $2, $3, $4)', [tenant, s.name.trim(), handle, owner])
+  await q('insert into users (email) values ($1) on conflict do nothing', [owner])
+  await q("insert into members (tenant_id, user_id, role) select $1, id, 'admin' from users where email = $2", [tenant, owner])
   await q("insert into joins values ($1, 'all', '', $2, $3)", [tenant, j.subject, j.text]); await q("insert into addresses values ($1, $2, 'all')", [handle, tenant])
   return tenant
 }

@@ -14,6 +14,33 @@ create table if not exists login_codes (browser text primary key, email text not
 create index if not exists login_codes_email on login_codes (email, created_at);
 create table if not exists sessions (hash text primary key, tenant_id text not null references tenants on delete cascade, expires_at timestamptz not null);
 
+-- One person, whatever number of businesses they belong to. owner_email of a business is only where its notices go.
+alter table tenants drop constraint if exists tenants_owner_email_key;
+-- totp is kept locked with SECRET_KEY; totp_new waits for its first right code. totp_step is the last code used, so none works twice.
+create table if not exists users (id text primary key default gen_random_uuid()::text, email text not null unique, name text not null default '', google_sub text unique, last_tenant text,
+  totp text, totp_new text, totp_on timestamptz, totp_step bigint not null default 0, second_fails int not null default 0, second_locked timestamptz, second_locks int not null default 0, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+alter table users add column if not exists second_locks int not null default 0;
+create table if not exists passkeys (id text primary key, user_id text not null references users on delete cascade, name text not null, public_key bytea not null, counter bigint not null, transports text[] not null default '{}', created_at timestamptz not null, used_at timestamptz);
+create index if not exists passkeys_user on passkeys (user_id);
+create table if not exists recovery_codes (user_id text not null references users on delete cascade, hash text not null, used_at timestamptz, primary key (user_id, hash));
+-- Browsers a person signed in from, so a sign-in from a new one is told to them.
+create table if not exists browsers (user_id text not null references users on delete cascade, hash text not null, at timestamptz not null, primary key (user_id, hash));
+-- can: a personal choice of abilities (app/src/data/roles.ts). null means what the role says.
+create table if not exists members (tenant_id text not null references tenants on delete cascade, user_id text not null references users on delete cascade, role text not null check (role in ('admin', 'manager', 'staff', 'viewer')), can text[],
+  created_at timestamptz not null default now(), created_by text, updated_at timestamptz not null default now(), updated_by text, primary key (tenant_id, user_id));
+create index if not exists members_user on members (user_id);
+create table if not exists invitations (tenant_id text not null references tenants on delete cascade, id text not null, email text not null, role text not null check (role in ('admin', 'manager', 'staff', 'viewer')), can text[],
+  created_at timestamptz not null, created_by text, expires_at timestamptz not null, primary key (tenant_id, id), unique (tenant_id, email));
+create index if not exists invitations_email on invitations (email);
+-- second_at: when the second step was last done here. challenge belongs to one passkey question.
+alter table sessions add column if not exists user_id text references users on delete cascade, add column if not exists id text unique default gen_random_uuid()::text, add column if not exists created_at timestamptz not null default now(),
+  add column if not exists seen_at timestamptz not null default now(), add column if not exists agent text not null default '', add column if not exists second_at timestamptz, add column if not exists challenge text, add column if not exists challenge_at timestamptz;
+delete from sessions where user_id is null;
+create index if not exists sessions_user on sessions (user_id);
+-- A business from before there were teams: its owner becomes its first full manager.
+insert into users (email) select owner_email from tenants t where not exists (select from members m where m.tenant_id = t.id) on conflict do nothing;
+insert into members (tenant_id, user_id, role) select t.id, u.id, 'admin' from tenants t join users u on u.email = t.owner_email where not exists (select from members m where m.tenant_id = t.id);
+
 create table if not exists groups (tenant_id text not null references tenants on delete cascade, id text not null, name text not null, created_at timestamptz not null default now(), deleted_at timestamptz, primary key (tenant_id, id));
 create unique index if not exists groups_name on groups (tenant_id, name) where deleted_at is null;
 
@@ -82,7 +109,7 @@ create table if not exists support (tenant_id text not null references tenants o
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);

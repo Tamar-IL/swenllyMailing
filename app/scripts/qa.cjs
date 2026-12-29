@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -189,6 +189,26 @@ test('a message to support: from the menu and from Laiby, honest in the demo, wo
   await p.locator('.toSupport').click(); ok(await p.locator('dialog').getByText('זו הדגמה').isVisible() && await p.locator('dialog .dark').isDisabled(), 'does not pretend to send'); await p.locator('dialog textarea').fill('הייבוא נעצר'); await p.keyboard.press('Escape')
   await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך פונים לתמיכה?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').click(); ok(await p.locator('dialog textarea').inputValue() === 'הייבוא נעצר', 'kept')
 })
+/* People and permissions */
+const openMe = async (p, item) => { await p.locator('.desk .meButton').click(); await p.getByRole('menuitem', { name: item }).click() }
+test('team: the person menu opens it; a role and one ability are changed; undo', { ...DESK, hash: 'home' }, async (p) => {
+  await openMe(p, 'צוות והרשאות'); await p.locator('.crew .tr', { hasText: 'moshe@example.com' }).click(); const d = p.locator('.detail'), save = d.getByRole('button', { name: 'שמירת ההרשאות' }); ok(!(await save.count()) || await save.isDisabled(), 'nothing to save yet')
+  await d.getByRole('radio', { name: /^צוות/ }).check(); await save.click(); await p.locator('.toast', { hasText: 'ההרשאות עודכנו' }).waitFor(); ok(await p.locator('.crew .tr', { hasText: 'moshe@example.com' }).getByText('צוות').isVisible(), 'the row changed')
+  await p.locator('.toast button', { hasText: 'ביטול' }).last().click(); await soon(async () => await p.locator('.crew .tr', { hasText: 'moshe@example.com' }).getByText('צפייה').isVisible(), 'undone')
+})
+test('team: several addresses are invited at once, a bad one is named', { ...DESK, hash: 'team' }, async (p) => {
+  await p.getByRole('button', { name: 'הזמנה', exact: true }).click(); const d = p.locator('dialog'), box = d.getByLabel('כתובות מייל'); await box.fill('chana@example.org, not-an-address'); await d.getByRole('button', { name: /^שליחת/ }).click(); ok(await d.getByText('not-an-address').count() > 0 && await d.isVisible(), 'stays open and says which')
+  await box.fill('chana@example.org dov@example.org'); await d.getByRole('button', { name: /^שליחת/ }).click(); await p.locator('.setList', { hasText: 'dov@example.org' }).waitFor(); ok(await p.locator('.setList', { hasText: 'chana@example.org' }).count() === 1, 'both wait')
+})
+test('team: the only full manager cannot be lowered', { ...DESK, hash: 'team/u1' }, async (p) => { const r = p.locator('.detail').getByRole('radio', { name: /^צפייה/ }); ok(!(await r.count()) || await r.isDisabled(), 'closed') })
+test('account: second step, sessions', { ...DESK, hash: 'account' }, async (p) => { ok(await p.getByText('כאן ועכשיו').isVisible() && await p.getByText('Chrome · Windows').first().isVisible(), 'shown') })
+test('viewer: everything is readable, and nothing offers a change', { ...DESK, hash: 'subscribers?as=viewer' }, async (p) => {
+  const closed = async (w) => ok(!(await p.locator('.page .inline:not(.fixed), .page .head1 .dark, .art .inline:not(.fixed), .art .bar .dark, [aria-label^="הסרה"], [aria-label^="מחיקת"], textarea.replyText').filter({ visible: true }).count()), w + ' offers a change')
+  await p.locator('.rowMain').first().click(); await p.locator('.detail').waitFor(); await closed('person'); ok(!(await p.getByRole('checkbox').count()), 'no boxes'); ok(!(await p.locator('.places button', { hasText: 'ייבוא' }).count()), 'no import')
+  await p.locator('.places button', { hasText: 'קבוצות' }).click(); await p.locator('.rowMain').nth(1).click(); await p.locator('.detail').waitFor(); await closed('group')
+  await p.locator('.places button', { hasText: 'קבצים' }).click(); await closed('files'); await p.locator('.places button', { hasText: 'דיוורים' }).click(); await p.locator('.rowMain').first().click(); await closed('campaign')
+})
+test('staff: may write, may not send', { ...DESK, hash: 'campaigns?as=staff' }, async (p) => { await p.locator('.rowMain', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.detail, .art').first().waitFor(); ok(!(await p.getByRole('button', { name: 'תזמון', exact: true }).count()), 'no plan'); ok(await p.locator('.page header .dark').isVisible(), 'may start a mail') })
 test('a mail made by hand: template, words, undo, reload, plan', { ...DESK, hash: 'templates' }, async (p) => {
   await p.locator('.choice:has(b:text-is("הזמנה"))').click(); await p.locator('.art .u-text .rich').first().click(); await p.keyboard.type('בשעה טובה '); await p.locator('.un').click(); await p.locator('.re').click(); await p.locator('.docName').click(); await p.locator('dialog input').fill('ערב עיון'); await p.keyboard.press('Enter')
   ok((await p.locator('.docName').textContent()) === 'ערב עיון', 'named'); await p.waitForTimeout(300); await p.reload(); await p.locator('.writing .mail').waitFor(); ok((await p.locator('.writing .mail').textContent()).includes('בשעה טובה'), 'kept')

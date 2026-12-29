@@ -114,7 +114,7 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
       if (n.n >= 20) throw new Problem('נשלחו הרבה ניסיונות. אפשר לנסות שוב בעוד שעה', 429)
       const s = await studio(q, d.tenant, d.domain), content = blocksOf(a.content, s.name)
       await needFiles(q, d.tenant, content)
-      const mail = letterOf({ studio: s.name, address: `${s.handle}@${s.domain}`, exit: `${s.handle}@${s.home}`, content, files: await filesIn(q, d.tenant, content, s), base: d.base ?? '' })({ to: s.owner, name: '' })
+      const mail = letterOf({ studio: s.name, address: `${s.handle}@${s.domain}`, exit: `${s.handle}@${s.home}`, content, files: await filesIn(q, d.tenant, content, s), base: d.base ?? '' })({ to: d.by?.email ?? s.owner, name: '' })
       await enqueue(q, d.tenant, 'try', { ...mail, subject: 'בדיקה: ' + mail.subject }, d.now)
       return {}
     }

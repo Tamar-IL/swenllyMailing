@@ -1,7 +1,7 @@
 /** The first screen of doing it yourself: what goes out next, what waits for you, and how things are going. */
 import { useMemo } from 'react'
 import { connected } from '../data/api'
-import { load, useData } from '../data/db'
+import { can, load, useData } from '../data/db'
 import * as ops from '../data/ops'
 import { navigate } from '../shell/router'
 import { Bars, Button, Count, Icon, SkeletonRows, Trend, type IconName } from '../ui'
@@ -23,7 +23,7 @@ export function Home() {
     return out
   }, [db])
   return (
-    <ListFrame title="סקירה" actions={<Button cls="dark" icon="plus" onClick={() => navigate('templates')}>דיוור חדש</Button>}>
+    <ListFrame title="סקירה" actions={can('write') && <Button cls="dark" icon="plus" onClick={() => navigate('templates')}>דיוור חדש</Button>}>
       <div className="scroll overview" data-scroll="">
         {status === 'error' ? <LoadError retry={load} /> : status !== 'ready' ? <SkeletonRows rows={8} /> : <>
           <h2 className="hello">{greeting()}{!connected && ', תמר'}</h2>

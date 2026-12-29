@@ -8,7 +8,7 @@ import { receive } from '../src/inbound.ts'
 import { brevo, Busy, enqueue, flush, Refused, type Mail, type Provider } from '../src/mail.ts'
 import { createStudio, perform, state } from '../src/people.ts'
 import { letterOf } from '../src/render.ts'
-import { DOMAIN, letter, setup } from './kit.ts'
+import { DOMAIN, letter, setup, signedIn } from './kit.ts'
 
 let k: Awaited<ReturnType<typeof setup>>
 beforeEach(async () => { await k?.db.close(); k = await setup() })
@@ -221,8 +221,7 @@ describe('over the web', () => {
   it('pictures: only the owner stores them, only real pictures, and anyone with the address sees them', async () => {
     const web = serve(k.deps, { mailgunKey: 'mg', brevoHook: 'tok', publicUrl: BASE, app: '/tmp' }); await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok))
     try {
-      const url = `http://127.0.0.1:${(web.server.address() as any).port}`, cookie = 'laiby=' + 'a'.repeat(43), { createHash } = await import('node:crypto')
-      await k.db.system((q) => q("insert into sessions values ($1, $2, now() + interval '1 day')", [createHash('sha256').update('a'.repeat(43)).digest('hex'), k.tenant]))
+      const url = `http://127.0.0.1:${(web.server.address() as any).port}`, cookie = await signedIn(k)
       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), put = (body: Buffer, headers = {}) => fetch(url + '/api/media', { method: 'POST', headers: { 'content-type': 'image/png', cookie, ...headers }, body: new Uint8Array(body) })
       assert.equal((await put(png, { cookie: '' })).status, 401); assert.equal((await put(png, { origin: 'https://evil.example' })).status, 403); assert.equal((await put(Buffer.from('<svg onload=1>'))).status, 400)
       const { src } = await (await put(png)).json() as { src: string }; assert.equal((await (await put(png)).json() as any).src, src)

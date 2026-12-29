@@ -11,8 +11,10 @@ import './workspace/workspace.css'
 import './screens/screens.css'
 import './showcase/showcase.css'
 import { App } from './App'
+import { startMonitor } from './monitor'
 import { installScrollThumbs, installTooltip } from './ui/behaviors'
 
+startMonitor()
 createRoot(document.getElementById('root')!).render(<App />)
 installTooltip()
 installScrollThumbs()

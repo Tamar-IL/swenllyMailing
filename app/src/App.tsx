@@ -1,12 +1,15 @@
 import { useEffect } from 'react'
 import { useRoute } from './shell/router'
 import { connected } from './data/api'
-import { db, onArrival, useData } from './data/db'
+import { can, db, onArrival, useData } from './data/db'
 import { SignIn } from './screens/SignIn'
 import { navigate } from './shell/router'
+import { ListFrame } from './screens/frame'
+import { Button, StateMessage } from './ui'
 import { OverlayHost, dialogOpen, toast, toastOpen } from './ui/overlay'
 import { finder } from './workspace/dialogs'
 import { Workspace } from './workspace/Workspace'
+import { Account } from './screens/Account'
 import { Campaigns } from './screens/Campaigns'
 import { Domain } from './screens/Domain'
 import { Files } from './screens/Files'
@@ -14,11 +17,12 @@ import { Groups } from './screens/Groups'
 import { Home } from './screens/Home'
 import { Import } from './screens/Import'
 import { Showcase } from './showcase/Showcase'
+import { Team } from './screens/Team'
 import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()
@@ -35,5 +39,7 @@ export function App() {
   }), [])
   if (connected && (status === 'idle' || status === 'signedOut')) return <SignIn />
   const Screen = SCREENS[path] ?? Workspace
+  // A direct link to a screen this person has no part in says so, in place of a page where nothing works.
+  if (status === 'ready' && ((path === 'import' && !can('import')) || (path === 'domain' && !can('domain')))) return <><ListFrame title={path === 'import' ? 'ייבוא רשימה' : 'דומיין'}><StateMessage icon="lock" title="המסך הזה לא פתוח לך" action={<Button cls="line" onClick={() => navigate('home')}>לסקירה</Button>}>אפשר לבקש הרשאה ממי שבניהול מלא.</StateMessage></ListFrame><OverlayHost /></>
   return <><Screen /><OverlayHost /></>
 }

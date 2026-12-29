@@ -25,6 +25,8 @@ services:
     image: laiby:local
     restart: unless-stopped
     env_file: laiby.env
+    # Shown by /health and written on every error report.
+    environment: { RELEASE: "${RELEASE:-}" }
     depends_on:
       laiby-db: { condition: service_healthy }
     networks: [laiby-internal, edge]

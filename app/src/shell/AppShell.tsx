@@ -6,7 +6,8 @@ import * as d from '../workspace/dialogs'
 import type { Doc } from '../workspace/model'
 import { fullDate, hour } from '../data/calendar'
 import { api, connected } from '../data/api'
-import { db, useData } from '../data/db'
+import { can, db, load, me, place, useData } from '../data/db'
+import { ROLES } from '../data/roles'
 import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, toggleSide, useWorkspace, ws } from '../workspace/store'
 import { addressOf } from '../data/join'
 import { copyString } from '../ui/overlay'
@@ -62,15 +63,17 @@ function Ways() {
   const alone = () => go(ws.current && !ws.current.kind && !ws.job ? 'write/' + ws.current.id : lastPlace.startsWith('write') ? 'campaigns' : lastPlace)
   return (
     <div className="ways" role="group" aria-label="אופן העבודה">
-      <IconButton icon="bubble" label="עבודה עם לייבי" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }} />
-      <IconButton icon="pencil" label="עבודה בעצמי" aria-pressed={hands} onClick={() => { if (!hands) alone() }} />
+      <IconButton icon="chats" label="עבודה עם לייבי" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }} />
+      <IconButton icon="angles" label="עבודה בעצמי" aria-pressed={hands} onClick={() => { if (!hands) alone() }} />
     </div>
   )
 }
 const Places = ({ list, compact }: { list: Place[]; compact?: boolean }) => {
   const { path } = useRoute()
-  return list.map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={path === n.to || path === n.also ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
+  return list.filter((n) => (n.to !== 'import' && n.to !== 'domain') || can(n.to)).map((n) => <Button key={n.to} icon={n.icon} aria-label={compact ? n.label : undefined} tip={compact ? n.label : undefined} aria-current={path === n.to || path === n.also ? 'page' : undefined} onClick={() => go(n.to)}>{!compact && n.label}</Button>)
 }
+/** The menu's first row: fold, name, and at the far end the switch between the two ways to work. */
+const Head = () => <div className="bar head1"><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /><Logo /><Ways /></div>
 function Sidebar() {
   useRoute()
   return byLaiby() || REFERENCE ? <Conversations /> : <Desk />
@@ -79,7 +82,7 @@ function Sidebar() {
 function Conversations() {
   return (
     <aside aria-label="ניווט והיסטוריה">
-      <div className="bar"><Logo /><div className="row"><Ways />{REFERENCE && <IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} />}<IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
+      {REFERENCE ? <div className="bar"><Logo /><div className="row"><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div> : <Head />}
       <nav className="actions" aria-label="ראשי">
         <Button icon="compose" onClick={() => newSession()}>שיחה חדשה</Button>
         {!REFERENCE && <IconButton icon="find" label="חיפוש בשיחות" cls="findChat" onClick={d.finder} />}
@@ -95,7 +98,7 @@ function Desk() {
   const { db } = useData(), address = addressOf(db.studio, '')
   return (
     <aside className="desk" aria-label="ניווט">
-      <div className="bar"><Logo /><div className="row"><Ways /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
+      <Head />
       <nav className="places" aria-label="ראשי"><Places list={MAIN} /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} /></nav>
       {!!db.studio.handle && <button type="button" className="joinTag" aria-label={`העתקת כתובת ההצטרפות ${address}`} data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small><bdi dir="ltr">{address}</bdi><Icon name="copy" /></button>}
@@ -105,10 +108,27 @@ function Desk() {
 }
 const Help = () => <IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} />
 function Profile() {
-  const { db } = useData()
-  if (!connected) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · {REFERENCE ? 'חשבון הדגמה' : 'הדגמה'}</small></div>{!REFERENCE && <Help />}</div>
-  return <div className="profile"><div className="avatar">{db.studio.name[0]}</div><b className="grow">{db.studio.name}</b><Help /><Button cls="link" onClick={() => void api.leave().finally(() => location.reload())}>יציאה</Button></div>
+  const { db } = useData(), who = me()
+  if (REFERENCE) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
+  if (!who) return null
+  const name = who.name || who.email
+  return <div className="profile"><button type="button" className="meButton" aria-haspopup="menu" aria-expanded="false" onClick={(e) => void myMenu(e.currentTarget)}><span className="avatar" aria-hidden="true">{initials(name)}</span><span className="grow"><b>{who.name || <bdi dir="ltr">{who.email}</bdi>}</b><small>{db.studio.name} · {connected ? ROLES[who.role].label : 'הדגמה'}</small></span></button><Help /></div>
 }
+const initials = (name: string) => (name.includes('@') ? name[0] : name.split(/\s+/).slice(0, 2).map((w) => w[0]).join(''))
+/** Everything about the person and the business: account, team, another business, the way out. */
+async function myMenu(el: HTMLElement) {
+  const mine = connected ? await api.account().catch(() => undefined) : undefined, places = mine?.businesses ?? []
+  if (!el.isConnected) return
+  openMenu(el, [
+    { icon: 'lock', label: 'החשבון שלי', run: () => go('account') },
+    ...(mine?.invited ?? []).map((i) => ({ icon: 'envelope' as const, label: `הזמנה מ${i.name}`, run: () => go('account') })),
+    ...(me()?.role === 'admin' ? [{ icon: 'team' as const, label: 'צוות והרשאות', run: () => go('team') }] : []),
+    ...(places.length > 1 ? [null, ...places.map((p) => ({ label: p.name, checked: p.id === place(), run: () => void api.change({ do: 'switch', tenant: p.id }).then(() => { navigate('home'); void load() }, (e: Error) => toast(e.message)) }))] : []),
+    null,
+    { icon: 'leave', label: 'יציאה', run: () => { if (connected) void api.leave().finally(() => location.reload()); else toast('זו הדגמה, ולכן אין ממה לצאת') } },
+  ], 'context meMenu')
+}
+const MeSlim = () => { useData(); const w = me(); return w ? <button type="button" className="meButton" aria-label="החשבון שלי" data-tip={w.name || w.email} aria-haspopup="menu" onClick={(e) => void myMenu(e.currentTarget)}><span className="avatar" aria-hidden="true">{initials(w.name || w.email)}</span></button> : null }
 function SlimSidebar() {
   useRoute()
   if (!byLaiby() && !REFERENCE) return (
@@ -118,6 +138,7 @@ function SlimSidebar() {
       <nav className="places" aria-label="ראשי"><Places list={MAIN} compact /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} compact /></nav>
       <Help />
+      <MeSlim />
     </aside>
   )
   return (
@@ -127,7 +148,7 @@ function SlimSidebar() {
       <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /></nav>
       <IconButton icon="star" label="מועדפים" onClick={d.favorites} />
       {!REFERENCE && <Help />}
-      <div className="avatar">תא</div>
+      {REFERENCE ? <div className="avatar">תא</div> : <MeSlim />}
     </aside>
   )
 }

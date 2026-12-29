@@ -10,7 +10,7 @@ import { Problem, studio } from './studio.ts'
 
 /** The two services that carry the mail. `check` asks them to look at the DNS again. */
 export type Carriers = { open(domain: string): Promise<Line[]>; check(domain: string): Promise<{ ok: boolean; lines: Line[] }>; route(domain: string): Promise<void> }
-type Site = { db: Database; home: string; carriers: Carriers; resolver?: Resolver }
+type Site = { /** Who asks, for the record. */ by?: string; db: Database; home: string; carriers: Carriers; resolver?: Resolver }
 
 const REST = 6 * 36e5, TRIES = 10
 const full = (name: string, domain: string) => { const n = name.trim().toLowerCase().replace(/\.$/, ''); return !n || n === '@' ? domain : n === domain || n.endsWith('.' + domain) ? n : `${n}.${domain}` }
@@ -56,7 +56,7 @@ export async function connect(site: Site, tenant: string, raw: unknown, now: Dat
     await q('select pg_advisory_xact_lock(hashtext($1))', ['domain ' + tenant])
     const [n] = await q("select count(*)::int as n from audit where action = 'domain.connect' and at > $1", [new Date(now.getTime() - 864e5)])
     if (n.n >= TRIES) throw new Problem('נעשו הרבה ניסיונות היום. אפשר לנסות שוב מחר', 429)
-    await log(q, tenant, 'owner', 'domain.connect', { domain }, now)
+    await log(q, tenant, site.by ?? 'owner', 'domain.connect', { domain }, now)
   })
   let mx: { exchange: string }[]
   try { mx = await ask(site.resolver, domain, 'MX') } catch { throw new Problem('לא הצלחנו לבדוק את הדומיין. אפשר לנסות שוב בעוד רגע', 503) }
@@ -101,10 +101,10 @@ export async function check(site: Site, tenant: string, now: Date, actor: 'owner
   }).catch((e) => { throw (e as { code?: string }).code === '23505' ? new Problem(TAKEN) : e })
 }
 /** Taking a domain off. Mail to its addresses still comes in while its DNS points here. */
-export const disconnect = (site: Pick<Site, 'db'>, tenant: string, now: Date) => site.db.tenant(tenant, async (q) => {
+export const disconnect = (site: Pick<Site, 'db' | 'by'>, tenant: string, now: Date) => site.db.tenant(tenant, async (q) => {
   await q("delete from domains where status = 'waiting' and active_at is null")
   const [d] = await q("update domains set status = 'off' where status <> 'off' returning domain")
-  await log(q, tenant, 'owner', 'domain.off', { domain: d?.domain ?? '' }, now)
+  await log(q, tenant, site.by ?? 'owner', 'domain.off', { domain: d?.domain ?? '' }, now)
 })
 /** Looks at every connected domain a few times a day. Returns the studios whose state may have changed. */
 export async function recheck(site: Site, now: Date): Promise<string[]> {

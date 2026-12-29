@@ -1,14 +1,22 @@
 /* Working alone: the pine product menu, the switch between the two ways to work, and Laiby as a bubble. */
-.ways { flex: none; display: flex; gap: 2px; padding: 3px; margin-inline-end: 4px; border-radius: var(--r-control); background: var(--fill-selected); }
-aside .ways button, aside.slim .ways button { width: 30px; height: 27px; padding: 0; justify-content: center; border-radius: var(--r-s); color: var(--text-icon); transition: background var(--t-fast), color var(--t-fast); }
-aside .ways svg { width: 17px; height: 17px; }
-aside .ways button[aria-pressed=true] { background: var(--surface); color: var(--text); box-shadow: var(--e-tool); }
+.ways { flex: none; display: flex; margin-inline-start: auto; border-radius: var(--r-control); background: var(--fill-switch); }
+aside .ways button, aside.slim .ways button { width: 35px; height: 30px; padding: 0; justify-content: center; border-radius: var(--r-control); color: var(--text-icon); transition: background var(--t-fast), color var(--t-fast); }
+aside .ways svg { width: 17px; height: 17px; stroke-width: 1.7; }
+aside .ways button:hover { background: none; color: var(--text); }
+aside .ways button[aria-pressed=true] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
+aside > .head1 { gap: 8px; }
+aside > .head1 .logo { flex: 0 1 96px; height: 30px; margin: 0; }
 .slim .ways { flex-direction: column; margin: 0; }
 /* The search for conversations stands at the end of the first row, beside "new conversation". */
 .actions:has(.findChat) { grid-template-columns: 1fr auto; }
 .actions > :nth-child(n + 3) { grid-column: 1 / -1; }
 .actions .findChat { width: 38px; padding: 0; justify-content: center; color: var(--text-icon); }
 .profile .toSupport { flex: none; margin-inline-start: auto; color: var(--text-icon); }
+.profile .meButton { flex: 1; min-width: 0; justify-content: flex-start; gap: 11px; margin: -6px; padding: 6px; border-radius: var(--r-control); text-align: start; font-size: var(--text-13); }
+.meButton b, .meButton small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meButton b { display: block; }
+.meButton bdi { display: block; overflow: hidden; text-overflow: ellipsis; }
+.float.meMenu { width: max-content; min-width: 205px; max-width: 280px; }
 .support p:first-child { margin-top: 0; }
 .support textarea { height: 150px; margin-bottom: 0; }
 .support > .row { margin-top: 16px; }
@@ -18,9 +26,10 @@ aside.desk { overflow: hidden auto; gap: 16px; padding: 16px 12px 12px; backgrou
 aside.desk > .bar button, aside.slim.desk button { color: var(--mint); }
 .desk button:hover { background: var(--fill-inverse); }
 .desk button:focus-visible { outline-color: var(--lime); outline-offset: -2px; }
-.desk .ways { background: var(--fill-inverse); }
+.desk .ways { background: var(--pine-deep); }
 aside.desk .ways button { color: var(--mint); }
-aside.desk .ways button[aria-pressed=true] { background: var(--fill-inverse-on); color: var(--text-inverse); box-shadow: none; }
+aside.desk .ways button:hover { background: none; color: var(--text-inverse); }
+aside.desk .ways button[aria-pressed=true] { background: var(--pine-hover); color: var(--text-inverse); box-shadow: 0 0 0 1px var(--line-inverse); }
 .desk .profile .toSupport { color: var(--mint); }
 .places { display: grid; gap: 4px; }
 .places + .places { padding-top: 18px; border-top: 1px solid var(--line-inverse); }
@@ -36,11 +45,11 @@ aside.desk .ways button[aria-pressed=true] { background: var(--fill-inverse-on);
 .desk .profile { border-color: var(--line-inverse); margin-top: 0; }
 .desk > nav:last-of-type + .profile { margin-top: auto; }
 .desk .profile small { color: var(--mint); }
-.desk .profile .link { color: var(--mint); }
 main > aside.slim.desk { border: 0; gap: 16px; }
 .slim.desk .places button { width: 42px; height: 42px; padding: 0; justify-content: center; }
 .slim.desk .places + .places { padding-top: 14px; }
-.slim.desk .toSupport { margin-top: auto; }
+.slim .toSupport { margin-top: auto; }
+.slim .toSupport + .meButton .avatar { margin: 0; }
 .overlay aside.desk { width: min(290px, 86vw); }
 
 .laiby { position: fixed; z-index: var(--z-laiby); inset-block-end: 22px; inset-inline-end: 22px; }

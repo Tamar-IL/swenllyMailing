@@ -62,7 +62,7 @@ cd /opt/laiby/deploy
 ./make-secrets.sh
 nano laiby.env              # MAILGUN_SIGNING_KEY (HTTP webhook signing key) and BREVO_KEY; MAILGUN_API_KEY to open "דומיין". Never in a chat
 docker compose build
-docker compose up -d
+RELEASE=$(git rev-parse --short HEAD) docker compose up -d
 docker compose logs laiby-web   # "Laiby is running on https://laiby.app"
 ```
 
@@ -92,7 +92,13 @@ Mailgun and Brevo plans limit how many domains one account may hold; check yours
 docker compose exec laiby-web node src/tenant.ts "סטודיו אגוז" egoz owner@example.com
 ```
 
-The owner signs in at `https://laiby.app` with a code sent by mail. There is no password.
+The owner signs in at `https://laiby.app` with a code sent by mail, chooses a second step, and invites the team from "צוות והרשאות". There is no password.
+
+Someone who lost the second step **and** the recovery codes: a full manager of the business resets it from the team screen. When that person is the only one, or belongs to another business too, first make sure by phone who is asking, and then:
+
+```bash
+docker compose exec laiby-web node src/tenant.ts reset-second owner@example.com
+```
 
 ## 6. Before the first customer
 
@@ -112,6 +118,22 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 
 Then start small and raise the number week by week: the domain has no history. Brevo's free plan sends 300 mails a day.
 
+## 7. Google, errors and alerts
+
+**Google sign-in.** In Google Cloud: APIs & Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origins: `https://laiby.app` (nothing after it).
+No redirect address and no client secret are needed. Put the client ID in `GOOGLE_CLIENT_ID`. On the consent screen, publish the app. Where a filter blocks Google, the button does not appear and the mailed code still works.
+
+**Errors (Sentry).** Create one project (type: Node.js), and put its DSN in `SENTRY_DSN`. The server and the screens both report to it; the screens go through `https://laiby.app/monitor`, because filters may block Sentry itself.
+Mail addresses, names and mail text are removed before anything is sent. In the project: Alerts → notify by mail on a new error.
+Error places in the screens show the packed file, because source maps are not uploaded.
+
+**Is it alive?** Point a monitor (Sentry Uptime, or any other) at `https://laiby.app/health` every minute or so, with an alert after two failures. It answers 200 with what works, or 503 with what does not.
+Every job also reports to Sentry by itself: letters, campaigns, domains, tidy. A job that falls silent raises an alarm even while the site answers. The monitors appear in Sentry → Crons after the first minutes; choose there who gets the alert.
+
+- [ ] Google signs in an invited address
+- [ ] A test error reaches Sentry, and holds no address
+- [ ] Stop `laiby-web` for five minutes: the alert arrives
+
 ## Every day
 
 ```bash
@@ -128,5 +150,8 @@ docker compose exec laiby-db psql -U laiby trial -c "select count(*) from subscr
 docker compose exec laiby-db dropdb -U laiby trial
 ```
 
-Update: `git pull && docker compose build && docker compose up -d`. Back up first. The database updates itself at start.
+Update: `git pull && docker compose build && RELEASE=$(git rev-parse --short HEAD) docker compose up -d`. Back up first. The database updates itself at start.
 Stop: `docker compose down`. This keeps the data; **`down -v` deletes it**.
+
+**A copy from before there were teams** needs one new line in `laiby.env` before the update, or the server will not start: `echo "SECRET_KEY=$(openssl rand -hex 32)" >> laiby.env`.
+Its owner becomes the first full manager by itself, and everyone signs in once more. Keep `SECRET_KEY` apart from the backups: a backup without it still opens, but everyone must set a new second step.

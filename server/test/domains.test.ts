@@ -8,7 +8,7 @@ import { serve } from '../src/http.ts'
 import { receive } from '../src/inbound.ts'
 import { flush } from '../src/mail.ts'
 import { createStudio, perform, state } from '../src/people.ts'
-import { DOMAIN, letter, resolver, setup } from './kit.ts'
+import { DOMAIN, letter, resolver, setup, signedIn } from './kit.ts'
 
 type Kit = Awaited<ReturnType<typeof setup>>
 let k: Kit, zone: Record<string, any[]>, good: boolean, down: boolean, routes: string[], opened: string[]
@@ -109,7 +109,7 @@ describe('what is said to the services', () => {
   })
   it('the web routes: only the signed-in owner, and closed when the server has no key', async () => {
     const start = async (c?: Carriers) => { const w = serve({ ...k.deps, resolver: names }, { mailgunKey: 'x', brevoHook: 'y', publicUrl: '', app: '/tmp', carriers: c }); await new Promise<void>((ok) => w.server.listen(0, '127.0.0.1', ok)); return { w, at: `http://127.0.0.1:${(w.server.address() as AddressInfo).port}/api` } }
-    const { createHash } = await import('node:crypto'), t = 'a'.repeat(43); await k.db.system((q) => q("insert into sessions values ($1, $2, now() + interval '1 day')", [createHash('sha256').update(t).digest('hex'), k.tenant]))
+    const t = (await signedIn(k)).slice(6)
     const a = await start(post), send = (at: string, path: string, body: any, type = 'application/json', cookie = `laiby=${t}`) => real(at + path, { method: 'POST', headers: { 'content-type': type, cookie }, body })
     assert.equal((await send(a.at, '/domain', '{"do":"connect","domain":"studio.example"}', undefined, '')).status, 401); assert.equal((await send(a.at, '/files?id=f-abc&name=a.pdf', 'x', 'application/octet-stream', '')).status, 401)
     assert.equal((await send(a.at, '/domain', '{"do":"connect","domain":"studio.example"}')).status, 200); assert.equal((await send(a.at, '/files?id=f-abc&name=' + encodeURIComponent('מחירון.pdf'), '%PDF', 'application/octet-stream')).status, 200)

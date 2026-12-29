@@ -8,7 +8,7 @@ import { report } from '../src/campaigns.ts'
 import { REASONS, receive, tidy, words } from '../src/inbound.ts'
 import { flush, Refused } from '../src/mail.ts'
 import { createStudio, perform, state } from '../src/people.ts'
-import { DOMAIN, letter, setup } from './kit.ts'
+import { DOMAIN, giveApp, letter, setup } from './kit.ts'
 
 type Kit = Awaited<ReturnType<typeof setup>>
 let k: Kit
@@ -184,7 +184,8 @@ describe('over the web', () => {
   const signIn = async () => {
     const mine = await ask(' Owner@studio.example '); await flush(k.db, k.provider)
     const r = await post('/api/auth/verify', { email: 'owner@studio.example', code: code() }, { cookie: mine }); assert.equal(r.status, 200)
-    const c = r.headers.get('set-cookie')!; assert.match(c, /HttpOnly; SameSite=Lax/); return { cookie: c.split(';')[0] }
+    const c = r.headers.get('set-cookie')!; assert.match(c, /HttpOnly; SameSite=Lax/); assert.equal((await fetch(url + '/api/state', { headers: { cookie: jar(r) } })).status, 403, 'a full manager is not in before the second step')
+    const app = await giveApp(k), two = await post('/api/auth/second', { code: app.code() }, { cookie: jar(r) }); assert.equal(two.status, 200); assert.notEqual(jar(two), jar(r)); return { cookie: jar(two) }
   }
   it('needs a real signature and a fresh one', async () => {
     assert.equal((await hook({ key: 'wrong' })).status, 401); assert.equal((await hook({ at: 1000 })).status, 401); assert.equal((await view()).subscribers.length, 0)

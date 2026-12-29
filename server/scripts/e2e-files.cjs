@@ -2,8 +2,8 @@
    Run from server/ after building the app:  node scripts/e2e-files.cjs [folder for screenshots] */
 const { chromium } = require('playwright'), { createHmac } = require('node:crypto'), assert = require('node:assert/strict'), path = require('node:path')
 ;(async () => {
-  const out = process.argv[2], { setup, letter, resolver, DOMAIN } = await import('../test/kit.ts'), { serve } = await import('../src/http.ts'), { flush } = await import('../src/mail.ts'), { sendSome } = await import('../src/campaigns.ts')
-  const now = () => new Date(), k = await setup(), zone = {}, D = 'egoz.example', PDF = Buffer.from('%PDF-1.7 price list')
+  const out = process.argv[2], { setup, letter, giveApp, resolver, DOMAIN } = await import('../test/kit.ts'), { serve } = await import('../src/http.ts'), { flush } = await import('../src/mail.ts'), { sendSome } = await import('../src/campaigns.ts')
+  const now = () => new Date(), k = await setup(), app = await giveApp(k), zone = {}, D = 'egoz.example', PDF = Buffer.from('%PDF-1.7 price list')
   const kick = () => setTimeout(async () => { try { await flush(k.db, k.provider); while (await sendSome(k.db, { domain: DOMAIN, base: '' }, k.provider, now) === 'more'); } catch (e) { console.error(e) } }, 20)
   const lines = (ok) => [{ type: 'MX', name: D, value: 'mxa.eu.mailgun.org', priority: 10, ok }, { type: 'TXT', name: D, value: 'v=spf1 include:eu.mailgun.org ~all', ok }], carriers = { open: async () => lines(false), check: async () => ({ ok: true, lines: lines(true) }), route: async () => {} }
   const names = async (n, t) => zone[t + ' ' + n] ?? resolver(n, t)
@@ -12,11 +12,11 @@ const { chromium } = require('playwright'), { createHmac } = require('node:crypt
   const url = `http://127.0.0.1:${web.server.address().port}`, until = async (f, what) => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)) } throw new Error('never happened: ' + what) }
   let n = 0; const arrive = async (o, to) => { const t = String(Math.floor(Date.now() / 1000)), r = await fetch(url + '/hooks/mail/mime', { method: 'POST', body: new URLSearchParams({ recipient: to, timestamp: t, token: 'x' + ++n, signature: createHmac('sha256', 'mg').update(t + 'x' + n).digest('hex'), 'body-mime': String(await letter({ to, ...o })) }) }); assert.equal(r.status, 200); return r.text() }
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'he-IL', timezoneId: 'Asia/Jerusalem' }), errors = []; p.setDefaultTimeout(6000)
-  p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/401/.test(m.text())) errors.push(m.text()) })
+  p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/40[13]/.test(m.text())) errors.push(m.text()) })
   const shot = (x) => out && p.screenshot({ path: path.join(out, x + '.png') }), ok = (t) => console.log('ok  ' + t)
   try {
     await p.goto(url + '/#/files'); await p.getByLabel('כתובת מייל').fill('owner@studio.example'); await p.getByRole('button', { name: 'שליחת קוד' }).click()
-    await p.getByLabel('קוד בן 8 ספרות').fill(/\d{4} \d{4}/.exec((await until(() => k.sent[0], 'code')).text)[0]); await p.getByRole('button', { name: 'כניסה' }).click()
+    await p.getByLabel('קוד בן 8 ספרות').fill(/\d{4} \d{4}/.exec((await until(() => k.sent[0], 'code')).text)[0]); await p.getByRole('button', { name: 'כניסה' }).click(); await p.getByLabel('קוד בן 6 ספרות').fill(app.code()); await p.getByRole('button', { name: 'אישור' }).click()
     await arrive({ from: 'miriam@post.example', name: 'מרים כהן' }, 'egoz@' + DOMAIN); await p.getByRole('button', { name: 'קובץ חדש' }).click()
     await p.locator('dialog input[type=file]').setInputFiles({ name: 'מחירון.pdf', mimeType: 'application/pdf', buffer: PDF }); await p.locator('.detail').getByText('עוד לא ביקשו את הקובץ').waitFor(); ok('the owner uploaded a file')
     await p.getByRole('button', { name: 'דיוור עם הקובץ' }).click(); await p.locator('.art .u-subject [contenteditable]').click(); await p.keyboard.type('המחירון החדש'); await p.locator('button.dark', { hasText: 'סיום עריכה' }).click(); await shot('files-write')

@@ -20,3 +20,7 @@ Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6
 Checked: server tests on PGlite and PostgreSQL, browser QA, and an end-to-end run of both; two independent reviews, all findings fixed. Not checked: live Mailgun and Brevo, `docker build`, a real filter.
 Differs from the PRD for now: files are attachments under 4 MB (Brevo's limit). Larger files through Google Drive or Zoho WorkDrive (AC-F1, F4 to F6) are not built.
 Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6.
+
+**2026-12-29: The system standard, and support.** The whole system was checked against the founder's standard: `docs/system-standard.md`. Automatic replies, files and codes now wait for Shabbat and festivals too. Added a message to support. The switch between the two menus is two icons, and the line drawing left the pine menu.
+Checked: server tests on PGlite and PostgreSQL, browser QA, three end-to-end runs, Hebcal live. Not checked: live Mailgun and Brevo.
+Next: the founder chooses the order of what is missing.

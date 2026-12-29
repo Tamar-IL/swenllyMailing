@@ -6,7 +6,8 @@ import { openDatabase } from './db.ts'
 import { carriers, recheck } from './domains.ts'
 import { serve } from './http.ts'
 import { tidy } from './inbound.ts'
-import { brevo, flush, printer } from './mail.ts'
+import { brevo, printer } from './mail.ts'
+import { guard, letters as post } from './rest.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 let set: Settings
@@ -22,7 +23,7 @@ function job(name: string, f: () => Promise<void>) {
   return () => { if (closing) return; if (busy) { again = true; return } busy = true; const p = go(); running.add(p); void p.finally(() => running.delete(p)) }
 }
 // Two queues: a sign-in code must not wait behind a mail to ten thousand people.
-const letters = job('mail queue', async () => { while (await flush(db, send) === 20 && !closing); })
+const may = guard(), letters = job('mail queue', () => post(db, send, may, undefined, () => closing))
 let quietUntil = 0
 const mailing = job('campaigns', async () => {
   for (;;) {
@@ -36,9 +37,9 @@ const mailing = job('campaigns', async () => {
 let soon: NodeJS.Timeout | undefined
 /** Reports arrive in bursts, so the counting waits a moment and does them together. */
 const kick = () => { letters(); soon ??= setTimeout(() => { soon = undefined; mailing() }, 300) }
-const post = set.mailgunApi && set.brevoKey ? carriers({ brevoKey: set.brevoKey, mailgunKey: set.mailgunApi, region: set.region, base }) : undefined
-const domains = job('domains', async () => { if (post) for (const t of await recheck({ db, home: domain, carriers: post }, new Date())) { web.tell(t, 'change'); letters() } })
-const web = serve({ db, domain }, { mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: post, publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
+const own = set.mailgunApi && set.brevoKey ? carriers({ brevoKey: set.brevoKey, mailgunKey: set.mailgunApi, region: set.region, base }) : undefined
+const domains = job('domains', async () => { if (own) for (const t of await recheck({ db, home: domain, carriers: own }, new Date())) { web.tell(t, 'change'); letters() } })
+const web = serve({ db, domain }, { mailgunKey: set.mailgunKey, brevoHook: set.brevoHook, carriers: own, support: set.support, may, publicUrl: base, app: new URL('../../app/dist', import.meta.url).pathname, proxies: set.proxies, kick })
 const timers = [setInterval(letters, 5000), setInterval(mailing, 5000), setInterval(domains, 9e5), setInterval(() => void tidy(db).catch((e) => console.error('tidy:', e.message)), 36e5)]
 web.server.listen(port, () => console.log(`Laiby is running on ${base}, mail at @${domain}${set.brevoKey ? '' : '  (mail is printed here, not sent)'}`))
 // Mail that is on its way is finished before the process ends, so its outcome is known.

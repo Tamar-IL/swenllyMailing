@@ -21,6 +21,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
 | `MAILGUN_API_KEY`, `MAILGUN_REGION` | Optional. Let studios connect their own domain. Region `eu` (default) or `us` |
 | `MAIL_DOMAIN` | The domain of all join addresses: `laiby.app` |
+| `SUPPORT_EMAIL` | Optional. Where messages to support go. Without it: `support@<MAIL_DOMAIN>` |
 | `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
 | `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
 | `BREVO_KEY` | Brevo API key, for sending |

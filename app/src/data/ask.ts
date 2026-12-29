@@ -3,13 +3,14 @@ import * as ops from './ops'
 import { IL, WHY_CLOUDFLARE } from './domain'
 import type { Db } from './types'
 
-export type Answer = { text: string; to?: string; action?: string }
-export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?', buy: 'איפה קונים דומיין?', domain: 'איך מחברים דומיין?', file: 'איך שולחים קובץ?' } as const
+export type Answer = { text: string; /** A screen, or `support` for the message to the people behind Laiby. */ to?: string; action?: string }
+export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?', buy: 'איפה קונים דומיין?', domain: 'איך מחברים דומיין?', file: 'איך שולחים קובץ?', support: 'איך פונים לתמיכה?' } as const
 export type Topic = keyof typeof QUESTIONS
 /** What is worth asking on each screen. */
 export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : path === 'domain' ? ['buy', 'domain'] : path === 'files' ? ['file', 'domain'] : ['next', 'last'])
 export function topicOf(t: string): Topic | undefined {
   const makes = /(?:^|\s)(?:כתבי|תכתבי|תכתוב|נסחי|תנסחי|צרי|תצרי|הכיני|תכיני|הוסיפי|תוסיפי|קצרי)(?=\s|$)/.test(t) // a request to write, not a question
+  if (!makes && /תמיכה|נציג|תקלה|לא עובד/.test(t)) return 'support'
   if (!makes && /דומיי?ן|domain|cloudflare|קלאודפלר/i.test(t)) return /קונים|לקנות|קני(?:ה|יה|ית)(?=\s|$|\?)|לרכוש|רכיש|איפה|היכן|עולה|מחיר|\bbuy\b/i.test(t) ? 'buy' : 'domain'
   if (!makes && /(?:איך|אפשר|רוצה|להוסיף|לשלוח|לצרף).*(?:קובץ|קבצים|PDF)/i.test(t)) return 'file'
   if (/(?:מתי|מה).*(?:הבא|מתוזמ)/.test(t)) return 'next'
@@ -20,6 +21,7 @@ export function topicOf(t: string): Topic | undefined {
 }
 const pct = (n: number) => n.toLocaleString('he-IL', { maximumFractionDigits: 1 }) + '%'
 export function answer(db: Db, topic: Topic, now = new Date()): Answer {
+  if (topic === 'support') return { text: 'אפשר לכתוב כאן הודעה. היא מגיעה לאנשים שמפעילים את Laiby, והתשובה חוזרת למייל שלך.', to: 'support', action: 'כתיבת הודעה' }
   if (topic === 'buy') return { text: `${WHY_CLOUDFLARE} זו ההמלצה שלי.\n\nבוחרים שם קצר באותיות באנגלית, רושמים אותו על שמך, ומשאירים חידוש אוטומטי.\n\n${IL}`, to: 'domain', action: 'למדריך המלא' }
   if (topic === 'domain') {
     const own = db.studio.own, missing = own?.lines.filter((l) => !l.ok).length ?? 0

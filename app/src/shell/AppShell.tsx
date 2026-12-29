@@ -11,6 +11,7 @@ import { emit, newSession, openChat, removeDoc, save, sideFits, shell, SPLIT, to
 import { addressOf } from '../data/join'
 import { copyString } from '../ui/overlay'
 import { Bubble } from './Bubble'
+import { openSupport } from './Support'
 import { byLaiby, navigate, useRoute } from './router'
 
 type Place = { to: string; label: string; icon: IconName; also?: string }
@@ -59,7 +60,12 @@ function Ways() {
   if (REFERENCE) return null
   if (hands) lastPlace = path === 'import' ? 'import' : path + (path === 'write' && id ? '/' + id : '')
   const alone = () => go(ws.current && !ws.current.kind && !ws.job ? 'write/' + ws.current.id : lastPlace.startsWith('write') ? 'campaigns' : lastPlace)
-  return <div className="ways" role="group" aria-label="אופן העבודה"><button type="button" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }}>עם לייבי</button><button type="button" aria-pressed={hands} onClick={() => { if (!hands) alone() }}>בעצמי</button></div>
+  return (
+    <div className="ways" role="group" aria-label="אופן העבודה">
+      <IconButton icon="bubble" label="עבודה עם לייבי" aria-pressed={!hands} onClick={() => { if (hands) { if (path !== 'write') openChat(); else go('') } }} />
+      <IconButton icon="pencil" label="עבודה בעצמי" aria-pressed={hands} onClick={() => { if (!hands) alone() }} />
+    </div>
+  )
 }
 const Places = ({ list, compact }: { list: Place[]; compact?: boolean }) => {
   const { path } = useRoute()
@@ -73,10 +79,10 @@ function Sidebar() {
 function Conversations() {
   return (
     <aside aria-label="ניווט והיסטוריה">
-      <div className="bar"><Logo /><div className="row"><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
-      <Ways />
+      <div className="bar"><Logo /><div className="row"><Ways />{REFERENCE && <IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} />}<IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
       <nav className="actions" aria-label="ראשי">
         <Button icon="compose" onClick={() => newSession()}>שיחה חדשה</Button>
+        {!REFERENCE && <IconButton icon="find" label="חיפוש בשיחות" cls="findChat" onClick={d.finder} />}
         <Button icon="star" aria-label="מועדפים" onClick={d.favorites}>מועדפים</Button>
       </nav>
       <div className="list"><History /></div>
@@ -89,8 +95,7 @@ function Desk() {
   const { db } = useData(), address = addressOf(db.studio, '')
   return (
     <aside className="desk" aria-label="ניווט">
-      <div className="bar"><Logo /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div>
-      <Ways />
+      <div className="bar"><Logo /><div className="row"><Ways /><IconButton icon="menu" label="כיווץ סרגל הצד" onClick={toggleSide} /></div></div>
       <nav className="places" aria-label="ראשי"><Places list={MAIN} /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} /></nav>
       {!!db.studio.handle && <button type="button" className="joinTag" aria-label={`העתקת כתובת ההצטרפות ${address}`} data-tip="העתקה" onClick={() => void copyString(address)}><small>כתובת ההצטרפות</small><bdi dir="ltr">{address}</bdi><Icon name="copy" /></button>}
@@ -98,26 +103,30 @@ function Desk() {
     </aside>
   )
 }
+const Help = () => <IconButton icon="help" label="הודעה לתמיכה" cls="toSupport" onClick={openSupport} />
 function Profile() {
   const { db } = useData()
-  if (!connected) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · חשבון הדגמה</small></div></div>
-  return <div className="profile"><div className="avatar">{db.studio.name[0]}</div><b className="grow">{db.studio.name}</b><Button cls="link" onClick={() => void api.leave().finally(() => location.reload())}>יציאה</Button></div>
+  if (!connected) return <div className="profile"><div className="avatar">תא</div><div><b>תמר אביטן</b><small>סטודיו אגוז · {REFERENCE ? 'חשבון הדגמה' : 'הדגמה'}</small></div>{!REFERENCE && <Help />}</div>
+  return <div className="profile"><div className="avatar">{db.studio.name[0]}</div><b className="grow">{db.studio.name}</b><Help /><Button cls="link" onClick={() => void api.leave().finally(() => location.reload())}>יציאה</Button></div>
 }
 function SlimSidebar() {
   useRoute()
   if (!byLaiby() && !REFERENCE) return (
     <aside className="slim desk" aria-label="ניווט">
       <IconButton icon="menu" label="הרחבת סרגל הצד" onClick={toggleSide} />
+      <Ways />
       <nav className="places" aria-label="ראשי"><Places list={MAIN} compact /></nav>
       <nav className="places" aria-label="כלים"><Places list={TOOLS} compact /></nav>
-      <IconButton icon="bubble" label="מעבר לעבודה עם לייבי" cls="toLaiby" onClick={() => openChat()} />
+      <Help />
     </aside>
   )
   return (
     <aside className="slim" aria-label="ניווט">
       <IconButton icon="menu" label="הרחבת סרגל הצד" onClick={toggleSide} />
-      <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} />{!REFERENCE && <IconButton icon="reports" label="מעבר לעבודה בעצמי" onClick={() => go('home')} />}</nav>
+      <Ways />
+      <nav className="actions" aria-label="ראשי"><IconButton icon="compose" label="שיחה חדשה" onClick={() => newSession()} /><IconButton icon="find" label="חיפוש בשיחות" onClick={d.finder} /></nav>
       <IconButton icon="star" label="מועדפים" onClick={d.favorites} />
+      {!REFERENCE && <Help />}
       <div className="avatar">תא</div>
     </aside>
   )

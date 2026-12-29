@@ -33,3 +33,4 @@ findings from Discovery so the build never re-learns them the hard way.
 | 2026-12-29 | Code review | An upload that worked was reported as unfinished | A newer refresh replaced the one that was waited for | A wait for "the data is in" resolves with the newest load, not its own. |
 | 2026-12-29 | AppSec | "Thank you" for a file would have joined the person to the list | The answer address was the join address | For every mail we send, ask what a plain reply to it does. |
 | 2026-12-29 | AppSec | A domain that expired stayed locked to its old studio | "Lost" was treated as owned | Whoever proves control now, has it. |
+| 2026-12-29 | Standard check | Automatic replies, files and sign-in codes went out on Shabbat | The calendar was checked for mail to many only, and the reply queue was a second way out | A rule about sending belongs at every place where mail leaves. List them all when adding a rule or a queue. |

@@ -13,8 +13,10 @@ import { receive, type Deps } from './inbound.ts'
 import { store as keep, picture } from './media.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
+import type { Guard } from './rest.ts'
+import { askSupport } from './support.ts'
 
-export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void }
+export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; support?: string; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, WEEK = 7 * 864e5, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 export const same = (a: string, b: string) => { const x = Buffer.from(sha(a)), y = Buffer.from(sha(b)); return timingSafeEqual(x, y) }
@@ -120,10 +122,12 @@ export function serve(deps: Deps, config: Config) {
         const tenant = await who(req), about = new URL(req.url!, 'http://x').searchParams, bytes = await body(req, FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem('הקובץ גדול מדי. אפשר לשלוח במייל קובץ עד 4MB', 413) : e })
         const r = await db.tenant(tenant, (q) => storeFile(q, tenant, { id: about.get('id') ?? '', name: about.get('name') ?? '', bytes }, now())); changed(tenant); return reply(req, res, 200, r)
       }
-      const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}')
+      const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}') ?? {}
       if (route === '/auth/start' || route === '/auth/verify') {
         const ip = visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 })
         if (k.n > 40) throw new Problem('יותר מדי ניסיונות. אפשר לנסות שוב בעוד דקה', 429)
+        // A code would arrive after it expired. The answer is the same for every address.
+        if (route === '/auth/start' && config.may && !(await config.may(now()))) throw new Problem('בשבת ובחג לא נשלחים מיילים, וגם לא קוד כניסה. אפשר להיכנס אחר כך', 503)
         if (route === '/auth/start') { res.setHeader('set-cookie', cookie(await start(input.email, ip), 900, 'laiby_code')); return reply(req, res, 200, { ok: true }) }
         res.setHeader('set-cookie', cookie(await verify(req, clean(String(input.email ?? '')), String(input.code ?? '')), WEEK / 1000)); return reply(req, res, 200, { ok: true })
       }
@@ -137,6 +141,7 @@ export function serve(deps: Deps, config: Config) {
         else throw new Problem('פעולה לא מוכרת', 400)
         changed(tenant); return reply(req, res, 200, { ok: true })
       }
+      if (route === '/support') { const tenant = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, to: config.support ?? `support@${domain}` }, input, now())); config.kick?.(); return reply(req, res, 200, { ok: true }) }
       if (route === '/act') { const tenant = await who(req); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
       if (route === '/state') { const tenant = await who(req); return reply(req, res, 200, { ...(await db.tenant(tenant, (q) => state(q, tenant, domain))), canConnect: !!config.carriers }) }

@@ -27,6 +27,7 @@ export const api = {
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
   file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
   domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
+  support: (m: { id: string; text: string; page: string }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself. */
   listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) { const e = new EventSource(API + '/events'); e.addEventListener('change', onChange); e.addEventListener('hello', onChange); e.addEventListener('campaign', (m) => onCount(JSON.parse((m as MessageEvent<string>).data))); return () => e.close() },
 }

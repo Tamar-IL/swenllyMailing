@@ -8,6 +8,7 @@ import { matchSample } from '../workspace/model'
 import { emit, start, useWorkspace, ws } from '../workspace/store'
 import { ChatBody } from '../workspace/Workspace'
 import { navigate, useRoute } from './router'
+import { openSupport } from './Support'
 
 type Line = { me: string; laiby: Answer }
 const kept: { lines: Line[] } = { lines: [] }
@@ -24,13 +25,13 @@ function Talk({ path }: { path: string }) {
     const t = s.bubbleDraft.trim(); if (!t) return box.current?.focus()
     const k = topicOf(t); if (k && !/כתבי|נסחי|לכתוב/.test(t)) return ask(k, t)
     if (wantsMail(t)) { s.bubbleDraft = ''; ws.current = null; navigate('write'); return start(Math.max(matchSample(t), 0), t) }
-    say(t, { text: 'לזה עוד אין לי תשובה. אפשר לבקש ממני לכתוב מייל, או לשאול על הדיוורים, המנויים והקבוצות.' })
+    say(t, { text: 'לזה עוד אין לי תשובה. אפשר לבקש ממני לכתוב מייל, או לשאול על הדיוורים, המנויים והקבוצות. אם משהו לא עובד, אפשר לכתוב לתמיכה.', to: 'support', action: 'הודעה לתמיכה' })
   }
   useEffect(() => { box.current?.focus({ preventScroll: true }) }, []); useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }) }, [lines])
   return <>
     <div className="talk" aria-live="polite">
       {!lines.length && <div className="hi"><Signature /><b>במה לעזור?</b><p>אפשר לשאול על הנתונים שלך, או לבקש ממני לכתוב.</p></div>}
-      {lines.map((l, i) => <div key={i}><p className="mine">{l.me}</p><div className="hers"><p>{l.laiby.text}</p>{l.laiby.to && <Button cls="link" onClick={() => { if (innerWidth <= 850) { ws.bubble = false; emit() } navigate(l.laiby.to!) }}>{l.laiby.action}</Button>}</div></div>)}
+      {lines.map((l, i) => <div key={i}><p className="mine">{l.me}</p><div className="hers"><p>{l.laiby.text}</p>{l.laiby.to && <Button cls="link" onClick={() => { if (l.laiby.to === 'support') return openSupport(); if (innerWidth <= 850) { ws.bubble = false; emit() } navigate(l.laiby.to!) }}>{l.laiby.action}</Button>}</div></div>)}
       <div ref={end} />
     </div>
     <div className="asks">{topicsFor(path).map((k) => <button type="button" key={k} className="toggle" onClick={() => ask(k)}>{QUESTIONS[k]}</button>)}<button type="button" className="toggle" onClick={() => { s.bubbleDraft = 'כתבי דיוור על '; emit(); box.current?.focus() }}>לכתוב דיוור</button></div>

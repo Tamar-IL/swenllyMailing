@@ -53,11 +53,11 @@ All tokens live in `app/src/design/tokens.css`, the only file allowed to hold ra
 sidebar 226 (215–390, or 60 slim) | list or conversation | detail or mail canvas
 ```
 
-**Two ways to work, two side menus.** A switch at the top of both moves between them, and an open mail stays open.
+**Two ways to work, two side menus.** A switch of two icons beside the logo of both (bubble: with Laiby, pencil: alone) moves between them, and an open mail stays open. Its names are in the tooltips.
 
 | | With Laiby (`#/`) | Alone (every other address) |
 |---|---|---|
-| Side menu | Light: new conversation, favourites, conversation history | Pine (`.desk`): overview, campaigns, subscribers, groups; then templates and import; the joining address at the end |
+| Side menu | Light: new conversation, favourites, conversation history | Pine (`.desk`): overview, campaigns, subscribers, groups; then templates, files, import and domain; the joining address at the end |
 | A mail | Conversation beside the mail | The same editor across the screen (`#/write/<id>`), with planning and sending in its header |
 | Laiby | The whole workspace | A bubble, closed until asked |
 
@@ -92,8 +92,7 @@ From `design/brand`, made smaller in `app/src/assets`. One material and one elem
 
 | Asset | Where |
 |---|---|
-| `pine-cotton` | The pine menu, pine panels, the bubble |
-| `engraved-loop` (mint line, 17%) | The foot of the pine menu |
+| `pine-cotton` | The pine menu (the texture alone, with no line drawing on it), pine panels, the bubble |
 | `return` | The bubble's header |
 | `orbit` (pine line, 10%) | Behind Laiby's greeting in the bubble |
 | `mint-layers` | The panel above the templates |

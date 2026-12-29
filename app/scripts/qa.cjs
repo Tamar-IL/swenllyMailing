@@ -181,6 +181,14 @@ test('the menus differ, and the switch keeps the open mail', { ...DESK, hash: ''
   await p.locator('.ways button').first().click(); await p.locator('.chat .messages').waitFor(); ok(await p.locator('.art .mail').getByText('נעים להכיר.').isVisible() && !(await p.locator('.laiby').count()), 'and back')
   await p.goto(base + '/#/home'); for (const [t, sel] of [['דיוורים', '.mails'], ['מנויים', '.trend'], ['קבוצות', '.joins'], ['תבניות', '.choices'], ['ייבוא רשימה', '.dropzone, .drop'], ['סקירה', '.overview']]) { const b = p.locator('.places button', { hasText: t }); await b.click(); await p.locator(sel).first().waitFor({ timeout: 4000 }); ok(await b.getAttribute('aria-current') === 'page', t) }
 })
+test('the switch: icons with names, in the wide and the narrow menu', { ...DESK, hash: 'home' }, async (p) => {
+  const on = () => p.locator('.ways button').evaluateAll((l) => l.map((b) => b.getAttribute('aria-pressed') + ' ' + b.getAttribute('aria-label') + b.textContent).join('|'))
+  ok(await on() === 'false עבודה עם לייבי|true עבודה בעצמי', await on()); await p.getByLabel('כיווץ סרגל הצד').click(); await p.locator('.slim .ways button').first().click(); await p.locator('.composer').first().waitFor(); ok((await on()).startsWith('true'), 'with Laiby'); await p.locator('.slim .ways button').nth(1).click(); await p.locator('.slim .places').first().waitFor()
+})
+test('a message to support: from the menu and from Laiby, honest in the demo, words kept', { ...DESK, hash: 'home' }, async (p) => {
+  await p.locator('.toSupport').click(); ok(await p.locator('dialog').getByText('זו הדגמה').isVisible() && await p.locator('dialog .dark').isDisabled(), 'does not pretend to send'); await p.locator('dialog textarea').fill('הייבוא נעצר'); await p.keyboard.press('Escape')
+  await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך פונים לתמיכה?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').click(); ok(await p.locator('dialog textarea').inputValue() === 'הייבוא נעצר', 'kept')
+})
 test('a mail made by hand: template, words, undo, reload, plan', { ...DESK, hash: 'templates' }, async (p) => {
   await p.locator('.choice:has(b:text-is("הזמנה"))').click(); await p.locator('.art .u-text .rich').first().click(); await p.keyboard.type('בשעה טובה '); await p.locator('.un').click(); await p.locator('.re').click(); await p.locator('.docName').click(); await p.locator('dialog input').fill('ערב עיון'); await p.keyboard.press('Enter')
   ok((await p.locator('.docName').textContent()) === 'ערב עיון', 'named'); await p.waitForTimeout(300); await p.reload(); await p.locator('.writing .mail').waitFor(); ok((await p.locator('.writing .mail').textContent()).includes('בשעה טובה'), 'kept')

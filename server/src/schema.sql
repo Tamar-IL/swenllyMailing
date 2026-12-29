@@ -76,10 +76,13 @@ create table if not exists domains (tenant_id text not null references tenants o
 create unique index if not exists domains_active on domains (domain) where status in ('active', 'lost');
 create unique index if not exists domains_current on domains (tenant_id) where status <> 'off';
 
+-- What an owner wrote to the people who run Laiby. Kept here too, so a mail that fails does not lose it.
+create table if not exists support (tenant_id text not null references tenants on delete cascade, id text not null, at timestamptz not null, page text not null default '', body text not null, primary key (tenant_id, id));
+
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -92,4 +95,4 @@ grant usage on schema public to laiby_app;
 grant select on tenants to laiby_app;
 grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains to laiby_app;
 grant select, insert, update on deliveries, files, file_requests to laiby_app;
-grant select, insert on consents, audit, outbox, media to laiby_app;
+grant select, insert on consents, audit, outbox, media, support to laiby_app;

@@ -47,4 +47,5 @@ Open: drafts and their trash live in one browser. The address of a request delet
 Next: Google client ID, Sentry DSN in the server's settings; then group 3.
 
 **2026-12-29: Tickets.** Founder's decision: no support mail in their own mailbox. `SUPPORT_EMAIL` is gone, and `FOUNDER_EMAIL` is now required. Questions from the app and mail to `support@` wait on the screen "פניות לתמיכה", and are answered there.
-Open: attached files are not kept in a ticket; there is no notice outside Laiby that a ticket waits, only the number in the menu.
+Files and Loom links go both ways: from the app, by mail, and with an answer.
+Open: a Loom link may be blocked for the person who gets it on a filtered connection; there is no notice outside Laiby that a ticket waits, only the number in the menu.

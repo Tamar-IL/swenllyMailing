@@ -106,10 +106,12 @@ create unique index if not exists domains_current on domains (tenant_id) where s
 -- What an owner wrote to the people who run Laiby. Kept here too, so a mail that fails does not lose it.
 create table if not exists support (tenant_id text not null references tenants on delete cascade, id text not null, at timestamptz not null, page text not null default '', body text not null, primary key (tenant_id, id));
 
-alter table support add column if not exists email text not null default '', add column if not exists name text not null default '', add column if not exists by text;
+alter table support add column if not exists files text[] not null default '{}', add column if not exists email text not null default '', add column if not exists name text not null default '', add column if not exists by text;
 -- Tickets: every question to the people who run Laiby, from inside the app or by mail to support@. No business can read this table; only whoever runs Laiby does, through the server.
 create table if not exists tickets (id text primary key, tenant_id text references tenants on delete set null, email text not null, name text not null default '', subject text not null, page text not null default '',
   status text not null default 'open' check (status in ('open', 'answered', 'closed', 'spam')), at timestamptz not null, updated_at timestamptz not null, message_id text, proven boolean not null default true);
+alter table tickets add column if not exists closed_at timestamptz;
+update tickets set closed_at = updated_at where status = 'closed' and closed_at is null;
 create index if not exists tickets_recent on tickets (status, updated_at desc);
 create table if not exists ticket_lines (id text primary key, ticket_id text not null references tickets on delete cascade, at timestamptz not null, ours boolean not null, body text not null, outbox_id bigint, doubt boolean not null default false);
 -- An answer that did not reach the person puts its ticket back among those that wait.
@@ -118,16 +120,23 @@ begin
   update tickets set status = 'open', updated_at = now() where status in ('answered', 'closed') and id in (select ticket_id from ticket_lines where outbox_id = new.id);
   return new;
 end $$;
+-- Files that go with a question or an answer. One that was uploaded and not sent yet belongs to no line, and is deleted after a day. Without bytes: the time to keep it is over.
+create table if not exists ticket_files (id text primary key, line_id text references ticket_lines on delete cascade, by text, name text not null, size int not null, bytes bytea, stranger boolean not null default false, at timestamptz not null);
+create index if not exists ticket_files_of on ticket_files (line_id);
 create or replace trigger answer_failed after update of status on outbox for each row when (new.kind = 'ticket' and new.status in ('failed', 'cancelled') and old.status is distinct from new.status) execute function answer_failed();
 create index if not exists ticket_lines_of on ticket_lines (ticket_id, at);
 create index if not exists ticket_lines_recent on ticket_lines (at) where not ours;
 create index if not exists ticket_lines_mail on ticket_lines (outbox_id) where ours;
 -- What a business writes becomes a ticket in the same moment, though the business itself has no access to the tickets.
 create or replace function open_ticket() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
-declare t text := 't' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 24);
+declare t text := 't' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 24); n int;
 begin
   insert into tickets (id, tenant_id, email, name, subject, page, at, updated_at) values (t, new.tenant_id, new.email, new.name, left(split_part(new.body, E'\n', 1), 90), new.page, new.at, new.at);
   insert into ticket_lines (id, ticket_id, at, ours, body) values (t, t, new.at, false, new.body);
+  -- Only files that the same person uploaded, and that were not sent yet.
+  update ticket_files set line_id = t where id = any(new.files) and "by" = new."by" and line_id is null;
+  get diagnostics n = row_count;
+  if n <> cardinality(new.files) then raise exception 'a file is gone' using errcode = 'LF001'; end if;
   return new;
 end $$;
 create or replace trigger open_ticket after insert on support for each row execute function open_ticket();

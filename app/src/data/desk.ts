@@ -1,13 +1,14 @@
 /** Keeps the tickets: from the server when there is one, and otherwise invented ones that live until the page closes. */
 import { useEffect, useSyncExternalStore } from 'react'
 import { api, connected } from './api'
+import type { Box } from './attach'
 import { away, signOut, useData } from './db'
 import { DEMO_ME } from './roles'
-import { changed, type Ticket, type TicketChange, type TicketLine } from './tickets'
+import { changed, type Ticket, type TicketChange, type TicketFile, type TicketLine } from './tickets'
 
 const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString()
 const talk: Record<string, TicketLine[]> = connected ? {} : {
-  t1: [{ id: 'l1', at: ago(3), ours: false, text: 'העליתי קובץ Excel עם 240 כתובות, ואחרי הבחירה הייבוא נעצר.\nמה אפשר לעשות?' }],
+  t1: [{ id: 'l1', at: ago(3), ours: false, text: 'העליתי קובץ Excel עם 240 כתובות, ואחרי הבחירה הייבוא נעצר.\nמה אפשר לעשות?', files: [{ id: 'd1', name: 'הייבוא נעצר.png', size: 184_000 }] }],
   t2: [{ id: 'l2', at: ago(27), ours: false, text: 'שלום,\nאפשר לחבר דומיין שקניתי במקום אחר, לא ב־Cloudflare?' }],
   t3: [{ id: 'l3', at: ago(76), ours: false, text: 'איך משנים את השם שמופיע אצל מי שמקבל את המייל?' }, { id: 'l4', at: ago(74), ours: true, text: 'השם הוא שם העסק. אפשר לשנות אותו במסך הסקירה.', mail: 'sent' }],
 }
@@ -29,11 +30,11 @@ export async function readTalk(id: string) {
   try { const lines = await api.tickets.lines(id); set({ ...state, lines: { ...state.lines, [id]: lines } }) } catch (e) { if (away(e)) signOut(); else if (!Array.isArray(state.lines[id])) set({ ...state, lines: { ...state.lines, [id]: 'error' } }) }
 }
 /** Shown once the server has it: an answer that did not leave must not look as if it did. Returns the reason when refused. */
-export async function changeTicket(c: TicketChange): Promise<string | undefined> {
+export async function changeTicket(c: TicketChange, files: TicketFile[] = []): Promise<string | undefined> {
   try { if (connected) await api.tickets.change(c) } catch (e) { return (e as Error).message }
   const now = new Date().toISOString(), was = state.lines[c.id]
   turn++ // a list that is on its way was read before this change
-  set({ ...state, list: changed(state.list, c, now), lines: c.do === 'answer' && Array.isArray(was) && !was.some((l) => l.id === 'a' + c.key) ? { ...state.lines, [c.id]: [...was, { id: 'a' + c.key, at: now, ours: true, text: c.text.trim(), mail: 'waiting' }] } : state.lines })
+  set({ ...state, list: changed(state.list, c, now), lines: c.do === 'answer' && Array.isArray(was) && !was.some((l) => l.id === 'a' + c.key) ? { ...state.lines, [c.id]: [...was, { id: 'a' + c.key, at: now, ours: true, text: c.text.trim(), ...(files.length ? { files } : {}), mail: 'waiting' }] } : state.lines })
   void readTickets()
 }
 /** The list, read again whenever the server says that something changed. */
@@ -47,4 +48,4 @@ export function useTickets(open?: string) {
   return now
 }
 /** Unfinished answers, one for each ticket. They wait while another one is read. */
-export const drafts = new Map<string, { key: string; text: string }>()
+export const drafts = new Map<string, { key: string; text: string; box: Box }>()

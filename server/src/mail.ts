@@ -1,6 +1,7 @@
 /** Building outgoing mail, the queue that sends it, and the providers that carry it. */
 import { EXIT, fill } from '../../app/src/data/join.ts'
 import { bytesOf } from './files.ts'
+import { answerBytes } from './tickets.ts'
 import type { Database, Q } from './db.ts'
 
 export type Mail = { from: { name: string; email: string }; to: string; replyTo?: { name?: string; email: string }; subject: string; text: string; html: string; headers?: Record<string, string>; /** The same key means the same mail: the provider refuses a second copy and names it in its reports. */ key?: string; /** Which of the studio's files go along. Their bytes are read just before the send. */ files?: { id: string; name: string }[]; attachments?: { name: string; content: string }[] }
@@ -61,7 +62,7 @@ export async function flush(db: Database, send: Provider, now = new Date()): Pro
     const { files, ...mail } = m.mail as Mail
     try {
       if (files?.length) {
-        const found = await attach(files, (id) => { const k = m.tenant_id + '/' + id; return read.get(k) ?? read.set(k, bytesOf(db, m.tenant_id, id)).get(k)! })
+        const found = await attach(files, (id) => { const k = m.tenant_id + '/' + id; return read.get(k) ?? read.set(k, m.kind === 'ticket' ? answerBytes(db, id) : bytesOf(db, m.tenant_id, id)).get(k)! })
         if (!found) return done('cancelled') // deleted a moment ago
         mail.attachments = found
       }

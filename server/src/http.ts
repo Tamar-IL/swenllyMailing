@@ -20,6 +20,7 @@ import { report as alarm } from './monitor.ts'
 import { same, sha } from './safe.ts'
 import { check, connect, disconnect, type Carriers } from './domains.ts'
 import { FILE_MAX } from '../../app/src/data/files.ts'
+import { ASK_FILE_BIG, ASK_FILE_MAX } from '../../app/src/data/tickets.ts'
 import { storeFile } from './files.ts'
 import { receive, type Deps } from './inbound.ts'
 import { store as keep, picture } from './media.ts'
@@ -27,7 +28,7 @@ import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
 import type { Guard } from './rest.ts'
 import { askSupport } from './support.ts'
-import { arrive, changeTicket, isDesk, ticketLines, tickets, waiting } from './tickets.ts'
+import { arrive, changeTicket, isDesk, ticketFile, ticketLines, tickets, upload as takeFile, waiting } from './tickets.ts'
 
 export type Config = { /** Amazon, when it carries the mail. Then the two hooks below are closed. */ amazon?: Post; mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; secret?: string; /** The address of whoever runs Laiby. Only they see the tickets and the corrections. */ founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
@@ -184,9 +185,13 @@ export function serve(deps: Deps, config: Config) {
   async function api(req: IncomingMessage, res: ServerResponse, route: string) {
     if (req.method === 'POST') {
       // Another site cannot act for a signed-in owner: the browser states where a request came from.
-      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type), upload = route === '/files' && type === 'application/octet-stream'
+      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type), upload = ['/files', '/ticket-files'].includes(route) && type === 'application/octet-stream'
       if (req.headers.origin && (!URL.canParse(req.headers.origin) || new URL(req.headers.origin).host !== req.headers.host) || !(image || upload || type.startsWith('application/json'))) throw new Problem('not allowed', 403)
       if (image) { const { tenant } = await who(req, 'write'), bytes = await body(req, 2 * MB); return reply(req, res, 200, { src: await db.tenant(tenant, (q) => keep(q, tenant, bytes, now())) }) }
+      if (upload && route === '/ticket-files') {
+        const { id: by } = await who(req), bytes = await body(req, ASK_FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem(ASK_FILE_BIG, 413) : e })
+        return reply(req, res, 200, await takeFile(db, by, new URL(req.url!, 'http://x').searchParams.get('name') ?? '', bytes, now()))
+      }
       if (upload) {
         const { tenant, id: by, ...w } = await who(req), files = may(w, 'files'), about = new URL(req.url!, 'http://x').searchParams; if (!files && !may(w, 'write')) throw new Problem(REFUSED, 403)
         const bytes = await body(req, FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem('הקובץ גדול מדי. אפשר לשלוח במייל קובץ עד 4MB', 413) : e })
@@ -235,6 +240,10 @@ export function serve(deps: Deps, config: Config) {
         return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true, tickets: await waiting(db) } : {}) }, canConnect: !!config.carriers }) }
       if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
       if (route === '/corrections') return reply(req, res, 200, await corrections(db, await who(req), config.founder))
+      if (route === '/ticket-files') {
+        const f = await ticketFile(db, await who(req), config.founder, new URL(req.url!, 'http://x').searchParams.get('id') ?? '')
+        return void res.writeHead(200, { 'content-type': f.type ?? 'application/octet-stream', 'content-disposition': `${f.type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" }).end(f.bytes)
+      }
       if (route === '/tickets') { const w = await who(req), id = new URL(req.url!, 'http://x').searchParams.get('id'); return reply(req, res, 200, id ? await ticketLines(db, w, config.founder, id) : await tickets(db, w, config.founder)) }
       if (route === '/export') return await download(req, res)
       const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []

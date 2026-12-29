@@ -26,6 +26,8 @@ export type Action =
   | { do: 'join'; group: string; set: Partial<Join> }
   | { do: 'admit' | 'dismiss'; id: string }
   | { do: 'import'; people: { id: string; email: string; name: string }[]; group: string; source: string; at: string }
+  | { do: 'renameFile'; id: string; title: string }
+  | { do: 'deleteFile'; id: string }
   | { do: 'test'; group: string }
 
 /** The rules answer with the same data when a mail has moved on since the screen was drawn. */
@@ -42,6 +44,8 @@ export function apply(db: Db, a: Action): Db | { error: string } {
     case 'deleteGroup': return ops.deleteGroup(db, a.id)
     case 'join': return ops.setJoin(db, a.group, a.set)
     case 'admit': return ops.admit(db, a.id)
+    case 'renameFile': return { ...db, files: db.files.map((f) => (f.id === a.id ? { ...f, title: a.title } : f)) }
+    case 'deleteFile': { const c = db.campaigns.find((x) => (x.status === 'scheduled' || x.status === 'sending') && x.content?.some((b) => b.type === 'file' && b.file === a.id)); return c ? { error: `הקובץ נמצא בדיוור ״${c.title}״ שעוד לא נשלח` } : { ...db, files: db.files.filter((f) => f.id !== a.id) } }
     case 'dismiss': return ops.dismissHeld(db, a.id)
     case 'plan': { const bad = ops.sendError(db, a.audience, a.content, new Date(a.at)); return bad ? { error: bad } : moved(db, ops.schedule(db, a.id, new Date(a.at), a.audience, a.content)) }
     case 'send': { const bad = ops.sendError(db, a.audience, a.content); return bad ? { error: bad } : moved(db, ops.beginSend(db, a.id, a.audience, a.content)) }
@@ -63,6 +67,7 @@ export function inverse(db: Db, a: Action): Action[] {
     case 'group': { const set = new Set(a.ids), ids = db.subscribers.filter((x) => set.has(x.id) && x.groups.includes(a.group) !== a.on).map((x) => x.id); return ids.length ? [{ ...a, ids, on: !a.on }] : [] }
     case 'remove': { const set = new Set(a.ids); return [{ do: 'restore', ids: db.subscribers.filter((x) => set.has(x.id) && x.status === 'active').map((x) => x.id) }] }
     case 'renameGroup': return g ? [{ ...a, name: g.name }] : []
+    case 'renameFile': { const f = db.files.find((x) => x.id === a.id); return f ? [{ ...a, title: f.title }] : [] }
     case 'deleteGroup': return [{ do: 'restoreGroup', id: a.id }, ...db.campaigns.filter((x) => x.audience === a.id).flatMap(again)]
     case 'join': { const was = ops.joinOf(db, a.group); return was ? [{ ...a, set: Object.fromEntries(Object.keys(a.set).map((k) => [k, was[k as keyof Join]])) }] : [] }
     case 'plan': return c?.status === 'scheduled' ? again(c) : [{ do: 'unplan', id: a.id }]

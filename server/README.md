@@ -19,6 +19,7 @@ Environment variables, or a `.env` file here (never committed). With `NODE_ENV=p
 | Name | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL, `postgres://…`. The user must be allowed to create the role `laiby_app` on the first start |
+| `MAILGUN_API_KEY`, `MAILGUN_REGION` | Optional. Let studios connect their own domain. Region `eu` (default) or `us` |
 | `MAIL_DOMAIN` | The domain of all join addresses: `laiby.app` |
 | `PUBLIC_URL` | The address of the site: `https://laiby.app`. Pictures in mail are loaded from it |
 | `MAILGUN_SIGNING_KEY` | Mailgun's HTTP webhook signing key |
@@ -78,3 +79,16 @@ node scripts/e2e-campaigns.cjs
 ```
 
 `TEST_DATABASE_URL=postgres://…` runs the tests on a real PostgreSQL. **It empties that database.**
+
+## Files by mail
+
+`src/files.ts`. Each file has an address, `<studio>+<code>@…`. A button in a mail opens a ready mail to it, and the file comes back as an attachment.
+The sender must pass DMARC; only the address chooses the file; it goes only to that sender. A person on the list gets it at once; anyone else answers one mail first.
+Nobody is added to the list. Limits are in `FILE_LIMIT`; every decision is in `audit`. A file is under 4 MB, because Brevo takes no larger attachment.
+
+## A studio's own domain
+
+`src/domains.ts`. Used only when Brevo, Mailgun and our proof record (`_laiby.<domain>`) all agree. Rechecked every six hours; after two misses the studio goes back
+to our domain and its owner gets a mail. A domain that already has mailboxes is refused, and `mail.<domain>` is offered.
+
+`node scripts/e2e-files.cjs` runs both in a real browser against the real server.

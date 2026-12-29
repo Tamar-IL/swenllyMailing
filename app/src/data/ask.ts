@@ -1,13 +1,17 @@
 /** What Laiby can answer from the owner's own data. Every figure is counted here and now; nothing is guessed. */
 import * as ops from './ops'
+import { IL, WHY_CLOUDFLARE } from './domain'
 import type { Db } from './types'
 
 export type Answer = { text: string; to?: string; action?: string }
-export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?' } as const
+export const QUESTIONS = { next: 'מתי הדיוור הבא?', last: 'איך היה הדיוור האחרון?', month: 'כמה הצטרפו החודש?', typos: 'יש כתובות שגויות?', biggest: 'איזו קבוצה הכי גדולה?', buy: 'איפה קונים דומיין?', domain: 'איך מחברים דומיין?', file: 'איך שולחים קובץ?' } as const
 export type Topic = keyof typeof QUESTIONS
 /** What is worth asking on each screen. */
-export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : ['next', 'last'])
+export const topicsFor = (path: string): Topic[] => (path === 'subscribers' || path === 'import' ? ['month', 'typos'] : path === 'groups' ? ['biggest', 'month'] : path === 'domain' ? ['buy', 'domain'] : path === 'files' ? ['file', 'domain'] : ['next', 'last'])
 export function topicOf(t: string): Topic | undefined {
+  const makes = /(?:^|\s)(?:כתבי|תכתבי|תכתוב|נסחי|תנסחי|צרי|תצרי|הכיני|תכיני|הוסיפי|תוסיפי|קצרי)(?=\s|$)/.test(t) // a request to write, not a question
+  if (!makes && /דומיי?ן|domain|cloudflare|קלאודפלר/i.test(t)) return /קונים|לקנות|קני(?:ה|יה|ית)(?=\s|$|\?)|לרכוש|רכיש|איפה|היכן|עולה|מחיר|\bbuy\b/i.test(t) ? 'buy' : 'domain'
+  if (!makes && /(?:איך|אפשר|רוצה|להוסיף|לשלוח|לצרף).*(?:קובץ|קבצים|PDF)/i.test(t)) return 'file'
   if (/(?:מתי|מה).*(?:הבא|מתוזמ)/.test(t)) return 'next'
   if (/(?:איך|מה|כמה).*(?:אחרון|תשובות|תוצאות)/.test(t)) return 'last'
   if (/כמה.*(?:הצטרפ|מנוי|חדשים)/.test(t)) return 'month'
@@ -16,6 +20,14 @@ export function topicOf(t: string): Topic | undefined {
 }
 const pct = (n: number) => n.toLocaleString('he-IL', { maximumFractionDigits: 1 }) + '%'
 export function answer(db: Db, topic: Topic, now = new Date()): Answer {
+  if (topic === 'buy') return { text: `${WHY_CLOUDFLARE} זו ההמלצה שלי.\n\nבוחרים שם קצר באותיות באנגלית, רושמים אותו על שמך, ומשאירים חידוש אוטומטי.\n\n${IL}`, to: 'domain', action: 'למדריך המלא' }
+  if (topic === 'domain') {
+    const own = db.studio.own, missing = own?.lines.filter((l) => !l.ok).length ?? 0
+    if (own?.status === 'active') return { text: `הדומיין ${own.domain} מחובר, והמיילים יוצאים ממנו.`, to: 'domain', action: 'לדומיין' }
+    if (own) return { text: own.status === 'lost' ? `ל־${own.domain} חסרות רשומות, ולכן המיילים יוצאים בינתיים מהכתובת הרגילה. במסך הדומיין רואים מה להחזיר.` : `התחלנו לחבר את ${own.domain}. ${missing === 1 ? 'חסרה עוד רשומה אחת' : `חסרות עוד ${missing} רשומות`}. מוסיפים אותן במקום שבו מנהלים את הדומיין, ואז לוחצים על ״בדיקת הרשומות״.`, to: 'domain', action: 'להמשך החיבור' }
+    return { text: '1. כותבים את הדומיין במסך ״דומיין״.\n2. אני מכינה את הרשומות שצריך. ב־Cloudflare מוסיפים את כולן בקובץ אחד, ובמקום אחר מעתיקים אותן אחת אחת.\n3. לוחצים על ״בדיקת הרשומות״.\n\nתיבות מייל ואתר שכבר עובדים בדומיין לא ייפגעו. עוד אין דומיין? אפשר לשאול אותי איפה קונים.', to: 'domain', action: 'לחיבור הדומיין' }
+  }
+  if (topic === 'file') return { text: 'מעלים את הקובץ ומוסיפים לדיוור כפתור ״קובץ במייל״. לחיצה עליו פותחת מייל מוכן, עם שם הקובץ בנושא. שולחים אותו, והקובץ חוזר בתשובה, בלי אתר ובלי הורדה.', to: 'files', action: 'לקבצים' }
   if (topic === 'next') {
     const c = db.campaigns.filter((x) => x.status === 'scheduled').sort((a, b) => a.at!.localeCompare(b.at!))[0]
     return c ? { text: `״${c.title}״ יישלח ${ops.until(c.at!, now)}, ב${ops.fullDate(new Date(c.at!))} בשעה ${ops.hour(c.at!)}, ל־${ops.num(ops.recipients(db, c.audience).length)} נמענים.`, to: 'campaigns/' + c.id, action: 'פתיחת הדיוור' } : { text: 'אין כרגע דיוור מתוזמן.', to: 'campaigns', action: 'לדיוורים' }

@@ -14,5 +14,8 @@ BREVO_HOOK_TOKEN=$hook
 # Fill these two here on the server. Never send them in a chat.
 MAILGUN_SIGNING_KEY=
 BREVO_KEY=
+# Optional: lets studios connect a domain of their own. A Mailgun API key (not the signing key).
+MAILGUN_API_KEY=
+MAILGUN_REGION=eu
 EOF
 echo "Ready. Now fill MAILGUN_SIGNING_KEY and BREVO_KEY in $(pwd)/laiby.env"

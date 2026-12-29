@@ -5,13 +5,15 @@ import { cleanSlug, defaultJoin, localPart, replyError, slugError } from '../../
 import type { Q, Row } from './db.ts'
 import { campaigns, isStep, loseGroup, plan } from './campaigns.ts'
 import { join, welcome } from './inbound.ts'
+import { ownDomain } from './domains.ts'
+import { deleteFile, filesFor, renameFile } from './files.ts'
 import { Problem, studio, type Day } from './studio.ts'
 export { Problem }
 
 const iso = (d: Date) => d.toISOString()
 
 export async function state(q: Q, tenant: string, domain: string) {
-  const s = await studio(q, tenant, domain), joins = new Map((await q('select audience, slug, subject, body as text from joins')).map(({ audience, ...j }) => [audience as string, j]))
+  const s = await studio(q, tenant, domain), shared = await filesFor(q), joins = new Map((await q('select audience, slug, subject, body as text from joins')).map(({ audience, ...j }) => [audience as string, j]))
   const groups = await q('select id, name from groups where deleted_at is null order by created_at, id'), proof = new Map<string, Row[]>(), in_ = new Map<string, string[]>()
   for (const c of await q('select subscriber_id, email, at, body from consents order by id')) { const l = proof.get(c.subscriber_id); if (l) l.push(c); else proof.set(c.subscriber_id, [c]) }
   for (const m of await q('select m.subscriber_id, m.group_id from memberships m join groups g on g.tenant_id = m.tenant_id and g.id = m.group_id where g.deleted_at is null')) { const l = in_.get(m.subscriber_id); if (l) l.push(m.group_id); else in_.set(m.subscriber_id, [m.group_id]) }
@@ -20,7 +22,7 @@ export async function state(q: Q, tenant: string, domain: string) {
     return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '' } } : {}) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  return { owner: s.owner, studio: { name: s.name, handle: s.handle, domain, join: joins.get('all') }, groups: groups.map((g) => ({ ...g, join: joins.get(g.id) })), subscribers, held, campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
+  return { owner: s.owner, ...shared, studio: { name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ ...g, join: joins.get(g.id) })), subscribers, held, campaigns: await campaigns(q, new Set(groups.map((g) => g.id))) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */
@@ -125,6 +127,8 @@ export async function perform(q: Q, d: Day, a: Action): Promise<void> {
       await welcome(q, d, a.group === 'all' ? 'all' : await group(q, a.group), { email: s.owner, name: '' }, undefined, 'test')
       break
     }
+    case 'renameFile': await renameFile(q, id(a.id), text(a.title, 200, 'שם הקובץ')); break
+    case 'deleteFile': await deleteFile(q, id(a.id), now); break
     default: throw new Problem('פעולה לא מוכרת', 400)
   }
   const detail = a.do === 'import' ? { count: a.people.length, group: a.group, source: a.source } : 'ids' in a ? { count: a.ids.length, ids: a.ids.slice(0, 50), ...('group' in a ? { group: a.group } : {}) } : a

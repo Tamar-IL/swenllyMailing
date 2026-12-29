@@ -1,5 +1,5 @@
 /** Reads the settings and refuses to start in production when one is missing or cannot work. All problems are listed at once. */
-export type Settings = { live: boolean; database: string; domain: string; base: string; mailgunKey: string; brevoKey: string; brevoHook: string; proxies: number; port: number }
+export type Settings = { live: boolean; database: string; domain: string; base: string; mailgunKey: string; brevoKey: string; brevoHook: string; /** Lets owners connect their own domain. Optional. */ mailgunApi: string; region: 'eu' | 'us'; proxies: number; port: number }
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/
 
 export function settings(env: Record<string, string | undefined>): Settings {
@@ -14,7 +14,9 @@ export function settings(env: Record<string, string | undefined>): Settings {
   // Without the reports from Brevo, nobody whose mail bounces or who complains would ever be blocked.
   if (live && brevoHook && brevoHook.length < 24) bad.push('BREVO_HOOK_TOKEN must have at least 24 characters')
   if (proxies && !/^\d$/.test(proxies)) bad.push('PROXIES must be a number from 0 to 9')
-  const s = { live, database: database || get('DATA_DIR') || './data', domain: domain || 'laiby.example', port: Number(get('PORT') || 8787), mailgunKey: need('MAILGUN_SIGNING_KEY'), brevoKey: need('BREVO_KEY'), brevoHook, proxies: Number(proxies || 0) }
+  const region = (get('MAILGUN_REGION') || 'eu').toLowerCase()
+  if (!['eu', 'us'].includes(region)) bad.push('MAILGUN_REGION must be eu or us')
+  const s = { live, mailgunApi: get('MAILGUN_API_KEY'), region: region as 'eu' | 'us', database: database || get('DATA_DIR') || './data', domain: domain || 'laiby.example', port: Number(get('PORT') || 8787), mailgunKey: need('MAILGUN_SIGNING_KEY'), brevoKey: need('BREVO_KEY'), brevoHook, proxies: Number(proxies || 0) }
   if (bad.length) throw new Error(`Cannot start:\n${bad.map((b) => '  - ' + b).join('\n')}`)
   return { ...s, base: base || `http://localhost:${s.port}` }
 }

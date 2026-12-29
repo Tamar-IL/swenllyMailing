@@ -8,7 +8,9 @@ import { navigate } from '../shell/router'
 import { onLayout, refreshSoon } from '../ui/behaviors'
 import { Button, Icon, IconButton } from '../ui/core'
 import { toast } from '../ui/overlay'
+import { askSubject } from '../data/files'
 import { BlockView } from './Blocks'
+import { pickFile } from './files'
 import { historyOpen, linkDialog, settings, testOpen } from './dialogs'
 import { GLYPH, isRich, labelFor, NAMES, readImage, type BlockType, type Doc } from './model'
 import { askBlock, blocks, deleteBlock, duplicateBlock, edit, editChosen, editing, emit, favoriteNow, finishEdit, insertBlock, isFavorite, moveBlock, panel, reverse, save, saveRich, sourceMode, toggleShelf, useWorkspace, ws } from './store'
@@ -91,8 +93,13 @@ function insertImage() {
   picker.click()
 }
 
+function insertFile() {
+  const doc = ws.current, anchor = blocks()[ws.ix]
+  pickFile((f) => { if (ws.current !== doc || !editing() || !blocks().includes(anchor)) return; ws.ix = blocks().indexOf(anchor); insertBlock('file', { text: askSubject(f.title), file: f.id, caption: f.title }) })
+}
+
 function BlockTools() {
-  const b = blocks()[ws.ix], rich = isRich(b), shelf: BlockType[] = ws.current!.kind === 'flow' ? ['trigger', 'send', 'pause', 'tag', 'notify', 'end'] : ['text', 'button', 'picture', 'rule']
+  const b = blocks()[ws.ix], rich = isRich(b), shelf: BlockType[] = ws.current!.kind === 'flow' ? ['trigger', 'send', 'pause', 'tag', 'notify', 'end'] : REFERENCE ? ['text', 'button', 'picture', 'rule'] : ['text', 'button', 'file', 'picture', 'rule']
   const f = (cmd: string, title: string, label: React.ReactNode) => <button type="button" aria-label={title} data-tip={title} onClick={() => format(cmd)}>{label}</button>
   return <>
     <div className="localTools" role="toolbar" aria-label="פעולות בלוק" onMouseDown={(e) => e.preventDefault()}>
@@ -109,7 +116,7 @@ function BlockTools() {
       {ws.formatOpen && rich && <div className="formatLine">{f('bold', 'מודגש', <b>B</b>)}{f('italic', 'נטוי', <em>I</em>)}{f('underline', 'קו תחתון', <u>U</u>)}{f('insertUnorderedList', 'רשימה', <Icon name="listLines" />)}{f('createLink', 'קישור', <Icon name="link" />)}{f('justifyCenter', 'יישור', <Icon name="align" />)}<IconButton icon="adjust" label="עיצוב והגדרות" onClick={settings} /></div>}
     </div>
     {ws.shelfOpen && <div id="blockShelf" aria-label="הוספת בלוק" onKeyDown={(e) => { if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const a = [...e.currentTarget.querySelectorAll('button')]; a[(a.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowUp' ? -1 : 1) + a.length) % a.length].focus() }}>
-      {shelf.map((t) => <Button key={t} icon={GLYPH[t]} onClick={() => { if (t === 'picture') { ws.shelfOpen = false; emit(); insertImage() } else insertBlock(t) }}>{NAMES[t]}</Button>)}
+      {shelf.map((t) => <Button key={t} icon={GLYPH[t]} onClick={() => { if (t === 'picture') { ws.shelfOpen = false; emit(); insertImage() } else if (t === 'file') { ws.shelfOpen = false; emit(); insertFile() } else insertBlock(t) }}>{NAMES[t]}</Button>)}
     </div>}
   </>
 }

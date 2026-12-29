@@ -15,7 +15,7 @@ async function call<T>(path: string, body?: unknown | Blob): Promise<T> {
   if (!r.ok) throw new ApiError(r.status, data.error ?? 'השרת לא הצליח לבצע את הפעולה')
   return data
 }
-export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns'> & { owner: string }
+export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect'> & { owner: string }
 export const api = {
   state: () => call<People>('/state'),
   act: (a: Action) => call<{ ok: true }>('/act', a),
@@ -25,6 +25,8 @@ export const api = {
   content: async (id: string) => (await call<{ content: Block[] }>('/campaigns/' + id)).content,
   mailsTo: async (person: string) => (await call<{ mails: string[] }>('/people/' + person)).mails,
   picture: async (b: Blob) => (await call<{ src: string }>('/media', b)).src,
+  file: (id: string, name: string, b: Blob) => call(`/files?id=${id}&name=${encodeURIComponent(name)}`, new Blob([b], { type: 'application/octet-stream' })),
+  domain: (step: string, domain: string) => call('/domain', { do: step, domain }),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself. */
   listen(onChange: () => void, onCount: (c: Pick<Campaign, 'id' | 'status' | 'results'>) => void) { const e = new EventSource(API + '/events'); e.addEventListener('change', onChange); e.addEventListener('hello', onChange); e.addEventListener('campaign', (m) => onCount(JSON.parse((m as MessageEvent<string>).data))); return () => e.close() },
 }

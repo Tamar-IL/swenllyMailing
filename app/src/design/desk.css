@@ -51,7 +51,7 @@ main > aside.slim.desk { border: 0; gap: 16px; }
 .laibyPanel .bottom .prompt button { flex: none; white-space: nowrap; }
 .laibyPanel .filelink { display: none; }
 .talk { flex: 1; overflow: auto; padding: 18px; font-size: var(--text-14); line-height: var(--leading); }
-.talk p { margin: 0; }
+.talk p { margin: 0; white-space: pre-line; }
 .talk .mine { width: fit-content; max-width: 84%; margin-inline-start: auto; padding: 8px 13px; border-radius: var(--r-bubble); background: var(--fill-soft); }
 .talk .hers { max-width: 92%; margin: 12px 0 22px; }
 .talk .hers .link { margin-top: 7px; }

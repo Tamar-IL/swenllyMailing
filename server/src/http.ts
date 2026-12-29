@@ -6,12 +6,15 @@ import { extname, join as path, resolve, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { clean } from '../../app/src/data/email.ts'
 import { contentIn, mailsTo, report, type Report, type Tally } from './campaigns.ts'
+import { check, connect, disconnect, type Carriers } from './domains.ts'
+import { FILE_MAX } from '../../app/src/data/files.ts'
+import { storeFile } from './files.ts'
 import { receive, type Deps } from './inbound.ts'
 import { store as keep, picture } from './media.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { perform, Problem, state } from './people.ts'
 
-export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; kick?: () => void }
+export type Config = { mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void }
 const MB = 2 ** 20, WEEK = 7 * 864e5, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 export const same = (a: string, b: string) => { const x = Buffer.from(sha(a)), y = Buffer.from(sha(b)); return timingSafeEqual(x, y) }
@@ -110,9 +113,13 @@ export function serve(deps: Deps, config: Config) {
   async function api(req: IncomingMessage, res: ServerResponse, route: string) {
     if (req.method === 'POST') {
       // Another site cannot act for a signed-in owner: the browser states where a request came from.
-      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type)
-      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host || !(image || type.startsWith('application/json'))) throw new Problem('not allowed', 403)
+      const type = String(req.headers['content-type']), image = route === '/media' && /^image\/(png|jpeg)$/.test(type), upload = route === '/files' && type === 'application/octet-stream'
+      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host || !(image || upload || type.startsWith('application/json'))) throw new Problem('not allowed', 403)
       if (image) { const tenant = await who(req), bytes = await body(req, 2 * MB); return reply(req, res, 200, { src: await db.tenant(tenant, (q) => keep(q, tenant, bytes, now())) }) }
+      if (upload) {
+        const tenant = await who(req), about = new URL(req.url!, 'http://x').searchParams, bytes = await body(req, FILE_MAX).catch((e) => { throw e instanceof Problem && e.status === 413 ? new Problem('הקובץ גדול מדי. אפשר לשלוח במייל קובץ עד 4MB', 413) : e })
+        const r = await db.tenant(tenant, (q) => storeFile(q, tenant, { id: about.get('id') ?? '', name: about.get('name') ?? '', bytes }, now())); changed(tenant); return reply(req, res, 200, r)
+      }
       const input = JSON.parse((await body(req, 2 * MB)).toString() || '{}')
       if (route === '/auth/start' || route === '/auth/verify') {
         const ip = visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 })
@@ -121,9 +128,18 @@ export function serve(deps: Deps, config: Config) {
         res.setHeader('set-cookie', cookie(await verify(req, clean(String(input.email ?? '')), String(input.code ?? '')), WEEK / 1000)); return reply(req, res, 200, { ok: true })
       }
       if (route === '/auth/leave') { const t = token(req); if (t) await db.system((q) => q('delete from sessions where hash = $1', [sha(t)])); res.setHeader('set-cookie', cookie('', 0)); return reply(req, res, 200, { ok: true }) }
+      if (route === '/domain') {
+        const tenant = await who(req), site = { db, home: domain, carriers: config.carriers!, resolver: deps.resolver }
+        if (input.do === 'off') await disconnect(site, tenant, now())
+        else if (!config.carriers) throw new Problem('חיבור דומיין עוד לא נפתח בשרת הזה', 503)
+        else if (input.do === 'connect') await connect(site, tenant, input.domain, now())
+        else if (input.do === 'check') await check(site, tenant, now())
+        else throw new Problem('פעולה לא מוכרת', 400)
+        changed(tenant); return reply(req, res, 200, { ok: true })
+      }
       if (route === '/act') { const tenant = await who(req); await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base }, input)); changed(tenant); return reply(req, res, 200, { ok: true }) }
     } else if (req.method === 'GET') {
-      if (route === '/state') { const tenant = await who(req); return reply(req, res, 200, await db.tenant(tenant, (q) => state(q, tenant, domain))) }
+      if (route === '/state') { const tenant = await who(req); return reply(req, res, 200, { ...(await db.tenant(tenant, (q) => state(q, tenant, domain))), canConnect: !!config.carriers }) }
       const [, kind, id] = /^\/(campaigns|people)\/([\w-]{1,80})$/.exec(route) ?? []
       if (kind) { const tenant = await who(req), found = await db.tenant<object | undefined>(tenant, async (q) => { if (kind === 'people') return { mails: await mailsTo(q, id) }; const content = await contentIn(q, id); return content && { content } }); if (!found) throw new Problem('הדיוור לא נמצא', 404); return reply(req, res, 200, found) }
       if (route === '/events') {

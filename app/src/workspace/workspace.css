@@ -158,8 +158,9 @@
 .u-footer { border-top: 1px solid var(--line); font-size: var(--text-12); }
 .u-rule hr { margin: 0; border: 0; border-top: 1px solid var(--fg, var(--line-control)); min-height: 1px; }
 .u-gap { padding: var(--pad, 0); }
-.u-button, .u-submit { background: none; text-align: var(--al, center); }
+.u-button, .u-file, .u-submit { background: none; text-align: var(--al, center); }
 .actionFace { background: var(--bg, var(--pine)); color: var(--fg, var(--white)); padding: 11px 24px; display: inline-block; border-radius: var(--rad, 9px); font-weight: 700; }
+.fileHint { display: block; margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
 .u-submit .actionFace { width: 100%; }
 .u-field { padding-block: var(--pad, 10px); }
 .u-field input { margin: 7px 0 0; background: var(--surface); }

@@ -1,6 +1,7 @@
 /** MOCK DATA. Deterministic, dated relative to today, addresses on reserved example domains only. */
 import { dayClosed, instant, isEve, wall } from './calendar'
 import type { Block } from '../workspace/model'
+import type { FileRequest, SharedFile } from './files'
 import { defaultJoin } from './join'
 import type { Campaign, Db, Group, Held, Source, Studio, Subscriber } from './types'
 
@@ -89,5 +90,11 @@ export function seed(now = Date.now()): Db {
     { id: 'd2', docId: 2, title: '', status: 'scheduled', audience: 'all', at: weekday(now, 5, 9), updated: new Date(now - 1.2 * DAY).toISOString() },
   ]
   const held: Held[] = [{ id: 'h1', email: 'office@example.org', name: 'משרד הנהלה', group: 'g2', at: new Date(now - 5 * 36e5).toISOString(), text: 'שלום, נשמח לקבל עדכונים על הסדנאות.', reason: UNVERIFIED }]
-  return { studio: structuredClone(STUDIO), held, subscribers: all, groups: structuredClone(GROUPS), campaigns: [...planned, ...drafts, ...sent] }
+  const files: SharedFile[] = [
+    { id: 'f1', title: 'מחירון 2027', name: 'mechiron-2027.pdf', size: 842_000, code: 'mechirondemoabcd', updated: new Date(now - 6 * DAY).toISOString() },
+    { id: 'f2', title: 'רשימת ציוד לסדנה', name: 'tziud-lasadna.docx', size: 61_000, code: 'tziuddemoabcdefg', updated: new Date(now - 19 * DAY).toISOString() },
+  ]
+  const requests = all.filter((s) => s.status === 'active').slice(0, 7).map((s, i): FileRequest => ({ id: 'r' + i, file: i < 5 ? 'f1' : 'f2', email: s.email, name: s.name, at: new Date(now - (i * 7 + 2) * 36e5).toISOString(), outcome: 'sent' }))
+  requests.splice(2, 0, { id: 'r9', file: 'f1', email: 'print@example.org', name: '', at: new Date(now - 11 * 36e5).toISOString(), outcome: 'asked' })
+  return { files, requests, studio: structuredClone(STUDIO), held, subscribers: all, groups: structuredClone(GROUPS), campaigns: [...planned, ...drafts, ...sent] }
 }

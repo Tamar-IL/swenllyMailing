@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { dkimVerify, dmarc } from 'mailauth'
 import PostalMime, { addressParser } from 'postal-mime'
 import { addressError, clean } from '../../app/src/data/email.ts'
-import { ownText, safeName, wantsOut } from '../../app/src/data/join.ts'
+import { localPart, ownText, safeName, wantsOut } from '../../app/src/data/join.ts'
 import type { Database, Q } from './db.ts'
 import { credit } from './campaigns.ts'
+import { fileAt, partsOf, serveFile } from './files.ts'
 import { enqueue, toOwner, toSubscriber } from './mail.ts'
 import { studio } from './studio.ts'
 import { words } from './words.ts'
@@ -13,7 +14,7 @@ export { words }
 
 export type Resolver = (name: string, type: string) => Promise<any>
 export type Deps = { db: Database; domain: string; resolver?: Resolver; now?: () => Date; changed?: (tenant: string) => void; base?: string }
-export type Outcome = 'joined' | 'returned' | 'grouped' | 'forwarded' | 'removed' | 'held' | 'ignored' | 'repeat' | 'unknown'
+export type Outcome = 'joined' | 'returned' | 'grouped' | 'forwarded' | 'removed' | 'held' | 'ignored' | 'repeat' | 'unknown' | 'sent' | 'asked' | 'refused'
 export const REASONS = { sender: 'לא ניתן לאמת שהמייל נשלח מהכתובת הזאת', hidden: 'כתובת ההצטרפות לא הופיעה בשורת הנמענים', old: 'המייל נחתם לפני יותר מיומיים', left: 'הכתובת הוסרה בעבר, ולא ניתן לאמת את הנמען של המייל', flood: 'הגיעו פניות רבות בזמן קצר' }
 const LIMIT = { sender: 5, unverified: 200, tenant: 300, forward: 500 }
 
@@ -50,8 +51,8 @@ export async function verified(mime: Buffer, m: Pick<Letter, 'from' | 'doubled'>
 
 /** Queues the reply the owner wrote for this address. */
 export async function welcome(q: Q, d: { tenant: string; domain: string; now: Date }, audience: string, person: { id?: string; email: string; name: string }, messageId?: string, kind = 'welcome') {
-  const s = await studio(q, d.tenant, d.domain), [j] = await q('select slug, subject, body from joins where audience = $1', [audience])
-  await enqueue(q, d.tenant, kind, toSubscriber({ studio: s.name, address: `${s.handle}${j.slug ? '.' + j.slug : ''}@${d.domain}`, to: person.email, name: person.name, subject: j.subject, text: j.body, messageId }), d.now, person.id)
+  const s = await studio(q, d.tenant, d.domain), [j] = await q('select slug, subject, body from joins where audience = $1', [audience]), local = localPart(s.handle, j.slug)
+  await enqueue(q, d.tenant, kind, toSubscriber({ studio: s.name, address: `${local}@${s.domain}`, exit: `${local}@${s.home}`, to: person.email, name: person.name, subject: j.subject, text: j.body, messageId }), d.now, person.id)
 }
 
 /** Puts a person on the list because they wrote. Used for verified mail, and when the owner accepts a held one. */
@@ -69,18 +70,41 @@ export async function join(q: Q, d: { tenant: string; domain: string; now: Date 
 }
 const audit = (q: Q, tenant: string, action: string, detail: object, at: Date) => q("insert into audit (tenant_id, at, actor, action, detail) values ($1, $2, 'mail', $3, $4)", [tenant, at, action, JSON.stringify(detail)])
 
-export async function receive(deps: Deps, recipient: string, mime: Buffer): Promise<Outcome> {
-  const { db, domain } = deps, now = deps.now?.() ?? new Date(), at = clean(recipient), [local, host] = at.split('@')
-  if (host !== domain) return 'unknown'
-  const [target] = await db.system((q) => q('select a.tenant_id, case when g.deleted_at is null then a.audience else \'all\' end as audience from addresses a left join groups g on g.tenant_id = a.tenant_id and g.id = a.audience where local_part = $1', [local]))
-  if (!target) return 'unknown'
-  const m = await read(mime)
-  if (!m || m.from.endsWith('@' + domain)) return 'ignored'
-  const tenant = target.tenant_id as string, audience = target.audience as string, d = { tenant, domain, now }
-  const leaving = wantsOut(m.subject, m.text), said = (ownText(m.text) || m.subject).slice(0, 1000), proof = m.automatic ? undefined : await verified(mime, m, deps.resolver).catch(() => undefined)
+/** Whether a signed mail was meant for this address, and is new. A copy of an old mail, or of one sent to someone else, proves nothing. */
+function weigh(m: Letter, proof: Proof | undefined, at: string, now: Date) {
   const age = proof ? now.getTime() - proof.at : NaN, fresh = (hours: number) => age > -36e5 && age < hours * 36e5
   // Our address must be in a line the signature covers. Outlook does not sign the recipients, so there the mail must also be very recent.
-  const addressed = !!proof && ((m.to.includes(at) && proof.covers('to')) || (m.cc.includes(at) && proof.covers('cc'))), near = !!proof && !proof.covers('to') && fresh(1) && [...m.to, ...m.cc].includes(at)
+  return { fresh, addressed: !!proof && ((m.to.includes(at) && proof.covers('to')) || (m.cc.includes(at) && proof.covers('cc'))), near: !!proof && !proof.covers('to') && fresh(1) && [...m.to, ...m.cc].includes(at) }
+}
+/** Someone asks for a file. This never adds anyone to the list, and never answers a sender who is not proven. */
+async function requested(deps: Deps, at: string, wanted: NonNullable<ReturnType<typeof partsOf>>, mime: Buffer, own: Set<string> | undefined, ours: (from: string) => boolean, now: Date): Promise<Outcome> {
+  const { db, domain } = deps, file = await fileAt(db, wanted)
+  if (!file || (own && !own.has(file.tenant_id))) return 'unknown'
+  const m = await read(mime)
+  if (!m || m.automatic || ours(m.from)) return 'ignored'
+  if (wantsOut(m.subject, m.text)) return receive(deps, `${wanted.handle}@${at.split('@')[1]}`, mime) // leaving works from every address
+  const proof = await verified(mime, m, deps.resolver).catch(() => undefined), { fresh, addressed, near } = weigh(m, proof, at, now)
+  const doubt = !proof ? REASONS.sender : !fresh(48) ? REASONS.old : !addressed && !near ? REASONS.hidden : undefined
+  const outcome = await db.tenant(file.tenant_id, (q) => serveFile(q, { tenant: file.tenant_id, domain, now }, file.id, { id: sha((proof?.id ?? m.id) + at), email: m.from, name: m.name, messageId: m.messageId, doubt, pass: wanted.pass, answers: m.answers, subject: m.subject, text: m.text }))
+  if (outcome !== 'repeat' && outcome !== 'ignored') deps.changed?.(file.tenant_id)
+  return outcome
+}
+
+export async function receive(deps: Deps, recipient: string, mime: Buffer): Promise<Outcome> {
+  const { db, domain } = deps, now = deps.now?.() ?? new Date(), at = clean(recipient), [local, host] = at.split('@')
+  // A mail to a studio's own domain counts only for that studio. A domain that was taken off still brings mail in: its address may be printed somewhere.
+  const own = host === domain || !host ? undefined : new Set((await db.system((q) => q('select tenant_id from domains where domain = $1 and active_at is not null', [host]))).map((r) => r.tenant_id as string))
+  if (host !== domain && !own?.size) return 'unknown'
+  const ours = (from: string) => { const h = from.split('@')[1]; return h === domain || (!!own && h === host) }
+  const wanted = partsOf(local ?? '')
+  if (wanted) return requested(deps, at, wanted, mime, own, ours, now)
+  const [target] = await db.system((q) => q('select a.tenant_id, case when g.deleted_at is null then a.audience else \'all\' end as audience from addresses a left join groups g on g.tenant_id = a.tenant_id and g.id = a.audience where local_part = $1', [local]))
+  if (!target || (own && !own.has(target.tenant_id))) return 'unknown'
+  const m = await read(mime)
+  if (!m || ours(m.from)) return 'ignored'
+  const tenant = target.tenant_id as string, audience = target.audience as string, d = { tenant, domain, now }
+  const leaving = wantsOut(m.subject, m.text), said = (ownText(m.text) || m.subject).slice(0, 1000), proof = m.automatic ? undefined : await verified(mime, m, deps.resolver).catch(() => undefined)
+  const { fresh, addressed, near } = weigh(m, proof, at, now)
   const id = sha((proof?.id ?? m.id) + audience)
 
   const outcome = await db.tenant(tenant, async (q): Promise<Outcome> => {
@@ -130,6 +154,8 @@ export const tidy = (db: Database, now = new Date()) => db.system(async (q) => {
   const old = (days: number) => new Date(now.getTime() - days * 864e5)
   await q("update inbound set body = null, name = '' where at < $1 and body is not null", [old(30)])
   await q("update inbound set outcome = 'expired' where at < $1 and outcome = 'held'", [old(30)])
+  await q("update file_requests r set outcome = 'failed' from outbox o where o.id = r.outbox_id and r.outcome = 'sent' and o.status in ('failed', 'cancelled')")
   await q("delete from outbox where status in ('sent', 'failed', 'cancelled') and created_at < $1", [old(90)])
+  await q("delete from file_requests where (outcome in ('ignored', 'refused') or (outcome = 'asked' and used_at is null)) and at < $1", [old(30)])
   await q('delete from sessions where expires_at < $1', [now]); await q('delete from login_codes where created_at < $1', [old(1)])
 })

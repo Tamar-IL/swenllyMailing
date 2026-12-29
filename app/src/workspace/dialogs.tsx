@@ -2,7 +2,9 @@ import { useRef, useState } from 'react'
 import { Button, Icon, IconButton } from '../ui/core'
 import { Select, Switch, Tabs } from '../ui/controls'
 import { closeDialog, copyString, openDialog, toast } from '../ui/overlay'
-import { byLaiby } from '../shell/router'
+import { byLaiby, navigate } from '../shell/router'
+import type { Answer } from '../data/ask'
+import { askSubject } from '../data/files'
 import { connected } from '../data/api'
 import { contentError } from '../data/campaign'
 import { liveContent, withPictures } from '../data/content'
@@ -128,7 +130,7 @@ const toHex = (x: string) => '#' + (x.match(/\d+/g) || []).slice(0, 3).map((n) =
 const RESET = ['fg', 'bg', 'size', 'pad', 'radius', 'align', 'bold', 'width', 'height'] as const
 function Inspector({ initial, n, base }: { initial: Block; n: number; base: { fg: string; size: number; bold: boolean; pad: number } }) {
   const [c, set] = useState(() => structuredClone(initial)), [tab, setTab] = useState(0), [error, setError] = useState(''), [busy, setBusy] = useState(false), body = useRef<HTMLDivElement>(null)
-  const t = c.type, put = (p: Partial<Block>) => set((old) => ({ ...old, ...p }))
+  const files = useData().db.files, t = c.type, put = (p: Partial<Block>) => set((old) => ({ ...old, ...p }))
   const box = (k: 'caption' | 'url' | 'placeholder', title: string, extra = {}) => <label>{title}<input value={c[k] ?? ''} onChange={(e) => put({ [k]: e.target.value })} {...extra} /></label>
   const num = (k: 'pad' | 'radius' | 'size' | 'width' | 'height', title: string, min: number, max: number, v: number) => <label>{title}<span className="measure"><input type="number" min={min} max={max} defaultValue={c[k] ?? v} onChange={(e) => { if (e.target.value && e.target.validity.valid) put({ [k]: +e.target.value }) }} /><small>{k === 'width' ? '%' : 'px'}</small></span></label>
   const color = (k: 'fg' | 'bg', title: string, v: string) => <label>{title}<span className="colorWell"><input type="color" value={c[k] || v} onChange={(e) => { const p: Partial<Block> = { [k]: e.target.value }; if (t === 'cover' && k === 'bg') { p.src = undefined; p.photo = false } put(p) }} /><bdi>{(c[k] || v).toUpperCase()}</bdi></span></label>
@@ -138,7 +140,8 @@ function Inspector({ initial, n, base }: { initial: Block; n: number; base: { fg
     try { const src = await readImage(f); put({ src, photo: false }); setError('') } catch { setError('בחרי PNG, JPG או WebP עד 4.5MB') } finally { setBusy(false) }
   }
   const content = <>
-    {c.caption != null && box('caption', 'כותרת משנה')}
+    {t === 'file' && <div className="fieldLabel"><span id="ffile">הקובץ</span><Select labelledBy="ffile" value={c.file ?? ''} placeholder="בחירת קובץ" onChange={(v) => { const f = files.find((x) => x.id === v)!; put({ file: v, caption: f.title, ...(c.text === askSubject(c.caption ?? '') ? { text: askSubject(f.title) } : {}) }) }} options={files.map((f) => ({ value: f.id, label: f.title }))} /></div>}
+    {c.caption != null && t !== 'file' && box('caption', 'כותרת משנה')}
     {!['gap', 'rule'].includes(t) && <label>{t === 'picture' ? 'תיאור תמונה' : t === 'cover' ? 'כותרת ראשית' : 'תוכן'}<textarea rows={t === 'text' ? 4 : 2} value={c.text} onChange={(e) => put({ text: e.target.value })} /></label>}
     {t === 'button' && box('url', 'קישור', { type: 'url', dir: 'ltr', placeholder: 'https://' })}
     {t === 'field' && <><div className="two"><div className="fieldLabel"><span id="ftype">סוג שדה</span><Select labelledBy="ftype" value={c.fieldType || 'text'} onChange={(v) => put({ fieldType: v })} options={Object.entries({ text: 'טקסט', email: 'אימייל', tel: 'טלפון', number: 'מספר', date: 'תאריך' }).map(([value, label]) => ({ value, label }))} /></div>{box('placeholder', 'טקסט לדוגמה')}</div><Switch label="שדה חובה" checked={!!c.required} onChange={(v) => put({ required: v })} /></>}
@@ -147,7 +150,7 @@ function Inspector({ initial, n, base }: { initial: Block; n: number; base: { fg
   const look = t === 'gap' ? num('height', 'גובה המרווח', 4, 240, 24) : <>
     {t === 'picture' && num('width', 'רוחב התמונה', 10, 100, 100)}
     {!['picture', 'rule'].includes(t) && <><div className="two">{num('size', 'גודל טקסט', 10, 76, base.size)}<div className="fieldLabel"><span>יישור</span><span className="alignSet">{(['right', 'center', 'left'] as const).map((a, i) => <button type="button" key={a} aria-label={['ימין', 'מרכז', 'שמאל'][i]} data-tip={['ימין', 'מרכז', 'שמאל'][i]} aria-pressed={(c.align || 'right') === a} onClick={() => put({ align: a })}><svg viewBox="0 0 24 24"><path d={`M3 5h18M${[9, 6, 3][i]} 10h12M3 15h18M${[9, 6, 3][i]} 20h12`} /></svg></button>)}</span></div></div><Switch label="טקסט מודגש" checked={c.bold ?? base.bold} onChange={(v) => put({ bold: v })} /></>}
-    <div className="two">{color('fg', t === 'rule' ? 'צבע הקו' : 'טקסט', base.fg)}{color('bg', 'רקע', ['cover', 'button', 'submit', 'trigger'].includes(t) ? '#003e35' : '#ffffff')}</div>
+    <div className="two">{color('fg', t === 'rule' ? 'צבע הקו' : 'טקסט', base.fg)}{color('bg', 'רקע', ['cover', 'button', 'file', 'submit', 'trigger'].includes(t) ? '#003e35' : '#ffffff')}</div>
   </>
   const pages = [{ title: 'תוכן', body: content, has: !['gap', 'rule'].includes(t) }, { title: 'עיצוב', body: look, has: true }, { title: 'מרווחים', body: <div className="two">{num('pad', 'ריווח אנכי', 0, 90, base.pad)}{num('radius', 'עיגול פינות', 0, 60, 0)}</div>, has: true }].filter((p) => p.has)
   const commit = (b: Block) => { const clean = JSON.parse(JSON.stringify(b)) as Block; if (JSON.stringify(clean) !== JSON.stringify(initial)) setBlock(n, clean); closeDialog(); ws.formatOpen = false; emit() }
@@ -180,4 +183,6 @@ export function linkDialog(apply: (url: string) => void) {
   }
   openDialog({ title: 'הוספת קישור', body: <Body /> })
 }
+/** An answer that has its own screen, given while a mail is open. */
+export const guide = (a: Answer) => openDialog({ title: 'לייבי', body: <><p className="lines">{a.text}</p><Button cls="dark" onClick={() => { closeDialog(); navigate(a.to!) }}>{a.action}</Button></> })
 export const linkPreview = (url: string) => openDialog({ title: 'קישור לדוגמה', body: <><p dir="ltr">{url}</p><Button cls="dark" onClick={() => copyString(url)}>העתקת הקישור</Button></> })

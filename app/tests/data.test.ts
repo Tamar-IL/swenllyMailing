@@ -326,6 +326,7 @@ describe('writing alone', () => {
   it('a question is understood, and a request to write is not one', () => {
     expect(topicOf('מתי הדיוור הבא?')).toBe('next'); expect(topicOf('כמה הצטרפו החודש?')).toBe('month'); expect(topicOf('כתבי הזמנה לערב עיון')).toBeUndefined()
     for (const [k, q] of Object.entries(QUESTIONS)) expect(topicOf(q)).toBe(k)
+    expect(topicOf('אני רוצה לחבר דומיין למייל')).toBe('domain'); expect(topicOf('כמה עולה דומיין?')).toBe('buy'); expect(topicOf('אפשר לשלוח קובץ PDF?')).toBe('file'); expect(answer(db, 'buy').text).toMatch(/Cloudflare[\s\S]*co\.il/)
   })
   it('answers are counted from the data, and say so when there is none', () => {
     const now = new Date(NOW), a = answer(db, 'next', now)

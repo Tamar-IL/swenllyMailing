@@ -3,6 +3,7 @@ import { Button, Icon } from '../ui/core'
 import { refreshSoon } from '../ui/behaviors'
 import { copyString, toast } from '../ui/overlay'
 import { linkPreview, settings } from './dialogs'
+import { FileHint, showAsk } from './files'
 import { esc, isRich, previewDocument, type Block, type DocKind } from './model'
 import { blocks, endTyping, pick, record, richValue, save, saveRich, typeIn, writeMarkup, ws, emit } from './store'
 
@@ -96,7 +97,8 @@ function testAction(b: Block, el: HTMLElement) {
   if (b.type === 'submit') {
     for (const input of el.closest('article')!.querySelectorAll<HTMLInputElement>('.formInput')) if (!input.reportValidity()) return
     toast('בדיקת הטופס הצליחה · לא נשלחו נתונים')
-  } else if (b.url) linkPreview(b.url)
+  } else if (b.type === 'file') showAsk(b.file)
+  else if (b.url) linkPreview(b.url)
   else toast('להוספת קישור, לחצי על העיפרון ובחרי בכפתור')
 }
 
@@ -114,7 +116,7 @@ export function BlockView({ b, n, kind, live = false, picked, cls = '', body, st
   else if (t === 'rule') inner = <hr />
   else if (t === 'gap') inner = <div style={{ height: (b.height || 24) + 'px' }} />
   else if (t === 'field') inner = <label>{text()}{b.required ? ' *' : ''}<input className="formInput" type={b.fieldType || 'text'} placeholder={b.placeholder || ''} required={b.required} disabled={live} /></label>
-  else if (t === 'button' || t === 'submit') inner = <span className="actionFace" {...(live ? {} : { tabIndex: 0, role: 'button', onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter') e.currentTarget.click() }, onClick: (e: React.MouseEvent<HTMLElement>) => { e.stopPropagation(); testAction(b, e.currentTarget) } })}>{text()}</span>
+  else if (t === 'button' || t === 'submit' || t === 'file') inner = <><span className="actionFace" {...(live ? {} : { tabIndex: 0, role: 'button', onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => { if (e.key === 'Enter') e.currentTarget.click() }, onClick: (e: React.MouseEvent<HTMLElement>) => { e.stopPropagation(); testAction(b, e.currentTarget) } })}>{text()}</span>{t === 'file' && <FileHint id={b.file} />}</>
   else if (t === 'pause') inner = <div className="wait"><Icon name="clock" />{text('caption', 'caption')} {text()}</div>
   else if (t === 'end') inner = <div className="finish">{text()}</div>
   else if (kind === 'flow') inner = <div className={'stage ' + (t === 'trigger' ? 'n0' : '')}><span className="badge"><Icon name={t === 'trigger' ? 'person' : t === 'tag' ? 'tag' : t === 'notify' ? 'bubble' : 'envelope'} /></span><span className="stageText"><small>{text('caption', 'caption')}</small><b>{text()}</b></span><Icon name="chev" /></div>

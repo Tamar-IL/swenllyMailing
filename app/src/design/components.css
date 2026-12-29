@@ -99,6 +99,7 @@ input[role=switch]:checked::before { transform: translateX(-13px); background: v
 .field input[dir=ltr], .inlineBox input[dir=ltr] { text-align: end; }
 .error, .field > small.error { color: var(--danger); }
 input[aria-invalid=true] { border-color: var(--danger); }
+.lines { white-space: pre-line; }
 .stack { display: grid; gap: 16px; }
 .stack p { margin: 0; }
 .quiet, dialog p.quiet { color: var(--text-muted); font-size: var(--text-13); font-weight: 400; }

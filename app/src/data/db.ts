@@ -11,7 +11,7 @@ import { brand } from '../workspace/model'
 
 const KEY = 'laiby.demo.v2', MAILS = 'laiby.mails.v1', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
-const EMPTY: Db = { studio: STUDIO, held: [], subscribers: [], groups: [], campaigns: [] }
+const EMPTY: Db = { studio: STUDIO, held: [], subscribers: [], groups: [], campaigns: [], files: [], requests: [] }
 
 /** MOCK. Data lives in this browser only. `?state=loading|error|empty` forces a state for review. */
 export const mockRepository: Repository = {
@@ -21,7 +21,7 @@ export const mockRepository: Repository = {
     if (flag() === 'loading') await new Promise(() => {})
     if (flag() === 'error') throw new Error('demo')
     if (flag() === 'empty') return EMPTY
-    try { const s = localStorage.getItem(KEY); if (s) return JSON.parse(s) as Db } catch { /* unreadable copy: start from the seed */ }
+    try { const s = localStorage.getItem(KEY); if (s) return { ...seed(), ...JSON.parse(s) } as Db } catch { /* unreadable copy: start from the seed */ }
     return seed()
   },
   async save(db) { if (flag() !== 'empty') localStorage.setItem(KEY, JSON.stringify(db)) },
@@ -62,17 +62,20 @@ function noteArrivals(before: Db, next: Db) {
 }
 
 let run = 0, warned = false
-export async function load(quiet = false) {
+/** Resolves when the newest load is in, even if that is a later one than this. */
+export const load = (quiet = false): Promise<void> => (latest = bring(quiet))
+let latest: Promise<void> = Promise.resolve()
+async function bring(quiet: boolean): Promise<void> {
   const me = ++run
   if (!quiet) set({ ...store, status: 'loading' })
   try {
     const db = await repo.load()
-    if (me !== run) return
+    if (me !== run) return latest
     const before = store.db
     const seen = quiet && store.status === 'ready'
     set({ status: 'ready', db })
     if (seen) noteArrivals(before, db)
-  } catch (e) { if (me === run) { if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
+  } catch (e) { if (me !== run) return latest; else { if (e instanceof ApiError && e.status === 401) set({ ...store, status: 'signedOut' }); else if (!quiet) set({ ...store, status: 'error' }) } }
 }
 /** Saves the new state. With `message` it also shows a toast; `undo` adds the way back. */
 export function commit(next: Db, message?: string, undo = false, onUndo?: () => void) {

@@ -15,3 +15,8 @@ Next: domain, provider accounts and hosting; then a first real send to a small l
 **2026-12-27: Ready to host on `laiby.app`.** Founder bought the domain and chose this version. Added the image, the stack and its guide in `deploy/`; the server now refuses to start with a missing or unusable setting; mail asks Brevo for no tracking. Join addresses are `<studio>@laiby.app`.
 Checked: all tests on real PostgreSQL, a production start from the image's own file layout, a forged mail held, backup and restore. Not checked: `docker build` (no Docker here), live Mailgun and Brevo, a real filter.
 Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6. Open: Brevo may pass links through its own address.
+
+**2026-12-29: Files by mail, and a studio's own domain.** A button in a mail opens a ready mail named after the file, and an automation answers with the file. New screens "קבצים" and "דומיין"; Laiby explains where to buy a domain (Cloudflare) and how to connect it.
+Checked: server tests on PGlite and PostgreSQL, browser QA, and an end-to-end run of both; two independent reviews, all findings fixed. Not checked: live Mailgun and Brevo, `docker build`, a real filter.
+Differs from the PRD for now: files are attachments under 4 MB (Brevo's limit). Larger files through Google Drive or Zoho WorkDrive (AC-F1, F4 to F6) are not built.
+Next: the founder's accounts and DNS, then the list in `deploy/README.md` step 6.

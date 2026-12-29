@@ -22,8 +22,8 @@ export const SAMPLES: string[][] = [
 export const SAMPLE_PATTERNS = [/סדנ|הזמנ|השק/, /ברוכ|הצטרפ|חדשים|היכרות/, /ניוז|טיפ|חורף/, /תזכור/, /מדריך/, /שעות/]
 export const matchSample = (t: string) => SAMPLE_PATTERNS.findIndex((r) => r.test(t))
 
-export const NAMES: Record<BlockType, string> = { subject: 'שורת נושא', cover: 'כותרת עם רקע', heading: 'כותרת', text: 'טקסט', cta: 'הנעה לפעולה', button: 'כפתור', picture: 'תמונה', rule: 'קו מפריד', gap: 'מרווח', footer: 'חתימה', field: 'שדה', submit: 'כפתור הרשמה', trigger: 'תחילת התהליך', send: 'שליחת מייל', pause: 'המתנה', tag: 'הוספה לקבוצה', notify: 'התראה למנהל', end: 'סיום', html: 'HTML' }
-export const GLYPH: Partial<Record<BlockType, IconName>> = { text: 'type', picture: 'image', button: 'link', rule: 'line', send: 'mail', pause: 'clock', trigger: 'person', tag: 'tag', notify: 'bubble', end: 'check' }
+export const NAMES: Record<BlockType, string> = { subject: 'שורת נושא', cover: 'כותרת עם רקע', heading: 'כותרת', text: 'טקסט', cta: 'הנעה לפעולה', button: 'כפתור', file: 'קובץ במייל', picture: 'תמונה', rule: 'קו מפריד', gap: 'מרווח', footer: 'חתימה', field: 'שדה', submit: 'כפתור הרשמה', trigger: 'תחילת התהליך', send: 'שליחת מייל', pause: 'המתנה', tag: 'הוספה לקבוצה', notify: 'התראה למנהל', end: 'סיום', html: 'HTML' }
+export const GLYPH: Partial<Record<BlockType, IconName>> = { text: 'type', picture: 'image', button: 'link', file: 'attachment', rule: 'line', send: 'mail', pause: 'clock', trigger: 'person', tag: 'tag', notify: 'bubble', end: 'check' }
 
 export const makeDoc = (s: string[], id: number, day: string): Doc => ({ id, day, pin: id === 0, title: s[0], versions: [s.slice(2)], msgs: [s[1], 'הכנתי טיוטה עם שורת נושא והזמנה לתגובה במייל. אפשר לערוך אותה כאן לפני שממשיכים.'] })
 export const kindIcon = (k: DocKind): IconName => (k === 'flow' ? 'branch' : k ? 'template' : 'mail')

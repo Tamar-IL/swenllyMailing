@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'import', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -177,7 +177,7 @@ test('review: focus returns to the row; Back closes a dialog', { ...DESK, hash: 
 /* Two ways to work */
 test('the menus differ, and the switch keeps the open mail', { ...DESK, hash: '' }, async (p) => {
   ok(await p.locator('.hist').count() > 3 && !(await p.locator('.places, .laiby').count()), 'with Laiby: conversations'); await p.locator('.hist button', { hasText: 'ברוכים הבאים' }).click(); await p.locator('.ways button').nth(1).click(); await p.locator('.writing .mail').waitFor()
-  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 6 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
+  ok(p.url().includes('write/1') && await p.locator('.places button').count() === 8 && !(await p.locator('.hist').count()), 'alone: the product'); ok(await p.locator('.writing .mail').getByText('נעים להכיר.').isVisible(), 'same mail')
   await p.locator('.ways button').first().click(); await p.locator('.chat .messages').waitFor(); ok(await p.locator('.art .mail').getByText('נעים להכיר.').isVisible() && !(await p.locator('.laiby').count()), 'and back')
   await p.goto(base + '/#/home'); for (const [t, sel] of [['דיוורים', '.mails'], ['מנויים', '.trend'], ['קבוצות', '.joins'], ['תבניות', '.choices'], ['ייבוא רשימה', '.dropzone, .drop'], ['סקירה', '.overview']]) { const b = p.locator('.places button', { hasText: t }); await b.click(); await p.locator(sel).first().waitFor({ timeout: 4000 }); ok(await b.getAttribute('aria-current') === 'page', t) }
 })
@@ -201,6 +201,28 @@ test('bubble: answers from the data, writes a mail, and can be stopped', { ...DE
 test('the bubble never covers an action', { ...DESK, hash: 'campaigns' }, async (p) => {
   const clear = () => p.evaluate(() => { const k = document.querySelector('.laibyKnob').getBoundingClientRect(); return [...document.querySelectorAll('.art .bar button, header button')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.left < k.right && r.right > k.left && r.top < k.bottom && r.bottom > k.top }).map((e) => e.textContent) })
   await p.locator('.rowMain', { hasText: 'השקת סדנת' }).click(); let l = await clear(); ok(!l.length, 'detail ' + l); await p.locator('.detail').getByLabel('עריכה', { exact: true }).click(); await p.locator('.editorFoot').waitFor(); l = await clear(); ok(!l.length, 'editor ' + l)
+})
+
+/* Files by mail, and the studio's own domain */
+test('files: upload, rename, a mail with its button, refused types', { ...DESK, hash: 'files' }, async (p) => {
+  const put = (name, body) => p.locator('dialog input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(body) })
+  await p.locator('header .dark').click(); await put('virus.exe', 'x'); ok(await p.locator('dialog .dropError').isVisible(), 'type'); await put('big.pdf', Buffer.alloc(4_000_001)); ok((await p.locator('dialog .dropError').textContent()).includes('4MB'), 'size')
+  await put('מחירון_חורף.pdf', 'x'); await p.locator('.detail').getByText('מחירון חורף').first().waitFor(); await p.locator('.detail .bar .dark').click(); await p.waitForURL(/write/)
+  ok((await p.locator('.art .u-file .actionFace').textContent()) === 'שלחו לי את ״מחירון חורף״', 'button'); await p.locator('.art .bar .dark, .editBar .dark').last().click(); await p.locator('.art .u-file .actionFace').click(); ok((await p.locator('dialog').textContent()).includes('שלחו לי את ״מחירון חורף״'), 'what it opens')
+})
+test('files: the button can be added in the editor', { ...DESK, hash: 'write/0' }, async (p) => {
+  if (!(await p.locator('.localTools').count())) { await p.getByLabel('עריכת תוכן').click(); await p.locator('.art .u-text').first().click() }
+  await p.locator('.localTools').getByLabel('הוספת בלוק').click(); await p.locator('#blockShelf').getByText('קובץ במייל').click(); await p.locator('.filePick button').first().click(); ok(await p.locator('.art .u-file').count() === 1, 'added')
+  await p.locator('.localTools').getByLabel('עריכה', { exact: true }).click(); await p.locator('dialog .select, .art .select').first().click(); await p.getByRole('option', { name: 'רשימת ציוד לסדנה' }).click(); await soon(async () => (await p.locator('.art .u-file .fileHint').textContent()).includes('+'), 'address')
+})
+test('domain: connect, records, disconnect', { ...DESK, hash: 'domain' }, async (p) => {
+  const input = p.locator('.domainPage input'); await input.fill('gmail.com'); await p.keyboard.press('Enter'); ok(await p.locator('.domainPage .error').isVisible(), 'refused'); await input.fill('https://egoz.co.il/x'); await p.keyboard.press('Enter')
+  await p.getByText('ממתין לרשומות').waitFor(); const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'הורדת קובץ הרשומות' }).click()]); ok(d.suggestedFilename() === 'laiby-egoz.co.il.txt', d.suggestedFilename())
+  await p.getByRole('button', { name: 'בדיקת הרשומות' }).click(); await p.locator('.joinHero').getByText('egoz@egoz.co.il').waitFor(); await p.getByRole('button', { name: 'ניתוק הדומיין' }).click(); await p.locator('dialog .red').click(); await p.locator('.joinHero').getByText('egoz@laiby.example').waitFor()
+})
+test('laiby: where to buy a domain, in both places', { ...DESK, hash: '' }, async (p) => {
+  await p.locator('.composer textarea').fill('איפה קונים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.message.assistant').getByText('Cloudflare').first().waitFor()
+  await p.goto(base + '/#/campaigns'); await p.locator('.laibyKnob').click(); await p.locator('.laibyPanel textarea').fill('איך מחברים דומיין?'); await p.keyboard.press('Enter'); await p.locator('.hers .link').last().click(); await p.locator('.domainPage').waitFor()
 })
 
 /* Phone, by touch */

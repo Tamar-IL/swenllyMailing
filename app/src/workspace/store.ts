@@ -5,6 +5,8 @@ import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
 import { cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
 import { connected } from '../data/api'
+import { answer, topicOf } from '../data/ask'
+import { db } from '../data/db'
 import * as dialogs from './dialogs'
 
 type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
@@ -154,16 +156,19 @@ export function submitText() {
   if (/שלחי עכשיו|שלח עכשיו|שליחה עכשיו/.test(t)) return toast('אין שליחה בפועל במצב הדגמה')
   if (ws.target) return targetChange(t)
   if (c && ws.quoted[c.id]) return sendQuote(t)
+  // Questions about a domain or a file are answered in any conversation, and never taken for a mail to write.
+  const k = !c || c.kind === 'talk' || /\?|^(?:איך|איפה|היכן)\s/.test(t) ? topicOf(t) : undefined, help = k === 'buy' || k === 'domain' || k === 'file' ? `${answer(db(), k).text}\n\nהכול נמצא בלשונית ״בעצמי״, במסך ״${k === 'file' ? 'קבצים' : 'דומיין'}״.` : ''
+  if (help && c && c.kind !== 'talk') { clear(); return dialogs.guide(answer(db(), k!)) }
   if (c?.kind === 'flow' && /המתנ|ימים|יום/.test(t)) { clear(); return quick() }
   if (c?.kind === 'form' && /כפתור/.test(t)) { clear(); return quick() }
-  const n = /תרשים|זרימה|אוטומצי|מסלול/.test(t) ? 1 : /טופס/.test(t) ? 2 : 0
+  const n = help ? 0 : /תרשים|זרימה|אוטומצי|מסלול/.test(t) ? 1 : /טופס/.test(t) ? 2 : 0
   if (n && (!c || c.kind === 'talk' || /צור|צרי|תכין|תכיני/.test(t))) { clear(); return build(n, t) }
   if (c?.kind && c.kind !== 'talk') return edit()
   if (!c || c.kind === 'talk') {
     clear()
-    if (/מייל|תבנית|ניוז|דיוור|הזמנ|סדנ|תזכור/.test(t) && !/^איך|^מה |^למה/.test(t)) return start(Math.max(matchSample(t), 0), t)
+    if (!help && /מייל|תבנית|ניוז|דיוור|הזמנ|סדנ|תזכור/.test(t) && !/^איך|^מה |^למה/.test(t)) return start(Math.max(matchSample(t), 0), t)
     const d: Doc = c || { kind: 'talk', title: t.slice(0, 36), id: ws.seq++, msgs: [], day: 'היום', versions: [] }
-    d.msgs.push(t, 'אפשר להתחיל מתבנית מייל, לבנות תהליך אוטומטי או להכין טופס הרשמה. בחרי מה ליצור כדי לראות דוגמה בסביבת העבודה.')
+    d.msgs.push(t, help || 'אפשר להתחיל מתבנית מייל, לבנות תהליך אוטומטי או להכין טופס הרשמה. בחרי מה ליצור כדי לראות דוגמה בסביבת העבודה.')
     if (!c) ws.data.unshift(d)
     save(); return openChat(d.id)
   }

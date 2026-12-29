@@ -184,10 +184,12 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Laiby's answers and generation | Scripted | Scripted | No |
 | Publishing a form or flow | Simulated | Simulated | No |
 | Templates, a blank mail, writing alone | | | Runs fully in the browser |
-| Laiby's answers in the bubble | | Without a server: from the invented data | Counted from the real lists. No language model: it knows five questions |
+| Laiby's answers in the bubble | | Without a server: from the invented data | Counted from the real lists. No language model: it knows a fixed set of questions, among them buying and connecting a domain |
 | Subscribers, groups, consent records | | Without a server: invented people, saved in this browser | Yes, through `server/` |
 | Joining by mail, the automatic reply, leaving, sign-in | | Without a server: "הדמיית הצטרפות" | Yes, through `server/`. The mail providers have not been tried live |
 | Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |
+| Files by mail: upload, the button, who received | | Without a server: only the file's name is kept, and nobody receives it | Yes, through `server/`. The mail providers have not been tried live |
+| A studio's own domain | | Without a server: invented records, and every check succeeds | Yes, through `server/`, when it has a Mailgun API key. Not tried live |
 | Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving: yes, through `server/` |
 
 **Two modes, one interface.** When `server/` delivers the app, it adds `<meta name="laiby-api">` and the lists come from the server; otherwise the app is a demo. Every change is an `Action` (`app/src/data/actions.ts`), applied on screen at once and checked again in `server/src/people.ts`. A new rule belongs in both. Campaigns are not on the server yet: in connected mode they are labelled as samples and cannot be sent.

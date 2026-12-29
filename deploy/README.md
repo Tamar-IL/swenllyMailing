@@ -60,7 +60,7 @@ The address must end in `/mime`: only then does the whole signed message arrive.
 git clone -b claude/quirky-heisenberg-s8ggaz https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
 cd /opt/laiby/deploy
 ./make-secrets.sh
-nano laiby.env              # MAILGUN_SIGNING_KEY (HTTP webhook signing key) and BREVO_KEY. Never in a chat
+nano laiby.env              # MAILGUN_SIGNING_KEY (HTTP webhook signing key) and BREVO_KEY; MAILGUN_API_KEY to open "דומיין". Never in a chat
 docker compose build
 docker compose up -d
 docker compose logs laiby-web   # "Laiby is running on https://laiby.app"
@@ -80,6 +80,12 @@ curl https://laiby.app/health
 
 If Cloudflare's orange cloud is ever turned on for the site, change `PROXIES` to `2` and run `docker compose up -d`.
 
+### Domains of the studios
+
+With `MAILGUN_API_KEY` set, the screen "דומיין" opens a studio's own domain at Brevo and Mailgun, shows its records, checks them and
+adds its Mailgun route (priority 20) by itself. Without the key the screen still guides the purchase, and connecting stays closed.
+Mailgun and Brevo plans limit how many domains one account may hold; check yours before offering this widely.
+
 ## 5. Open a studio
 
 ```bash
@@ -96,6 +102,8 @@ Do each one from an ordinary mailbox **and** from a filtered device.
 - [ ] A mail to `<studio>@laiby.app` adds the sender, and the reply arrives
 - [ ] The reply's details show SPF, DKIM and DMARC as `pass`
 - [ ] A mail to many (2 or 3 people) arrives; a picture is seen; **a button opens behind the filter**
+- [ ] A mail with a **file button**: the button opens a ready mail; the file comes back to a person on the list, and to a stranger after one answer. Try a file close to 4 MB
+- [ ] A test domain connects through "דומיין", and a mail sent from it shows `pass`
 - [ ] "הסרה" removes the person, and the next mail does not reach them
 - [ ] The campaign shows the mail as delivered, so Brevo's reports arrive
 - [ ] A mail to `info@laiby.app` reaches your own mailbox

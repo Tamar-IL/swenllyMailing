@@ -63,10 +63,23 @@ create index if not exists deliveries_person on deliveries (tenant_id, subscribe
 -- Pictures inside mail. The id is random, because anyone who has it can see the picture.
 create table if not exists media (id text primary key, tenant_id text not null references tenants on delete cascade, hash text not null, type text not null, bytes bytea not null, created_at timestamptz not null, unique (tenant_id, hash));
 
+-- Files people ask for by mail. code is the random part of the address, and the only thing that says which file is meant. A deleted file keeps its row and loses its bytes.
+create table if not exists files (tenant_id text not null references tenants on delete cascade, id text not null, code text not null unique check (code ~ '^[a-z2-7]{16}$'), title text not null, name text not null, size int not null, bytes bytea, created_at timestamptz not null, updated_at timestamptz not null, deleted_at timestamptz, primary key (tenant_id, id));
+-- Who asked for what, and what was decided. pass is what a person who is not on the list must send back, once; only its fingerprint is kept.
+create table if not exists file_requests (tenant_id text not null, id text not null, file_id text not null, email text not null, name text not null default '', at timestamptz not null, verified boolean not null, outcome text not null, reason text, pass text, used_at timestamptz, outbox_id bigint,
+  primary key (tenant_id, id), foreign key (tenant_id, file_id) references files on delete cascade);
+create index if not exists file_requests_recent on file_requests (tenant_id, at);
+
+-- A studio's own domain. proof is what must stand in its DNS, so nobody can connect a domain that is not theirs. lines are the records the owner has to add.
+create table if not exists domains (tenant_id text not null references tenants on delete cascade, domain text not null, status text not null check (status in ('waiting', 'active', 'lost', 'off')), proof text not null, lines jsonb not null default '[]', routed boolean not null default false,
+  fails int not null default 0, created_at timestamptz not null, checked_at timestamptz, active_at timestamptz, primary key (tenant_id, domain));
+create unique index if not exists domains_active on domains (domain) where status in ('active', 'lost');
+create unique index if not exists domains_current on domains (tenant_id) where status <> 'off';
+
 create table if not exists audit (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, at timestamptz not null default now(), actor text not null, action text not null, detail jsonb not null default '{}');
 
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media'] loop
+  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -77,6 +90,6 @@ drop policy if exists own on tenants;
 create policy own on tenants to laiby_app using (id = current_setting('app.tenant', true));
 grant usage on schema public to laiby_app;
 grant select on tenants to laiby_app;
-grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns to laiby_app;
-grant select, insert, update on deliveries to laiby_app;
+grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains to laiby_app;
+grant select, insert, update on deliveries, files, file_requests to laiby_app;
 grant select, insert on consents, audit, outbox, media to laiby_app;

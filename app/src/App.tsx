@@ -8,6 +8,8 @@ import { OverlayHost, dialogOpen, toast, toastOpen } from './ui/overlay'
 import { finder } from './workspace/dialogs'
 import { Workspace } from './workspace/Workspace'
 import { Campaigns } from './screens/Campaigns'
+import { Domain } from './screens/Domain'
+import { Files } from './screens/Files'
 import { Groups } from './screens/Groups'
 import { Home } from './screens/Home'
 import { Import } from './screens/Import'
@@ -16,7 +18,7 @@ import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, subscribers: Subscribers, import: Import, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()

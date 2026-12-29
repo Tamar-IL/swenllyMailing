@@ -10,12 +10,13 @@ import type { Block, BlockType } from '../../app/src/workspace/block.ts'
 import type { Database, Q, Row } from './db.ts'
 import { Busy, enqueue, Refused, toOwner, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
+import { buttonsIn, needFiles } from './files.ts'
 import { Problem, studio, type Day } from './studio.ts'
 
 const iso = (d: Date) => d.toISOString()
 
 /* The owner's content. Only known fields with sane values are stored. */
-const KINDS: BlockType[] = ['subject', 'cover', 'heading', 'text', 'cta', 'button', 'picture', 'rule', 'gap', 'footer', 'html']
+const KINDS: BlockType[] = ['subject', 'cover', 'heading', 'text', 'cta', 'button', 'file', 'picture', 'rule', 'gap', 'footer', 'html']
 const NUMBERS = { slot: [0, 1000], size: [8, 80], pad: [0, 200], radius: [0, 100], width: [10, 100], height: [0, 400] } as const
 export function blocksOf(raw: unknown, name: string): Block[] {
   const bad = (why = 'תוכן הדיוור לא תקין') => { throw new Problem(why, 400) }
@@ -23,7 +24,7 @@ export function blocksOf(raw: unknown, name: string): Block[] {
   const list = raw.map((r): Block => {
     if (!r || typeof r !== 'object' || !KINDS.includes(r.type)) return bad()
     const word = (k: string, max: number) => { const v = r[k]; if (v == null) return; if (typeof v !== 'string') return bad(); if (v.length > max) return bad('הדיוור ארוך מדי'); return v.replace(/\u0000/g, '') }
-    const src = word('src', 5_000_000), b: Record<string, unknown> = { type: r.type, text: word('text', r.type === 'html' ? 100_000 : r.type === 'subject' ? 250 : 20_000) ?? '', caption: word('caption', 200), rich: word('rich', 100_000), plain: word('plain', 20_000), url: word('url', 2000), fromType: KINDS.includes(r.fromType) ? r.fromType : undefined }
+    const src = word('src', 5_000_000), b: Record<string, unknown> = { type: r.type, text: word('text', r.type === 'html' ? 100_000 : r.type === 'subject' ? 250 : 20_000) ?? '', caption: word('caption', 200), file: word('file', 60), rich: word('rich', 100_000), plain: word('plain', 20_000), url: word('url', 2000), fromType: KINDS.includes(r.fromType) ? r.fromType : undefined }
     if (src) { if (!/^\/media\/[\w-]{10,60}$/.test(src)) return bad('התמונה לא הועלתה. אפשר לנסות שוב'); b.src = src }
     for (const k of ['photo', 'bold'] as const) if (typeof r[k] === 'boolean') b[k] = r[k]
     for (const k of ['fg', 'bg'] as const) if (r[k] != null) { if (!/^#[0-9a-f]{6}$/i.test(r[k])) return bad(); b[k] = r[k] }
@@ -59,6 +60,7 @@ const OPEN = 100
 /** Stores the approved mail. A mail that already started can never be written again. */
 async function store(q: Q, d: Day, a: { id: string; title: string; content: Block[] }, audience: string, status: 'draft' | 'scheduled', at: Date | null) {
   const s = await studio(q, d.tenant, d.domain), content = blocksOf(a.content, s.name)
+  await needFiles(q, d.tenant, content)
   const ok = await q(`insert into campaigns (tenant_id, id, title, status, audience, subject, content, at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     on conflict (tenant_id, id) do update set title = excluded.title, status = excluded.status, audience = excluded.audience, subject = excluded.subject, content = excluded.content, at = excluded.at, updated_at = excluded.updated_at, missed = null where campaigns.status in ('draft', 'scheduled') returning 1`,
   [d.tenant, key(a.id), line(a.title, 300) || subjectIn(content), status, audience, subjectIn(content), JSON.stringify(content), at, d.now])
@@ -98,6 +100,7 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
     }
     case 'content': {
       const content = blocksOf(a.content, (await studio(q, d.tenant, d.domain)).name)
+      await needFiles(q, d.tenant, content)
       need(await q("update campaigns set content = $2, subject = $3, title = $4, updated_at = $5 where id = $1 and status = 'scheduled' returning 1", [key(a.id), JSON.stringify(content), subjectIn(content), line(a.title, 300) || subjectIn(content), d.now]))
       return { id: a.id }
     }
@@ -108,7 +111,9 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
       const [n] = await q("select count(*)::int as n from audit where action in ('test', 'try') and at > $1", [new Date(d.now.getTime() - 36e5)]), closed = slotError(d.now, d.now)
       if (closed) throw new Problem(closed)
       if (n.n >= 20) throw new Problem('נשלחו הרבה ניסיונות. אפשר לנסות שוב בעוד שעה', 429)
-      const s = await studio(q, d.tenant, d.domain), mail = letterOf({ studio: s.name, address: `${s.handle}@${d.domain}`, content: blocksOf(a.content, s.name), base: d.base ?? '' })({ to: s.owner, name: '' })
+      const s = await studio(q, d.tenant, d.domain), content = blocksOf(a.content, s.name)
+      await needFiles(q, d.tenant, content)
+      const mail = letterOf({ studio: s.name, address: `${s.handle}@${s.domain}`, exit: `${s.handle}@${s.home}`, content, files: await buttonsIn(q, d.tenant, content, s), base: d.base ?? '' })({ to: s.owner, name: '' })
       await enqueue(q, d.tenant, 'try', { ...mail, subject: 'בדיקה: ' + mail.subject }, d.now)
       return {}
     }
@@ -155,10 +160,10 @@ const SAFE = 25 * 6e4, LIFE = 5 * 864e5 // longer than a festival next to Shabba
 /** Sends the next mails of every running campaign. Returns 'more' while there is work, 'rest' when the provider asks to wait. */
 export async function sendSome(db: Database, site: { domain: string; base: string }, send: Provider, clock: () => Date = () => new Date()): Promise<'more' | 'rest' | 'done'> {
   if (resumesAt(clock())) return 'done'
-  const running = await db.system((q) => q(`select c.tenant_id, c.id, c.at, c.audience, c.content, t.name, t.handle, coalesce(j.slug, '') as slug from campaigns c join tenants t on t.id = c.tenant_id left join joins j on j.tenant_id = c.tenant_id and j.audience = c.audience where c.status = 'sending' and c.id = (
+  const running = await db.system((q) => q(`select c.tenant_id, c.id, c.at, c.audience, c.content, t.name, t.handle, coalesce(j.slug, '') as slug, coalesce(o.domain, $2) as domain from campaigns c join tenants t on t.id = c.tenant_id left join domains o on o.tenant_id = c.tenant_id and o.status = 'active' left join joins j on j.tenant_id = c.tenant_id and j.audience = c.audience where c.status = 'sending' and c.id = (
     -- One campaign of each studio per round, so a studio with many cannot hold up the others: the oldest that has something to do.
     select x.id from campaigns x where x.tenant_id = c.tenant_id and x.status = 'sending' and (exists (select 1 from deliveries d where d.tenant_id = x.tenant_id and d.campaign_id = x.id and d.status in ('queued', 'sending') and d.next_at <= $1)
-      or not exists (select 1 from deliveries d where d.tenant_id = x.tenant_id and d.campaign_id = x.id and d.status in ('queued', 'sending'))) order by x.at, x.id limit 1) order by c.at`, [clock()]))
+      or not exists (select 1 from deliveries d where d.tenant_id = x.tenant_id and d.campaign_id = x.id and d.status in ('queued', 'sending'))) order by x.at, x.id limit 1) order by c.at`, [clock(), site.domain]))
   let rest = false
   for (const c of running) {
     const now = clock()
@@ -170,7 +175,8 @@ export async function sendSome(db: Database, site: { domain: string; base: strin
     if (rows.length) {
       // Read at the last moment: someone who left a second ago gets nothing (AC-S4).
       const people = new Map((await db.system((q) => q("select id, email, name from subscribers where tenant_id = $1 and id = any($2) and status = 'active'", [c.tenant_id, rows.map((r) => r.subscriber_id)]))).map((p) => [p.id, p]))
-      const write = letterOf({ studio: c.name, address: `${localPart(c.handle, c.slug)}@${site.domain}`, content: c.content, base: site.base })
+      const files = await db.system((q) => buttonsIn(q, c.tenant_id, c.content, c as { handle: string; domain: string })), local = localPart(c.handle, c.slug)
+      const write = letterOf({ studio: c.name, address: `${local}@${c.domain}`, exit: `${local}@${site.domain}`, content: c.content, files, base: site.base })
       await Promise.all(rows.map(async (r) => {
         const p = people.get(r.subscriber_id), at = clock()
         // A report can arrive before the answer to the send does, so only a row that is still "sending" changes its status here.

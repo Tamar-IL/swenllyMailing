@@ -21,6 +21,7 @@ export function contentError(list: Block[]): string | undefined {
   if (!subjectIn(list)) return 'חסרה שורת נושא'
   if (!list.some((b) => (b.type === 'picture' ? !!b.src : !['subject', 'footer', 'gap', 'rule'].includes(b.type) && !!b.text.trim()))) return 'הדיוור ריק'
   if (list.some((b) => b.type === 'button' && !linkOk(b.url))) return 'חסר קישור תקין בכפתור'
+  if (list.some((b) => b.type === 'file' && !b.file)) return 'לא נבחר קובץ לכפתור הקובץ'
 }
 
 /** Filter-safety check (AC-B4): links and images are what filtered connections most often block. */

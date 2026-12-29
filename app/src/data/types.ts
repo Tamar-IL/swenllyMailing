@@ -1,4 +1,6 @@
 import type { Block } from '../workspace/model'
+import type { OwnDomain } from './domain'
+import type { FileRequest, SharedFile } from './files'
 import type { Join } from './join'
 
 /** active: receives mail. removed: asked to leave, or taken off by the owner. blocked: hard bounce or complaint. */
@@ -14,7 +16,7 @@ export type Subscriber = {
 }
 export type Group = { id: string; name: string; join: Join }
 /** `handle` is the studio's own part of every join address. `join` is the reply to its main address. */
-export type Studio = { name: string; handle: string; domain: string; join: Join; /** The signed-in owner's address. */ owner?: string }
+export type Studio = { name: string; handle: string; domain: string; join: Join; /** Our own domain, which always works, and the studio's, when there is one. */ home?: string; own?: OwnDomain; /** The signed-in owner's address. */ owner?: string }
 /** A mail to a join address that did not add anyone, because the sender could not be verified. The owner decides. */
 export type Held = { id: string; email: string; name: string; group: string; at: string; text: string; reason: string }
 export type Results = { sent: number; delivered: number; bounced: number; replies: number; removed: number; complaints: number; /** With a server: how many left already. Reports of delivery follow. */ out?: number }
@@ -31,7 +33,7 @@ export type Campaign = {
   /** The time that passed without a send, so the owner must choose a new one. */
   missed?: string
 }
-export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[] }
+export type Db = { studio: Studio; held: Held[]; subscribers: Subscriber[]; groups: Group[]; campaigns: Campaign[]; files: SharedFile[]; requests: FileRequest[]; /** Whether this server can connect a domain. */ canConnect?: boolean }
 
 /** The seam to the server. The demo ships MockRepository; production supplies one backed by the API. */
 export interface Repository { readonly mock: boolean; load(): Promise<Db>; save(db: Db): Promise<void>; reset(): void }

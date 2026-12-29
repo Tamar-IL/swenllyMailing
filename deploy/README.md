@@ -34,7 +34,7 @@ The key can neither send as `mg.swenlly.com`, the older system's domain, nor cha
 ## 2. Install, on the server
 
 ```bash
-git clone -b claude/quirky-heisenberg-s8ggaz https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
+git clone -b claude/lucid-johnson-m0fvt0 https://github.com/Tamar-IL/swenllyMailing.git /opt/laiby
 cd /opt/laiby/deploy
 ./make-secrets.sh
 ./settings.sh               # asks for AMAZON_KEY_ID, AMAZON_SECRET, AMAZON_ACCOUNT (12 digits) and FOUNDER_EMAIL (the address you sign in with). Never in a chat
@@ -152,6 +152,8 @@ docker compose exec laiby-db dropdb -U laiby trial
 
 Update: `git pull && docker compose build && RELEASE=$(git rev-parse --short HEAD) docker compose up -d`. Back up first. The database updates itself at start.
 Stop: `docker compose down`. This keeps the data; **`down -v` deletes it**.
+
+The live server was installed from an older branch. Once, before the first such update: `git fetch origin claude/lucid-johnson-m0fvt0 && git checkout claude/lucid-johnson-m0fvt0`.
 
 **A copy from before there were teams** needs one new line in `laiby.env` before the update, or the server will not start: `echo "SECRET_KEY=$(openssl rand -hex 32)" >> laiby.env`.
 Its owner becomes the first full manager by itself, and everyone signs in once more. Keep `SECRET_KEY` apart from the backups: a backup without it still opens, but everyone must set a new second step.

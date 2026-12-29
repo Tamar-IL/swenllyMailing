@@ -70,7 +70,7 @@ A browser test of all of it: `node scripts/e2e-team.cjs`.
 
 ## How a campaign is sent
 
-1. The owner approves the mail; the content is checked and stored as it is. Drafts stay in the browser until then.
+1. The owner approves the mail; the content is checked and stored as it is. The approval names the save that was on the screen (`rev`), so a draft that changed meanwhile is not sent.
 2. At its time, the recipients are written down, one row per person. That row is why nobody gets the same mail twice.
 3. Mail goes out 25 at a time. Before each batch the calendar and each person's status are read again. At 14:00 before Shabbat or a festival the send stops, and goes on at 8:00 on the next open day.
 4. A mail that could not start within an hour of its time returns to draft, and the owner is told by mail.
@@ -96,9 +96,29 @@ Every mail ends with the unsubscribe line, which cannot be hidden or restyled. D
 npm run check
 node scripts/e2e.cjs
 node scripts/e2e-campaigns.cjs
+node scripts/e2e-files.cjs
+node scripts/e2e-team.cjs
+node scripts/e2e-keep.cjs
+node scripts/e2e-drafts.cjs
+node scripts/e2e-faces.cjs
 ```
 
 `TEST_DATABASE_URL=postgres://…` runs the tests on a real PostgreSQL. **It empties that database.**
+
+## Drafts
+
+`src/drafts.ts` on this side, `app/src/data/drafts.ts` in the browser. A draft is a row in `campaigns` that was not sent: `doc` is what is being written, `history` its versions, and `content` stays what was approved. Forms and flows are kept the same way (`kind`) and are never sent.
+
+- **Saving:** a second after the last change. Each save names the one it started from; when someone else saved in between the server answers 409, and the writer sees both versions and chooses. The other one stays among the versions.
+- **Handing over:** whoever may write asks for a send (`handDraft`), with a note. Whoever may send plans, sends or returns it (`returnDraft`).
+- **Old drafts:** those that were in a browser, and its trash, move here at the first visit after the change.
+- **Private:** the conversation with Laiby stays in the browser of whoever had it.
+- **Limits:** 300 open drafts in a business, 1.5 MB of versions in one. Old versions make room first.
+
+## Pictures of people
+
+`src/faces.ts`. PNG or JPEG up to 300 KB and 1024 pixels, checked by the bytes; the screen sends a small square without what the camera wrote into the file.
+Unlike pictures in a mail they have no public address: only whoever is signed in to the business sees them. A replaced or removed one waits a day for undo and is then deleted. Erasing a person deletes all of theirs at once.
 
 ## Files by mail
 

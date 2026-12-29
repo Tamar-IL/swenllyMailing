@@ -1,4 +1,4 @@
-/** Drafts and conversations live in this browser. Each person in each business has a space of their own, so two people at one computer,
+/** Conversations with Laiby, and words that were not saved yet, live in this browser; the drafts themselves are on the server (drafts.ts). Each person in each business has a space of their own, so two people at one computer,
     or one person with two businesses, never see each other's words. */
 import { connected } from './api'
 

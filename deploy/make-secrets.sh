@@ -22,6 +22,9 @@ FOUNDER_EMAIL=
 AMAZON_REGION=eu-north-1
 # Optional: "Sign in with Google". A client ID is public, not a secret. See README.md, step 6.
 GOOGLE_CLIENT_ID=
+# Optional: Laiby writes mails. Run ./ai-key.sh to put the key here. The ceiling is in dollars, for all businesses in one day.
+OPENAI_KEY=
+LAIBY_DAILY_USD=5
 # Where errors are reported: the project "laiby" in Sentry. The address is public, not a secret. Empty turns it off.
 SENTRY_DSN=https://d68c86b8f5c88011d3e4049148676844@o4512686833860608.ingest.de.sentry.io/4512687032893520
 EOF

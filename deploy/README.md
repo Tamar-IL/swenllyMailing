@@ -125,6 +125,8 @@ Then start small and raise the number week by week: the domain has no history. A
 **Google sign-in.** In Google Cloud: APIs & Services → Credentials → Create OAuth client ID → Web application. Authorized JavaScript origins: `https://laiby.app` (nothing after it).
 No redirect address and no client secret are needed. Put the client ID in `GOOGLE_CLIENT_ID`. On the consent screen, publish the app. Where a filter blocks Google, the button does not appear and the mailed code still works.
 
+**Laiby's writing (OpenAI).** Make a key for this server only, in a project of its own with a monthly limit, at platform.openai.com. Then run `./ai-key.sh` in this folder and start again with `docker compose up -d`. The key is typed here only, never in a chat. Without it everything else works.
+
 **Errors (Sentry).** Create one project (type: Node.js), and put its DSN in `SENTRY_DSN`. The server and the screens both report to it; the screens go through `https://laiby.app/monitor`, because filters may block Sentry itself.
 Mail addresses, names and mail text are removed before anything is sent. In the project: Alerts → notify by mail on a new error.
 Error places in the screens show the packed file, because source maps are not uploaded.

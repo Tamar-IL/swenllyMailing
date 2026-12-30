@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppShell, Divider, MenuButton } from '../shell/AppShell'
+import { connected } from '../data/api'
+import { db, me, useData } from '../data/db'
+import { num } from '../data/ops'
 import { byLaiby } from '../shell/router'
 import { Arriving } from '../screens/frame'
 import { sideFits } from './store'
@@ -9,7 +12,7 @@ import { closePop, copyString, dialogOpen, openPop, popOpen, toast } from '../ui
 import { Artifact } from './Artifact'
 import * as dlg from './dialogs'
 import { kindIcon, labelFor, NAMES, type Doc } from './model'
-import { blocks, build, cancelMsg, cancelTarget, change, continueWork, draftKey, edit, editMsg, emit, newSession, panel, pauseWork, quick, retryMsg, setQuote, start, stopWork, submitText, targetChange, targetOptions, undoKeys, useWorkspace, ws } from './store'
+import { blocks, build, cancelMsg, cancelTarget, change, continueWork, draftKey, edit, editMsg, emit, newSession, panel, pauseWork, quick, real, retryMsg, setQuote, start, stopAsking, stopWork, submitText, targetChange, targetOptions, undoKeys, useWorkspace, ws } from './store'
 
 /* Quick actions, opened with "/" in an empty composer */
 type Command = [IconName, string, string, () => void]
@@ -51,7 +54,7 @@ function Composer() {
     <form className="composer" onSubmit={(e) => { e.preventDefault(); submitText() }}>
       {!!quote && !target && <div className="quotebox"><span>{quote}</span><IconButton icon="x" label="ביטול ציטוט" onClick={() => { delete s.quoted[c.id]; emit() }} /></div>}
       {target && <div className="targetCard"><Icon name="bubble" /><span><b>{NAMES[target.type]} · בלוק {blocks().indexOf(target) + 1}</b><small>{(target.text || target.caption || NAMES[target.type]).slice(0, 85)}</small></span><IconButton icon="x" label="ביטול הבחירה" onClick={cancelTarget} /></div>}
-      <textarea maxLength={600} aria-label="בקשה לסוכן" placeholder={target ? 'מה לשנות בבלוק הזה?' : doc ? 'מה תרצי לשנות בטיוטה?' : 'ספרי לי מה תרצי לשלוח ולמי…'} value={text} onChange={(e) => set(e.target.value)} onKeyDown={onKeyDown} />
+      <textarea maxLength={real() ? 3000 : 600} aria-label="בקשה לסוכן" placeholder={target ? 'מה לשנות בבלוק הזה?' : doc ? 'מה תרצי לשנות בטיוטה?' : 'ספרי לי מה תרצי לשלוח ולמי…'} value={text} onChange={(e) => set(e.target.value)} onKeyDown={onKeyDown} />
       <div className="tools">
         {target ? <Button onClick={dlg.targetHelp}>הצעות לשינוי</Button> : <Button icon="template" onClick={dlg.ideas}>{doc ? 'אפשרויות עריכה' : 'בקשות לדוגמה'}</Button>}
         <Button cls="slashKey" tip="פעולות מהירות" onClick={slash}>/</Button>
@@ -103,11 +106,11 @@ function Chips() {
 /** The conversation itself, shared by the workspace and by the bubble beside a mail. */
 export function ChatBody() {
   const s = useWorkspace(), c = s.current
-  if (s.job?.waiting) return <><div className="messages"><div className="message user">{s.job.d.msgs.at(-2)}</div><div className="message busy" role="status"><Signature /><span>{s.job.paused ? 'ממתינה להמשך' : s.job.status}</span></div></div><div className="bottom">{s.job.paused ? <ResumeBox /> : <div className="stopline"><span>מכינה טיוטה לדוגמה</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={pauseWork} /></div>}</div></>
+  if (s.job?.waiting) return <><div className="messages"><div className="message user">{s.job.d.msgs.at(-2)}</div><div className="message busy" role="status"><Signature /><span>{s.job.paused ? 'ממתינה להמשך' : s.job.status}</span></div></div><div className="bottom">{s.job.paused ? <ResumeBox /> : <div className="stopline"><span>{s.job.live ? 'זה לוקח כמה שניות' : 'מכינה טיוטה לדוגמה'}</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={pauseWork} /></div>}</div></>
   if (!c) return null
   return <>
-      <div className="messages" aria-live="polite" key={c.id}>{c.msgs.map((_, i) => <Message key={i} c={c} i={i} />)}</div>
-      <div className="bottom">{s.job?.paused ? <ResumeBox /> : s.job
+      <div className="messages" aria-live="polite" key={c.id}>{c.msgs.map((_, i) => <Message key={i} c={c} i={i} />)}{s.asking && <><div className="message user"><span className="messageText">{s.asking.text}</span></div><div className="message busy" role="status"><Signature /><span>כותבת</span></div></>}</div>
+      <div className="bottom">{s.asking ? <div className="stopline"><span>זה לוקח כמה שניות</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={stopAsking} /></div> : s.job?.paused ? <ResumeBox /> : s.job
         ? <><div className="prompt" style={{ visibility: 'hidden' }}><Chips /></div><div className="composer"><textarea aria-label="בקשה לסוכן" disabled /><div className="tools"><small role="status">כותבת טיוטה…</small><Button cls="pauseIt" onClick={pauseWork}>השהיה</Button><Button cls="dark" onClick={() => stopWork(true)}>הצגת הכול</Button></div></div></>
         : <><div className="prompt"><Chips /></div><Composer /></>}</div>
   </>
@@ -132,16 +135,17 @@ function Waiting() {
     <div className="pair"><div className="chat">
       <header><div className="row"><MenuButton /><b>{j.d.title}</b></div><IconButton icon="plus" label="שיחה חדשה" onClick={() => newSession()} /></header>
       <div className="messages"><div className="message user showpiece">{j.d.msgs.at(-2)}</div><div className="message busy" role="status"><Signature /><span>{j.paused ? 'ממתינה להמשך' : j.status}</span></div></div>
-      <div className="bottom">{j.paused ? <ResumeBox /> : <div className="stopline"><span>מכינה {labelFor(j.d.kind)} לדוגמה</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={pauseWork} /></div>}</div>
+      <div className="bottom">{j.paused ? <ResumeBox /> : <div className="stopline"><span>{j.live ? 'זה לוקח כמה שניות' : `מכינה ${labelFor(j.d.kind)} לדוגמה`}</span><button type="button" data-tip="עצירה" aria-label="עצירה" onClick={pauseWork} /></div>}</div>
     </div></div>
   )
 }
 
 function Home() {
+  useData()
   return (
     <div className="work">
-      <header><div className="row"><MenuButton />{sideFits() ? <b>הסוכן של לייבי</b> : <Logo />}</div><div className="row"><button type="button" className="demo" onClick={dlg.info}>מצב הדגמה</button></div></header>
-      <div className="home"><Signature /><h1>היי תמר, מה ניצור היום?</h1><Composer />
+      <header><div className="row"><MenuButton />{sideFits() ? <b>הסוכן של לייבי</b> : <Logo />}</div><div className="row">{real() ? <small className="writesLeft">נשארו {num(db().studio.writes!.left)} בקשות החודש</small> : <button type="button" className="demo" onClick={dlg.info}>מצב הדגמה</button>}</div></header>
+      <div className="home"><Signature /><h1>{connected ? (me()?.name ? `היי ${me()!.name!.split(' ')[0]}, מה ניצור היום?` : 'מה ניצור היום?') : 'היי תמר, מה ניצור היום?'}</h1><Composer />
         <div className="prompt"><Button icon="draft" onClick={() => start(0)}>הזמנה לסדנה</Button><Button icon="contacts" onClick={() => start(1)}>מייל הצטרפות</Button><Button icon="mail" onClick={() => start(2)}>ניוזלטר חודשי</Button></div>
       </div>
     </div>

@@ -16,6 +16,7 @@ import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
 import { handleError } from '../../app/src/data/opening.ts'
 import { isPaused, isYoung, room, YOUNG, YOUNG_FULL } from './opening.ts'
 import { allowance, needPlaces } from './plans.ts'
+import { writesLeft } from './laiby.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 export { Problem }
 
@@ -29,7 +30,7 @@ async function trash(q: Q, now: Date): Promise<Trashed[]> {
   return [...all('draft', drafts), ...all('field', fields), ...all('group', groups), ...all('file', files), ...all('held', held)].sort((a, b) => b.at.localeCompare(a.at))
 }
 
-export async function state(q: Q, tenant: string, domain: string, now = new Date()) {
+export async function state(q: Q, tenant: string, domain: string, now = new Date(), writer = false) {
   const s = await studio(q, tenant, domain), shared = await filesFor(q), joins = new Map((await q('select audience, slug, subject, body as text from joins')).map(({ audience, ...j }) => [audience as string, j]))
   const groups = await q('select id, name, created_by, edited_by, edited_at from groups where deleted_at is null order by created_at, id'), proof = new Map<string, Row[]>(), in_ = new Map<string, string[]>()
   for (const c of await q('select subscriber_id, email, at, body from consents order by id')) { const l = proof.get(c.subscriber_id); if (l) l.push(c); else proof.set(c.subscriber_id, [c]) }
@@ -40,7 +41,7 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
   const plan = await allowance(q, tenant, now), left = await room(q, tenant, now), [t] = await q('select paused_why from tenants where id = $1 and paused_at is not null', [tenant])
-  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { ...(plan ? { plan } : {}), ...(left ? { room: left } : {}), ...(t ? { paused: t.paused_why } : {}), name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
+  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { ...(writer ? { writes: await writesLeft(q, tenant, now) } : {}), ...(plan ? { plan } : {}), ...(left ? { room: left } : {}), ...(t ? { paused: t.paused_why } : {}), name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */

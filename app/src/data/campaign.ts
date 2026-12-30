@@ -17,11 +17,14 @@ export function withExit(list: Block[], studio: string): Block[] {
 
 export const subjectIn = (list: Block[]) => list.find((b) => b.type === 'subject')?.text.trim() ?? ''
 export const linkOk = (url?: string) => /^https?:\/\/[^\s"'<>]+$/i.test(url ?? '')
+/** What Laiby leaves for the owner to fill in, such as [תאריך]. Real words belong in round brackets. */
+export const holeIn = (list: Block[]) => list.filter((b) => b.type !== 'html').map((b) => [b.text, b.caption].join(' ').match(/\[[^\[\]\n]*\p{L}[^\[\]\n]*\]/u)?.[0]).find(Boolean)
 export function contentError(list: Block[]): string | undefined {
   if (!subjectIn(list)) return 'חסרה שורת נושא'
   if (!list.some((b) => (b.type === 'picture' ? !!b.src : !['subject', 'footer', 'gap', 'rule'].includes(b.type) && !!b.text.trim()))) return 'הדיוור ריק'
   if (list.some((b) => b.type === 'button' && !linkOk(b.url))) return 'חסר קישור תקין בכפתור'
   if (list.some((b) => b.type === 'file' && !b.file)) return 'לא נבחר קובץ'
+  const hole = holeIn(list); if (hole) return `נשאר להשלים ${hole.slice(0, 40)}`
 }
 
 /** Filter-safety check (AC-B4): links and images are what filtered connections most often block. */

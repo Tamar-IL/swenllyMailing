@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { limitsOf, mailsOf, overLimit, price, shekels, tierFor, TIERS, type Allowance } from './plans'
+import { limitsOf, mailsOf, overLimit, price, dollars, tierFor, TIERS, type Allowance } from './plans'
 
 const NOW = new Date('2026-12-30T10:00:00Z'), base: Allowance = { plan: 'free', tier: 0, people: 100, mostPeople: 250, mails: 2400, mostMails: 2500, renews: '' }
 describe('packages', () => {
@@ -7,7 +7,7 @@ describe('packages', () => {
     let was = 0
     for (const t of TIERS) { const b = price('business', t, false), p = price('pro', t, false); expect(b.month).toBeGreaterThan(was); expect(p.month).toBeGreaterThan(b.month); was = b.month }
   })
-  it('a year is twelve months less a tenth, to the agora', () => { expect(price('business', 500, true)).toEqual({ month: 4410, full: 4900, total: 52_920 }); expect(shekels(4410)).toBe('₪44.10'); expect(shekels(52_920)).toBe('₪529.20'); expect(shekels(124_900)).toBe('₪1,249') })
+  it('a year is twelve months less a tenth, to the cent', () => { expect(price('business', 500, true)).toEqual({ month: 1080, full: 1200, total: 12_960, paid: 15_293 }); expect(dollars(1080)).toBe('$10.80'); expect(dollars(12_960)).toBe('$129.60'); expect(dollars(124_900)).toBe('$1,249') })
   it('the size that holds a list', () => { expect([tierFor(0), tierFor(500), tierFor(501), tierFor(50_000), tierFor(50_001)]).toEqual([500, 500, 1000, 50_000, undefined]) })
   it('a trial opens everything, and then it is free by itself', () => {
     const k = { plan: 'free' as const, tier: 0, trialUntil: new Date(NOW.getTime() + 1) }; expect(limitsOf(k, NOW)).toMatchObject({ mostPeople: 1000 }); expect(limitsOf(k, NOW).mostMails).toBeUndefined()

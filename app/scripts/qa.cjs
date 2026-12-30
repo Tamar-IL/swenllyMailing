@@ -43,13 +43,13 @@ test('groups: an unverified sender waits for one click', { ...DESK, hash: 'group
 
 /* The homepage and the packages */
 test('homepage: the price follows the size and the term, and a large list is asked about', { ...DESK, hash: 'pricing' }, async (p) => {
-  const lead = p.locator('.plan.lead'); ok((await lead.locator('.cost').textContent()).includes('₪44.10'), 'yearly ' + await lead.locator('.cost').textContent()); await p.getByRole('button', { name: 'חודשי' }).click(); ok((await lead.locator('.cost').textContent()).includes('₪49'), 'monthly')
-  const size = p.getByRole('slider'); await size.focus(); await p.keyboard.press('ArrowUp'); ok((await lead.locator('.cost').textContent()).includes('₪79'), 'next size'); ok((await size.getAttribute('aria-valuetext')) === 'עד 1,000', 'said in words'); await p.keyboard.press('End'); ok(await p.getByRole('button', { name: 'כתבו לנו' }).count() === 2, 'a large list'); ok(await p.locator('.plan', { hasText: '₪0' }).count() === 1, 'free stays')
+  const lead = p.locator('.plan.lead'); ok((await lead.locator('.cost').textContent()).includes('$10.80'), 'yearly ' + await lead.locator('.cost').textContent()); await p.getByRole('button', { name: 'חודשי' }).click(); ok((await lead.locator('.cost').textContent()).includes('$12'), 'monthly')
+  const size = p.getByRole('slider'); await size.focus(); await p.keyboard.press('ArrowUp'); ok((await lead.locator('.cost').textContent()).includes('$19'), 'next size'); ok((await size.getAttribute('aria-valuetext')) === 'עד 1,000', 'said in words'); await p.keyboard.press('End'); ok(await p.getByRole('button', { name: 'כתבו לנו' }).count() === 2, 'a large list'); ok(await p.locator('.plan', { hasText: '$0' }).count() === 1, 'free stays')
   await p.getByRole('button', { name: 'איך משלמים?' }).click(); ok(await p.getByText('עוד לא מחובר').isVisible(), 'honest about paying'); ok(await p.locator('.site .dark:visible').count() <= 1, 'one dark button')
 })
 test('plan: what is used, and a request that is honest in the demo', { ...DESK, hash: 'home' }, async (p) => {
   await p.locator('.meButton').click(); await p.getByRole('menuitem', { name: 'מסלול' }).click(); await p.locator('.usage').waitFor(); ok((await p.locator('.usage').textContent()).includes('1,248'), 'people'); ok(await p.getByRole('button', { name: 'המסלול הנוכחי' }).isDisabled(), 'the current one'); await p.locator('.plan').first().getByRole('button').click()
-  ok((await p.locator('dialog').textContent()).includes('כולל מע״מ'), 'the price is said'); await p.locator('dialog .dark').click(); ok((await p.locator('.toast').textContent()).includes('הדגמה'), 'nothing pretends')
+  ok((await p.locator('dialog').textContent()).includes('עם מע״מ'), 'the price is said'); await p.locator('dialog .dark').click(); ok((await p.locator('.toast').textContent()).includes('הדגמה'), 'nothing pretends')
 })
 test('businesses: the founder sets a package', { ...DESK, hash: 'businesses/b2' }, async (p) => {
   await p.locator('.detail .select').click(); await p.keyboard.type('מקצועי, עד 2,500'); await p.keyboard.press('Enter'); await p.locator('dialog .dark').click(); await soon(async () => (await p.locator('.detail .select').textContent()).includes('מקצועי, עד 2,500'), 'changed')

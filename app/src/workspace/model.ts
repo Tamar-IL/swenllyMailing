@@ -13,6 +13,7 @@ export type Doc = {
   /** Written by someone else and never opened here, so it is not in this person's conversations. */ quiet?: true
   /** Only in the browser's own store: the page that still has to save these words. */ tab?: string
   quotes?: Record<number, string>; replay?: boolean; undoStack?: { n: number; at: number; limit: number }
+  /** The version Laiby's last answer made, so asking again begins before it. */ answered?: number
 }
 export type Favorite = { origin: number; title: string; kind?: DocKind; blocks: Block[]; v: string[]; num: number }
 

@@ -8,7 +8,7 @@ import { Records } from '../ui/records'
 import { Button, Icon, IconButton, Signature } from '../ui/core'
 import { dialogOpen, popOpen } from '../ui/overlay'
 import { matchSample } from '../workspace/model'
-import { emit, start, useWorkspace, ws } from '../workspace/store'
+import { emit, start, stopAsking, stopWork, useWorkspace, ws } from '../workspace/store'
 import { ChatBody } from '../workspace/Workspace'
 import { navigate, useRoute } from './router'
 import { openSupport } from './Support'
@@ -34,7 +34,7 @@ function Talk({ path }: { path: string }) {
     const t = s.bubbleDraft.trim(); if (!t) return box.current?.focus()
     const d = domainIn(t); if (d && !db().studio.own) return void connect(t, d)
     const k = topicOf(t); if (k && !/כתבי|נסחי|לכתוב/.test(t)) return ask(k, t)
-    if (wantsMail(t)) { s.bubbleDraft = ''; ws.current = null; navigate('write'); return start(Math.max(matchSample(t), 0), t) }
+    if (wantsMail(t)) { s.bubbleDraft = ''; if (ws.asking) stopAsking(); if (ws.job) stopWork(false); ws.current = null; navigate('write'); return start(Math.max(matchSample(t), 0), t) }
     say(t, { text: 'לזה עוד אין לי תשובה. אפשר לבקש ממני לכתוב מייל, או לשאול על הדיוורים, המנויים והקבוצות. אם משהו לא עובד, אפשר לכתוב לתמיכה.', to: 'support', action: 'הודעה לתמיכה' })
   }
   useEffect(() => { box.current?.focus({ preventScroll: true }) }, []); useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }) }, [lines])

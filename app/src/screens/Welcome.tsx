@@ -23,6 +23,7 @@ const STEPS = (domain: string): { title: string; text: string; from: ReactNode; 
   { title: 'כותבים ושולחים', text: 'בוחרים תבנית או מתחילים מדף ריק, קובעים מועד, ובוחרים קבוצה או את כל הרשימה.', from: 'יום ראשון, 10:00', line: 'סדנת החורף נפתחת, אל 1,248 מנויים' },
   { title: 'מקבלים תשובות', text: 'הנמענים פשוט משיבים. רואים מי השיב, ומי שכתב ״הסרה״ יוצא מהרשימה מיד.', from: 'מרים כהן', line: 'אשמח להירשם, תודה' },
 ]
+const WRITES = 'לייבי כותבת איתכם'
 const HAS: { icon: IconName; title: string; text: string }[] = [
   { icon: 'template', title: 'עורך ותבניות', text: 'כותבים בתוך המייל עצמו, ורואים איך הוא ייראה אצל הנמענים.' },
   { icon: 'attachment', title: 'קבצים לפי בקשה', text: 'מצרפים כפתור למייל, ומי שלוחצים עליו מקבלים את הקובץ במייל.' },
@@ -31,6 +32,7 @@ const HAS: { icon: IconName; title: string; text: string }[] = [
   { icon: 'import', title: 'ייבוא מ־Excel', text: 'מעלים קובץ קיים, והמערכת מסמנת כתובות שגויות וכפולות.' },
   { icon: 'link', title: 'הדומיין שלכם', text: 'שולחים מהכתובת של העסק, או מכתובת מוכנה אצלנו.' },
   { icon: 'team', title: 'צוות והרשאות', text: 'קובעים מי כותבים, מי שולחים ומי רק צופים.' },
+  { icon: 'draft', title: WRITES, text: 'כותבים מה רוצים לומר, ומקבלים טיוטה בעברית. אפשר לבקש שינוי, והשליחה תמיד בידיים שלכם.' },
   { icon: 'lock', title: 'הסכמה מתועדת', text: 'לכל אדם ברשימה שמור מתי הצטרף, ובאילו מילים ביקש.' },
 ]
 const ASKED: [string, string][] = [
@@ -44,8 +46,8 @@ const ASKED: [string, string][] = [
 ]
 
 export function Welcome({ at }: { at: string }) {
-  const [door, setDoor] = useState<{ open: boolean; domain: string }>({ open: !connected, domain: 'laiby.app' }), [asked, setAsked] = useState(0), prices = useRef<HTMLElement>(null), how = useRef<HTMLElement>(null)
-  useEffect(() => { if (connected) void api.me().then((e) => setDoor({ open: !!e.signup, domain: e.domain ?? 'laiby.app' }), () => undefined) }, [])
+  const [door, setDoor] = useState<{ open: boolean; domain: string; writes: boolean }>({ open: !connected, domain: 'laiby.app', writes: !connected }), [asked, setAsked] = useState(0), prices = useRef<HTMLElement>(null), how = useRef<HTMLElement>(null)
+  useEffect(() => { if (connected) void api.me().then((e) => setDoor({ open: !!e.signup, domain: e.domain ?? 'laiby.app', writes: !!e.writes }), () => undefined) }, [])
   useEffect(() => { if (at === 'pricing') prices.current?.scrollIntoView() }, [at])
   const mail = `support@${door.domain}`, enter = () => navigate(connected ? 'enter' : 'home'), write = (subject: string) => { location.href = `mailto:${mail}?subject=${encodeURIComponent(subject)}` }
   /** While the sign-up is closed, a mail is the honest way in. */
@@ -62,9 +64,9 @@ export function Welcome({ at }: { at: string }) {
         <ol className="siteSteps">{STEPS(door.domain).map((s) => <li key={s.title}><h3>{s.title}</h3><p>{s.text}</p><div className="slip"><small>{s.from}</small><span>{s.line}</span></div></li>)}</ol>
       </section>
       <section className="siteBand" ref={prices} aria-labelledby="wPrice"><h2 id="wPrice">משלמים לפי גודל הרשימה</h2><p className="siteLead">כל היכולות פתוחות בכל המסלולים.</p>
-        <Packages action={(p) => <Button cls={p.plan === 'business' ? 'dark' : 'line'} onClick={join}>{!door.open ? 'בקשת חשבון' : p.plan === 'free' ? 'מתחילים בחינם' : 'מתחילים בניסיון'}</Button>} larger={<Button cls="line" onClick={() => write('מסלול לרשימה גדולה')}>כתבו לנו</Button>} />
+        <Packages writes={door.writes} action={(p) => <Button cls={p.plan === 'business' ? 'dark' : 'line'} onClick={join}>{!door.open ? 'בקשת חשבון' : p.plan === 'free' ? 'מתחילים בחינם' : 'מתחילים בניסיון'}</Button>} larger={<Button cls="line" onClick={() => write('מסלול לרשימה גדולה')}>כתבו לנו</Button>} />
       </section>
-      <section className="siteBand" aria-labelledby="wHas"><h2 id="wHas">כלול בכל מסלול</h2><ul className="siteHas plain">{HAS.map((h) => <li key={h.title}><Icon name={h.icon} /><div><h3>{h.title}</h3><p>{h.text}</p></div></li>)}</ul></section>
+      <section className="siteBand" aria-labelledby="wHas"><h2 id="wHas">כלול בכל מסלול</h2><ul className="siteHas plain">{HAS.filter((h) => h.title !== WRITES || door.writes).map((h) => <li key={h.title}><Icon name={h.icon} /><div><h3>{h.title}</h3><p>{h.text}</p></div></li>)}</ul></section>
       <section className="siteBand narrow" aria-labelledby="wAsk"><h2 id="wAsk">שאלות</h2>{ASKED.map(([q, a], i) => <Fold key={q} plain label={q} open={asked === i} onToggle={() => setAsked(asked === i ? -1 : i)}><p>{a}</p></Fold>)}</section>
       <footer className="siteFoot"><span>שאלה אחרת? <a href={`mailto:${mail}`}><bdi dir="ltr">{mail}</bdi></a></span><LegalLinks /></footer>
     </main>

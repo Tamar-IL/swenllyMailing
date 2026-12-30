@@ -185,7 +185,7 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Area | Prototype behaviour | Mock in this phase | Connected to production |
 |---|---|---|---|
 | Workspace editing, undo, versions, image, forms, flows | Ported | Without a server: kept in this browser | Drafts, versions, trash and handing over: yes, through `server/`. The conversation stays in the browser |
-| Laiby's answers and generation | Scripted | Scripted | No |
+| Laiby writing and changing mails | Scripted | Without a server or a key: scripted, and marked "מצב הדגמה" | Yes, through `server/src/laiby.ts`. Forms and flows are still scripted |
 | Publishing a form or flow | Simulated | Simulated | No |
 | Templates, a blank mail, writing alone | | | Runs fully in the browser |
 | Laiby's answers in the bubble | | Without a server: from the invented data | Counted from the real lists. No language model: it knows a fixed set of questions, among them buying and connecting a domain |

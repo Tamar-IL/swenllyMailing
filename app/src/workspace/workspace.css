@@ -391,3 +391,6 @@ dialog.testDlg { width: min(455px, 93vw); padding: 23px 25px; border-radius: 16p
 @container (max-width: 455px) { .art header { padding-inline: 10px; gap: 2px; } }
 @container (max-width: 410px) { .toolsLine button { min-width: 30px; } .art header .act button { padding: 5px; } .art header { padding-inline: 6px; } .art header .act, .art header .caption8 { gap: 0; } }
 @media (max-width: 680px) { .clash .sides { grid-template-columns: 1fr; } .clash .sides article { height: 26dvh; } }
+
+.art.waits .canvas { opacity: .55; transition: opacity var(--t); }
+.writesLeft { color: var(--text-muted); font-size: var(--text-13); }

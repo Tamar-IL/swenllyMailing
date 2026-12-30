@@ -12,6 +12,7 @@ import { stamped } from './made'
 import type { Db, Repository } from './types'
 import { revert } from './undo'
 import { brand } from '../workspace/model'
+import type { Writes } from './plans'
 
 const KEY = 'laiby.demo.v2', wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const flag = () => (connected ? null : new URLSearchParams(location.hash.split('?')[1] ?? '').get('state'))
@@ -73,6 +74,8 @@ let run = 0, warned = false
 /** Signed out, or the second step is still missing. The sign-in screen takes it from there. */
 export const away = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.code === 'second' || e.code === 'setup')
 export const signOut = () => set({ ...store, status: 'signedOut' })
+/** What is left of the requests to Laiby, as the server just said. */
+export const leftToWrite = (writes: Writes) => set({ ...store, db: { ...store.db, studio: { ...store.db.studio, writes } } })
 export const isOut = () => store.status === 'signedOut'
 /** In the demo `?as=viewer|staff|manager` shows the screens as that role, for review. */
 const playing = connected ? undefined : (Object.keys(TABLE) as Role[]).find((r) => globalThis.location?.hash.includes('as=' + r))

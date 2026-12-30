@@ -1,7 +1,8 @@
 /** The connection to the server. It exists only when the server itself serves the page (it adds the meta tag);
     opened from anywhere else, the app runs as a demo in the browser. */
 import type { Action } from './actions'
-import type { Block } from '../workspace/block'
+import type { Block, BlockType } from '../workspace/block'
+import type { Writes } from './plans'
 import type { BusinessChange, Businesses, NewBusiness, Offer } from './opening'
 import type { Ticket, TicketChange, TicketLine } from './tickets'
 import type { NoticeChange, Notices } from './notices'
@@ -34,7 +35,7 @@ async function call<T>(path: string, body?: unknown | Blob, again = false): Prom
 export type Kept = { id: string; title: string; rev: number; kind?: 'flow' | 'form'; blocks: Block[]; history?: Pick<Doc, 'versions' | 'designHistory' | 'notes' | 'pending'>; updated: string; deleted?: true; names?: Record<string, string> } & Made
 export type Saving = { id: string; rev: number; title: string; kind?: string; blocks: Block[]; history?: Kept['history']; audience?: string; gone?: string }
 export type People = Pick<Db, 'studio' | 'held' | 'subscribers' | 'groups' | 'campaigns' | 'files' | 'requests' | 'canConnect' | 'pieces' | 'trash' | 'names'> & { owner: string; me: Me; business: string }
-export type Entry = { stage: 'out' | 'second' | 'setup' | 'open' | 'ready'; email?: string; /** Anyone may open a business. */ signup?: boolean; /** Ours, for the address of a new business. */ domain?: string; /** Businesses that invited this new person. */ invites?: { id: string; name: string }[]; google?: string; nonce?: string; ways?: Ways }
+export type Entry = { stage: 'out' | 'second' | 'setup' | 'open' | 'ready'; email?: string; /** Anyone may open a business. */ signup?: boolean; /** Laiby really writes on this server. */ writes?: boolean; /** Ours, for the address of a new business. */ domain?: string; /** Businesses that invited this new person. */ invites?: { id: string; name: string }[]; google?: string; nonce?: string; ways?: Ways }
 export type Ways = { app: boolean; passkey: boolean }
 export type AccountChange = { do: 'name'; name: string } | { do: 'end' | 'dropPasskey'; id: string } | { do: 'others' | 'dropApp' | 'recovery' | 'unlinkGoogle' } | { do: 'switch' | 'join' | 'decline'; tenant: string }
 type Codes = { codes?: string[] }
@@ -77,6 +78,7 @@ export const api = {
   tickets: { read: () => call<Ticket[]>('/tickets'), lines: (id: string) => call<TicketLine[]>('/tickets?id=' + encodeURIComponent(id)), change: (c: TicketChange) => call('/tickets', c) },
   ticketFile: (name: string, b: Blob) => call<{ id: string }>('/ticket-files?name=' + encodeURIComponent(name), new Blob([b], { type: 'application/octet-stream' })),
   ticketFileUrl: (id: string) => `${API}/ticket-files?id=${encodeURIComponent(id)}`,
+  laiby: (m: { request: string; mail: { type: string; text: string }[]; only?: number; talk?: { who: 'owner' | 'laiby'; text: string }[] }) => call<{ reply: string; title?: string; mail?: { type: BlockType; text: string; from?: number }[]; writes: Writes }>('/laiby', m),
   support: (m: { id: string; text: string; page: string; files?: string[] }) => call('/support', m),
   /** Calls `onChange` whenever the list changed on the server. The browser reconnects by itself after a break. After a refusal it gives up:
       then the state is read again, which shows the sign-in screen when that is the reason, and otherwise the line is opened again. */

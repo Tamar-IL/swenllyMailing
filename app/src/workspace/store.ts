@@ -1,18 +1,18 @@
-/** Workspace state and commands. The behaviour is ported one-to-one from the approved prototype;
-    the agent itself is scripted (see SAMPLES) and nothing leaves the browser. */
+/** Workspace state and commands. The behaviour is ported one-to-one from the approved prototype.
+    With a server that has a key, Laiby really writes (askLaiby); otherwise the agent is scripted (see SAMPLES) and nothing leaves the browser. */
 import { spaced } from '../data/space'
 import { keepsFrom } from '../data/trash'
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { closeDialog, closePop, toast } from '../ui/overlay'
-import { cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
-import { connected } from '../data/api'
+import { brand, cleaned, initBlocks, isRich, isSimpleHtml, makeDoc, matchSample, NAMES, SAMPLES, type Block, type BlockType, type Doc, type DocKind, type Favorite } from './model'
+import { api, connected } from '../data/api'
 import { answer, recordsText, topicOf } from '../data/ask'
-import { commit, db } from '../data/db'
+import { away, commit, db, leftToWrite, signOut } from '../data/db'
 import type { Campaign } from '../data/types'
 import * as dialogs from './dialogs'
 
-type Job = { d: Doc; waiting: boolean; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
+type Job = { d: Doc; waiting: boolean; /** A real request is on its way: it can be stopped, not held. */ live?: true; paused?: boolean; since: number; delay: number; start: number; progress: number; status: string }
 /** A deleted conversation waits here for thirty days, in this browser like the rest of it. */
 export type Binned = { doc: Doc; at: string; /** The mail it was: its audience, and the time it missed. */ mail?: Campaign }
 const KEY = spaced('laiby.workspace.v1'), BIN = spaced('laiby.bin.v1'), BIN_MAX = 1_500_000, FAV = spaced('laiby.favorites.v1')
@@ -25,7 +25,7 @@ export const ws = {
   storageOK: true, savedOnce: false, savedItems: [] as Favorite[],
   drafts: {} as Record<string, string>, quoted: {} as Record<string, string>, editIndex: -1,
   ed: null as number | null, ix: 0, past: [] as Block[][], next: [] as Block[][], typing: false, formatOpen: false, shelfOpen: false, codeBlock: null as Block | null,
-  target: null as Block | null, updated: -1, job: null as Job | null, bubble: false, bubbleDraft: '', doneMsg: -1, fresh: false, slash: -1, n: 0,
+  target: null as Block | null, updated: -1, job: null as Job | null, bubble: false, bubbleDraft: '', doneMsg: -1, fresh: false, /** A request that Laiby is answering now, about the open mail. */ asking: null as { text: string } | null, slash: -1, n: 0,
 }
 const read = <T,>(k: string): T | null => { try { return JSON.parse(localStorage.getItem(k) || 'null') as T } catch { return null } }
 /** One page of the browser. Words that a page did not save yet carry its mark, so another page that saves its own list leaves them alone. */
@@ -119,6 +119,7 @@ export function scrollEnd() { const l = $('.messages'); if (l) l.scrollTop = l.s
 /* Conversations */
 export function openChat(id?: number, to = '') {
   if (ws.current?.pending) { checkpoint(); save() }
+  if (ws.asking) stopAsking()
   ws.target = null; leaveEditor(); ws.zoom = 100; stopWork(false); ws.editIndex = -1; ws.doneMsg = -1; ws.updated = -1
   ws.current = ws.data.find((d) => d.id === id) ?? null
   if (ws.current?.unread) { ws.current.unread = false; save() }
@@ -150,7 +151,9 @@ export function toggleSide() {
   ws.overlay = true; emit()
 }
 export function panel(v: 0 | 1 | 2) { stopWork(false); smooth(() => { ws.layout = (['solo', 'split', 'focus'] as const)[v]; ws.view = v !== 0 && innerWidth <= 850 }) }
-export function start(i: number, text?: string) { const s = SAMPLES[i].slice(); if (text) s[1] = text; void produce(makeDoc(s, ws.seq++, 'היום')) }
+/** Beginnings the owner finishes, when Laiby really writes. */
+export const OPENERS = ['כתבי הזמנה ל', 'כתבי מייל ברוכים הבאים למי שהצטרפו לרשימה. אנחנו ', 'כתבי ניוזלטר על ', 'כתבי תזכורת ל', 'כתבי מייל שמציע לקבל קובץ על ', 'כתבי הודעה על שינוי בשעות: ']
+export function start(i: number, text?: string) { if (real()) { closeDialog(); return text ? void askLaiby(text) : newSession(OPENERS[i]) } const s = SAMPLES[i].slice(); if (text) s[1] = text; void produce(makeDoc(s, ws.seq++, 'היום')) }
 export function build(n: 1 | 2, t?: string) {
   const s = n === 1
     ? ['מסלול למנויים חדשים', 'צרי תרשים זרימה למנויים חדשים', 'הצטרפות מאושרת לרשימה', 'ברוכים הבאים לסטודיו', 'יומיים', 'טיפ ראשון לצילום באור טבעי']
@@ -172,6 +175,7 @@ export function update(v: string[], t: string, a: string) {
   c.versions.push(v); c.msgs.push(t, a); bumpDoc(); save(); closeDialog(); highlight(); emit(); scrollEnd()
 }
 export function change(i: number, t?: string) {
+  if (real()) { closeDialog(); return void askLaiby(t || ['קצרי את המייל', 'שני את שורת הנושא', 'הוסיפי נימה אישית, עם השם של מי שקוראים', 'הציעי סיום אחר'][i]) }
   const c = ws.current!, v = version().slice(), base = c.versions[0]
   if (!blocks().some((b) => b.slot === [2, 0, 2, 3][i])) return toast(i === 3 ? 'אין במייל הזה שורת סיום. אפשר להוסיף אותה בעורך.' : 'החלק הזה הוסר מהמייל. אפשר להוסיף אותו בעורך.')
   if (i === 0) { v[2] = v[2].split('\n\n').at(-1)!.split('. ')[0].replace(/\.$/, '') + '.'; if (v[2] === version()[2]) return toast('הטיוטה כבר קצרה. אפשר לערוך אותה ידנית.') }
@@ -187,9 +191,15 @@ export function quick() {
 }
 export const draftKey = () => String(ws.current?.id ?? 'new')
 export function submitText() {
+  if (ws.asking) return
   const c = ws.current, t = (ws.drafts[draftKey()] ?? '').trim(), clear = () => { delete ws.drafts[draftKey()] }
   if (!t) return ws.target ? dialogs.targetHelp() : dialogs.ideas()
   if (ws.job) return
+  if (real() && (!c?.kind || c.kind === 'talk')) {
+    // What the owner's own data answers is answered from it, without a request.
+    const k = c && !c.kind ? undefined : topicOf(t), known = k && (k === 'buy' || k === 'domain' || k === 'records' || k === 'file') && /\?|^(?:איך|איפה|היכן)\s/.test(t)
+    if (!known) { if (!c && /תרשים זרימה|אוטומצי/.test(t)) { clear(); return build(1, t) } if (!c && /טופס הרשמה|טופס הצטרפות/.test(t)) { clear(); return build(2, t) } return void askLaiby(t) }
+  }
   if (/שלחי עכשיו|שלח עכשיו|שליחה עכשיו/.test(t)) return toast('אין שליחה בפועל במצב הדגמה')
   if (ws.target) return targetChange(t)
   if (c && ws.quoted[c.id]) return sendQuote(t)
@@ -223,7 +233,15 @@ export function setQuote(s: string) {
 export function cancelMsg() { const y = $('.messages')?.scrollTop ?? 0; ws.editIndex = -1; emit(); $('.messages')!.scrollTop = y }
 export function editMsg(i: number) { if (!ws.job) { ws.editIndex = i; emit() } }
 export function retryMsg(i: number, revised?: string) {
-  if (ws.job) return
+  if (ws.job || ws.asking) return
+  if (real() && (!ws.current!.kind || ws.current!.kind === 'talk')) {
+    // Asked again: from the mail as it was before the last answer changed it.
+    checkpoint()
+    const cur = ws.current!, at = i - (i % 2), last = at === cur.msgs.length - 2, n = cur.versions.length, made = last && cur.answered === n
+    ws.editIndex = -1
+    const from = made ? (n > 1 ? versionBlocks(n - 1) : []) : undefined, [, one, rest] = cur.msgs[at].match(/^.+ · בלוק (\d+)\n([^]*)$/) ?? [, '', cur.msgs[at]]
+    return void askLaiby((revised ?? rest)!.replace(/^.+ · בלוק \d+\n/, ''), from, one && !cur.kind && (from ?? blocks())[+one - 1] ? +one - 1 : undefined)
+  }
   const cur = ws.current!, index = i - (i % 2), txt = revised || cur.msgs[index], d = structuredClone(cur)
   d.msgs = d.msgs.slice(0, index)
   if (d.quotes) for (const k of Object.keys(d.quotes)) if (+k > index) delete d.quotes[+k]
@@ -254,6 +272,60 @@ function sendQuote(t: string) {
   save(); emit(); scrollEnd()
 }
 
+/* Laiby herself */
+/** The server has a key, so requests are really answered. */
+export const real = () => connected && !!db().studio.writes
+let run = 0
+export function stopAsking() { run++; const t = ws.asking?.text; ws.asking = null; if (t) ws.drafts[draftKey()] = t; emit() }
+/** Asks, and puts the answer in the mail as a version of its own, so one step brings the earlier one back. `from`: the mail to begin from, when it is not the open one. */
+export async function askLaiby(t: string, from?: Block[], only?: number) {
+  if (ws.job || ws.asking) return
+  const left = db().studio.writes; if (left && !left.left) return toast('הבקשות ללייבי לחודש הזה הסתיימו', { label: 'למסלול', run: () => { location.hash = '#/plan' } })
+  const c = ws.current, talk = c?.kind === 'talk' || !c, me = ++run, key = draftKey(), quote = c && ws.quoted[c.id]
+  if (c && !talk) { checkpoint(); leaveEditor() }
+  const was = talk ? '' : JSON.stringify(blocks()), base = structuredClone(talk ? [] : from ?? blocks()), said = (c?.msgs ?? []).slice(-8).map((text, i, l) => ({ who: (c!.msgs.length - l.length + i) % 2 ? 'laiby' as const : 'owner' as const, text }))
+  const shown = (only === undefined ? '' : `${NAMES[base[only].type]} · בלוק ${only + 1}\n`) + t
+  delete ws.drafts[key]; ws.slash = -1; ws.doneMsg = -1; ws.updated = -1; closePop(); closeDialog()
+  let wait: Job | undefined
+  if (talk) { wait = { d: { id: -1, title: t.slice(0, 36), day: 'היום', msgs: [t, ''], versions: [] }, waiting: true, live: true, since: 0, delay: 0, start: 0, progress: 0, status: 'כותבת את המייל' }; ws.job = wait } else ws.asking = { text: t }
+  emit(); scrollEnd()
+  const gone = () => me !== run || (wait ? ws.job !== wait : ws.current !== c)
+  try {
+    const r = await api.laiby({ request: quote ? `בהמשך לדברים האלה: ״${quote.slice(0, 1200)}״\n${t}` : t, mail: base.map((b) => ({ type: b.type, text: b.type === 'html' ? '' : b.text ?? '' })), ...(only === undefined ? {} : { only }), talk: said })
+    leftToWrite(r.writes); if (gone()) { if (me === run) { ws.asking = null; ws.drafts[key] ??= t; emit() } return }
+    // Someone else changed the mail while Laiby wrote. Their words stay.
+    if (!talk && r.mail && JSON.stringify(blocks()) !== was) throw new Error('הדיוור השתנה בינתיים, ולכן הנוסח של לייבי לא נכנס. אפשר לבקש שוב')
+    if (c && quote) { (c.quotes ??= {})[c.msgs.length] = quote; delete ws.quoted[c.id] }
+    ws.job = null; ws.asking = null; ws.target = null
+    const list = r.mail && withLooks(r.mail, base)
+    if (talk) {
+      if (!list) { const d: Doc = c ?? { kind: 'talk', title: t.slice(0, 36), id: ws.seq++, msgs: [], day: 'היום', versions: [] }; d.msgs.push(t, r.reply); if (!c) ws.data.unshift(d); ws.current = d; save(); emit(); return scrollEnd() }
+      const slot = (...types: BlockType[]) => list.find((b) => types.includes(b.type))?.text ?? ''
+      const d: Doc = { id: c ? c.id : ws.seq++, day: 'היום', title: r.title || t.slice(0, 36), versions: [[slot('subject'), slot('cover'), slot('text'), slot('cta')]], msgs: [...(c?.msgs ?? []), t, r.reply], blocks: list, notes: { 1: { title: 'טיוטה ראשונה', at: Date.now() } }, answered: 1 }
+      if (c) ws.data = ws.data.filter((x) => x !== c)
+      ws.data.unshift(d); ws.current = d; ws.phone = ws.view = false; ws.layout = 'split'
+    } else {
+      const d = c!; d.msgs.push(shown, r.reply); delete d.answered
+      if (list && JSON.stringify(list) !== JSON.stringify(blocks())) { writeVersion(list, 'עדכון בשיחה', snapshot()); d.answered = d.versions.length; if (only !== undefined) ws.updated = only }
+      bumpDoc(); highlight()
+    }
+    ws.doneMsg = ws.current!.msgs.length - 1; save(); emit(); scrollEnd()
+  } catch (e) {
+    if (gone()) { if (me === run && ws.asking) { ws.asking = null; ws.drafts[key] ??= t; emit() } return }
+    if (wait) ws.job = null; ws.asking = null; ws.drafts[key] ??= t; emit()
+    if (away(e)) signOut(); else toast((e as Error).message)
+  }
+}
+/** The words come from Laiby; looks, files and pictures stay with the blocks they belong to. */
+export function withLooks(mail: { type: BlockType; text: string; from?: number }[], base: Block[]): Block[] {
+  return mail.map((b): Block => {
+    const was = b.from === undefined ? undefined : base[b.from]
+    if (was) { if (was.type === 'html' || was.text === b.text) return structuredClone(was); const { rich: _, plain: __, ...look } = structuredClone(was); return { ...look, text: b.text } }
+    if (b.type === 'cover') return { type: 'cover', text: b.text, caption: brand.mark, photo: true }
+    return b.type === 'footer' ? { type: 'footer', text: b.text } : { type: b.type, text: b.text }
+  })
+}
+
 /* Generation */
 const delay = (n: number) => new Promise((r) => setTimeout(r, n))
 async function workWait(token: Job, ms: number) { let e = 0; while (e < ms && ws.job === token) { await delay(40); if (!token.paused) e += 40 } }
@@ -261,6 +333,7 @@ export function stopWork(reset: boolean) {
   const old = ws.job
   if (!old) return
   ws.job = null
+  if (old.live) run++
   if (old.waiting) ws.drafts[draftKey()] = old.d.msgs.at(-2)!
   if (reset) { emit(); if (old.waiting) $('textarea')?.focus() }
 }
@@ -294,7 +367,7 @@ export async function produce(d: Doc) {
   if (ws.job !== token) return
   ws.job = null; ws.doneMsg = d.msgs.length - 1; emit(); scrollEnd()
 }
-export function pauseWork() { const j = ws.job; if (j && !j.paused) { j.paused = true; j.since = performance.now(); emit() } }
+export function pauseWork() { const j = ws.job; if (j?.live) return stopWork(true); if (j && !j.paused) { j.paused = true; j.since = performance.now(); emit() } }
 /** Returns a hint when the scripted agent cannot apply the instruction. */
 export function continueWork(t: string): string | void {
   const token = ws.job
@@ -437,9 +510,12 @@ export function applyInstruction(block: Block, t: string): Block | null {
   else return null
   return b
 }
+/** A colour, a size or exact words are done here at once. Everything else about a block is a request to Laiby. */
+const applyLook = (b: Block, t: string) => { const r = applyInstruction(b, t); return !!r && (r.text === b.text || /^(?:כתבי במקום|כתוב במקום|טקסט חדש)\s*:/.test(t)) }
 export function targetChange(t: string) {
   const c = ws.current!, target = ws.target!, j = blocks().indexOf(target)
   if (j < 0) { cancelTarget(); return toast('בחרי שוב את הבלוק') }
+  if (real() && !c.kind && ['subject', 'cover', 'heading', 'text', 'cta'].includes(target.type) && !applyLook(target, t)) return void askLaiby(t, undefined, j)
   const b = applyInstruction(target, t)
   if (!b) return dialogs.targetHelp()
   if (JSON.stringify(b) === JSON.stringify(target)) return toast('השינוי כבר קיים בבלוק הזה')
@@ -493,7 +569,7 @@ export function removeDoc(d: Doc) {
 /* Keyboard: undo and redo work in the editor and across versions. */
 export function undoKeys(e: KeyboardEvent) {
   const c = ws.current, el = e.target as HTMLElement
-  if (ws.job || !c || c.kind === 'talk' || !(e.metaKey || e.ctrlKey) || !['KeyZ', 'KeyY'].includes(e.code)) return
+  if (ws.job || ws.asking || !c || c.kind === 'talk' || !(e.metaKey || e.ctrlKey) || !['KeyZ', 'KeyY'].includes(e.code)) return
   if (el.closest('input,textarea,[contenteditable]') && !el.closest('.art')) return
   const redo = e.shiftKey || e.code === 'KeyY'
   if (editing()) { if ((redo ? ws.next : ws.past).length) { e.preventDefault(); reverse(redo) } return }

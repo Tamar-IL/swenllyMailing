@@ -139,7 +139,7 @@ export function Artifact({ hands }: { hands?: { head: React.ReactNode; tail: Rea
   const kept = keeper.mark?.(cur), saveWords = kept ? kept.text || <><Icon name="check" />כל השינויים נשמרו</> : s.storageOK ? <><Icon name="check" />כל השינויים נשמרו</> : 'לא נשמר · ניסיון נוסף'
   const zoom = (by: number) => () => { ws.zoom = by ? Math.max(65, Math.min(145, ws.zoom + by)) : 100; emit() }
   return (
-    <div className={'art ' + (live ? 'designing' : '') + (job ? ' reveal' : '')}>
+    <div className={'art ' + (live ? 'designing' : '') + (job ? ' reveal' : '') + (s.asking ? ' waits' : '')} inert={!!s.asking}>
       <header>
         <div className="row">{hands ? hands.head : <IconButton icon="back" label="חזרה לשיחה" cls="mini" onClick={() => panel(0)} />}
           <div className="caption8">{!hands && <b>{labelFor(cur.kind)}</b>}<MailState doc={cur} first={kept?.bad}><button type="button" className={'saveMark ' + ((kept ? !kept.bad : s.storageOK) ? '' : 'fail')} data-tip={kept ? kept.tip : s.storageOK ? 'נשמר בדפדפן במכשיר הזה' : 'השינויים בזיכרון בלבד. לחצי לניסיון נוסף'} onClick={() => { save(); emit(); kept?.run() }}>{kept || s.savedOnce || !s.storageOK ? saveWords : 'טיוטה מקומית'}</button></MailState></div></div>

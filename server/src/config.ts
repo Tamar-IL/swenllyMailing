@@ -1,7 +1,9 @@
 import type { Account } from './aws.ts'
+import { PRICE, type Writer } from './laiby.ts'
+import type { Model } from './writer.ts'
 
 /** Reads the settings and refuses to start in production when one is missing or cannot work. All problems are listed at once. */
-export type Settings = { /** Amazon carries the mail when this is set; otherwise Brevo sends and Mailgun receives. */ amazon?: Account; live: boolean; database: string; domain: string; base: string; mailgunKey: string; brevoKey: string; brevoHook: string; /** Lets owners connect their own domain. Optional. */ mailgunApi: string; region: 'eu' | 'us'; proxies: number; port: number; /** The one person who runs Laiby: reads the tickets and notes corrections. */ founder: string; /** Locks the secrets of the second step in the database. */ secret: string; /** Client ID of "Sign in with Google". Optional. */ google: string; /** Where errors are reported. Optional. */ sentry: string; release: string }
+export type Settings = { writer?: Writer; /** Amazon carries the mail when this is set; otherwise Brevo sends and Mailgun receives. */ amazon?: Account; live: boolean; database: string; domain: string; base: string; mailgunKey: string; brevoKey: string; brevoHook: string; /** Lets owners connect their own domain. Optional. */ mailgunApi: string; region: 'eu' | 'us'; proxies: number; port: number; /** The one person who runs Laiby: reads the tickets and notes corrections. */ founder: string; /** Locks the secrets of the second step in the database. */ secret: string; /** Client ID of "Sign in with Google". Optional. */ google: string; /** Where errors are reported. Optional. */ sentry: string; release: string }
 const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/
 
 export function settings(env: Record<string, string | undefined>): Settings {
@@ -29,11 +31,14 @@ export function settings(env: Record<string, string | undefined>): Settings {
   const founder = need('FOUNDER_EMAIL').toLowerCase()
   if (founder && !/^[^\s@<>,]+@[^\s@<>,]+\.[a-z]{2,}$/.test(founder)) bad.push('FOUNDER_EMAIL must be one mail address')
   if (founder && domain && (founder.endsWith('@' + domain) || founder.endsWith('.' + domain))) bad.push('FOUNDER_EMAIL must be a mailbox outside MAIL_DOMAIN')
-  const secret = need('SECRET_KEY'), google = get('GOOGLE_CLIENT_ID'), sentry = get('SENTRY_DSN')
+  const secret = need('SECRET_KEY'), openai = get('OPENAI_KEY'), model = get('LAIBY_MODEL') || 'gpt-6.3-astra:low', daily = Number(get('LAIBY_DAILY_USD') || 5), google = get('GOOGLE_CLIENT_ID'), sentry = get('SENTRY_DSN')
   if (secret && secret.length < 32) bad.push('SECRET_KEY must have at least 32 characters')
   if (google && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(google)) bad.push('GOOGLE_CLIENT_ID must end in .apps.googleusercontent.com')
+  if (openai && !/^sk-[\w-]{20,}$/.test(openai)) bad.push('OPENAI_KEY must be a key that starts with sk-')
+  const [name, effort] = model.split(':'); if (!PRICE[name] || !['none', 'low', 'medium', 'high'].includes(effort)) bad.push('LAIBY_MODEL must be one of ' + Object.keys(PRICE).join(', ') + ', then a colon and low, medium or high')
+  if (!(daily > 0 && daily <= 500)) bad.push('LAIBY_DAILY_USD must be a number of dollars, up to 500')
   if (sentry && !/^https:\/\/\w+@[\w.-]+\/\d+$/.test(sentry)) bad.push('SENTRY_DSN must look like https://key@host/number')
-  const s = { live, amazon, founder, secret: secret || 'development only', google, sentry, release: get('RELEASE') || 'dev', mailgunApi: get('MAILGUN_API_KEY'), region: region as 'eu' | 'us', database: database || get('DATA_DIR') || './data', domain: domain || 'laiby.example', port: Number(get('PORT') || 8787), mailgunKey: old('MAILGUN_SIGNING_KEY'), brevoKey: old('BREVO_KEY'), brevoHook, proxies: Number(proxies || 0) }
+  const s = { ...(openai ? { writer: { key: openai, model: { name, effort } as Model, daily } } : {}), live, amazon, founder, secret: secret || 'development only', google, sentry, release: get('RELEASE') || 'dev', mailgunApi: get('MAILGUN_API_KEY'), region: region as 'eu' | 'us', database: database || get('DATA_DIR') || './data', domain: domain || 'laiby.example', port: Number(get('PORT') || 8787), mailgunKey: old('MAILGUN_SIGNING_KEY'), brevoKey: old('BREVO_KEY'), brevoHook, proxies: Number(proxies || 0) }
   if (bad.length) throw new Error(`Cannot start:\n${bad.map((b) => '  - ' + b).join('\n')}`)
   return { ...s, base: base || `http://localhost:${s.port}` }
 }

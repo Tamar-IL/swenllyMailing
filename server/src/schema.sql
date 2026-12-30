@@ -230,8 +230,13 @@ begin
 end $$;
 revoke all on function erase_person(text) from public; grant execute on function erase_person(text) to laiby_app;
 
+-- What Laiby was asked to write: who, when and what it cost. Never the words.
+create table if not exists writings (id bigint generated always as identity primary key, tenant_id text not null references tenants on delete cascade, user_id text not null, at timestamptz not null, state text not null check (state in ('open', 'done', 'failed')), model text not null, usd numeric(10, 6) not null default 0, input int not null default 0, cached int not null default 0, output int not null default 0, ms int not null default 0);
+create index if not exists writings_tenant on writings (tenant_id, at);
+create index if not exists writings_at on writings (at);
+
 do $$ declare t text; begin
-  foreach t in array array['groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations', 'notice_marks', 'forgotten', 'fields', 'views', 'faces'] loop
+  foreach t in array array['writings', 'groups', 'joins', 'addresses', 'subscribers', 'memberships', 'consents', 'inbound', 'outbox', 'audit', 'campaigns', 'deliveries', 'media', 'files', 'file_requests', 'domains', 'support', 'members', 'invitations', 'notice_marks', 'forgotten', 'fields', 'views', 'faces'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists own on %I', t);
     execute format('create policy own on %I to laiby_app using (tenant_id = current_setting(''app.tenant'', true)) with check (tenant_id = current_setting(''app.tenant'', true))', t);
@@ -241,7 +246,7 @@ alter table tenants enable row level security;
 drop policy if exists own on tenants;
 create policy own on tenants to laiby_app using (id = current_setting('app.tenant', true));
 grant usage on schema public to laiby_app;
-grant select on tenants to laiby_app;
+grant select on tenants, writings to laiby_app;
 grant select, insert, update, delete on groups, joins, addresses, subscribers, memberships, inbound, campaigns, domains, fields, views to laiby_app;
 grant select, insert, update on deliveries, files, file_requests, notice_marks, faces to laiby_app;
 grant select, insert on consents, audit, outbox, media, support, forgotten to laiby_app;

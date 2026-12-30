@@ -66,3 +66,7 @@ Open: the live server still runs `c7c7a99` and has none of this (`deploy/README.
 Next: the Google client ID, the live mail checklist, and then the AI assistant.
 
 **2026-12-30: Homepage and packages.** A visitor to the plain address sees a homepage with a price by list size, built like MailerLite's: free (250 people, 2,500 mails), business (10 mails for each person, team of 3), pro (no mail quota), 14 trial days, 10% off for a year. Sign-in moved to `#/enter`. The limits are real on the server. The prices are a proposal the founder has not confirmed (MailerLite's dollar prices at 3.32, with 18% VAT). Not done: paying (waits for UPAY's documents), terms of use (with the lawyer).
+
+**2026-12-30: Laiby really writes, and prices in dollars.** Seven choices of model were compared on 24 to 36 Hebrew requests (`docs/model-comparison.md`); the best one writes and changes mails in the workspace. It never sends, and a mail with an unfilled gap such as [תאריך] cannot be sent. Each package has a number of requests a month, and all businesses together have a ceiling of dollars a day. Prices are MailerLite's, in dollars before VAT, with the sum including VAT under each.
+Checked: against the real model in a browser, once; the rest with a stand-in. Not done: signup forms and flows are still examples; the numbers of requests (10, 100, 500; 50 in the trial) are a proposal the founder has not confirmed; the privacy text now names OpenAI and waits for the lawyer, as do prices shown before VAT.
+Next: the server's own OpenAI key (`deploy/ai-key.sh`), then paying.

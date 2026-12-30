@@ -13,7 +13,7 @@ import { liveContent, withPictures } from '../data/content'
 import { send, useData } from '../data/db'
 import { BlockView } from './Blocks'
 import { kindIcon, labelFor, NAMES, readImage, SAMPLES, type Block, type Doc } from './model'
-import { blocks, build, change, checkpoint, copyFavorite, edit, emit, openChat, restoreVersion, save, start, storeItems, targetChange, targetOptions, versionBlocks, ws, setBlock } from './store'
+import { blocks, build, change, checkpoint, copyFavorite, edit, emit, openChat, OPENERS, real, restoreVersion, save, start, storeItems, targetChange, targetOptions, versionBlocks, ws, setBlock } from './store'
 
 const TypeOptions = () => <>
   <Button cls="option" icon="mail" onClick={() => start(0)}>תבנית מייל</Button>
@@ -24,7 +24,7 @@ export const types = () => openDialog({ title: 'מה ניצור?', body: <TypeOp
 export function ideas() {
   if (ws.current?.kind) return edit()
   if (ws.current) return openDialog({ title: 'עריכת הטיוטה', body: ['קצרי את המייל', 'שני את שורת הנושא', 'הוסיפי נימה אישית', 'הציעי סיום אחר'].map((t, i) => <Button key={t} cls="option" onClick={() => change(i)}>{t}</Button>) })
-  openDialog({ title: 'בחרי בקשה', body: <><TypeOptions />{SAMPLES.map((s, i) => <Button key={i} cls="option" icon="draft" onClick={() => start(i)}>{s[1]}</Button>)}</> })
+  openDialog({ title: 'בחרי בקשה', body: <><TypeOptions />{SAMPLES.map((s, i) => <Button key={i} cls="option" icon="draft" onClick={() => start(i)}>{real() ? OPENERS[i].trim() + '…' : s[1]}</Button>)}</> })
 }
 export const unsupported = () => openDialog({ title: 'איזה שינוי להדגים?', body: <><p>הדגמה זו תומכת בקיצור, שינוי נושא, נימה אישית ושינוי הסיום. אפשר גם לערוך ישירות את הטקסט.</p><Button cls="dark" onClick={() => edit()}>עריכה ישירה</Button></> })
 export const info = () => openDialog({ title: 'סביבת העבודה של לייבי', body: <><p>בחרי בקשה לדוגמה כדי ליצור מייל, טופס הרשמה או תרשים זרימה. גררי את הקווים בין החלוניות כדי לשנות את הרוחב. לחיצה כפולה מחזירה את הרוחב המקורי.</p><small>הסוכן פועל עם תרחישים מוכנים. השיחות נשמרות מקומית אם הדפדפן מאפשר זאת. הדגמה זו אינה שולחת מיילים ואינה שומרת נרשמים.</small></> })

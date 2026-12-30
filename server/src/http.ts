@@ -17,6 +17,7 @@ import { askExport, writeExport } from './export.ts'
 import { changeTeam, team } from './team.ts'
 import type { Hand, Made } from '../../app/src/data/types.ts'
 import type { Google } from './google.ts'
+import { write, type Writer } from './laiby.ts'
 import type { Listener, Post } from './amazon.ts'
 import { report as alarm } from './monitor.ts'
 import { same, sha } from './safe.ts'
@@ -35,7 +36,7 @@ import type { Q } from './db.ts'
 import { askSupport } from './support.ts'
 import { arrive, changeTicket, isDesk, ticketFile, ticketLines, tickets, upload as takeFile, waiting } from './tickets.ts'
 
-export type Config = { /** Amazon, when it carries the mail. Then the two hooks below are closed. */ amazon?: Post; mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; secret?: string; /** The address of whoever runs Laiby. Only they see the tickets and the corrections. */ founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
+export type Config = { /** Laiby writes. Without it the workspace shows examples. */ writer?: Writer; /** Amazon, when it carries the mail. Then the two hooks below are closed. */ amazon?: Post; mailgunKey: string; brevoHook: string; publicUrl: string; app: string; proxies?: number; carriers?: Carriers; kick?: () => void; secret?: string; /** The address of whoever runs Laiby. Only they see the tickets and the corrections. */ founder?: string; /** "Sign in with Google": the public client ID, and the reader of its tokens. */ google?: { client: string; read: Google }; sentry?: { dsn: string; pass: (b: Buffer) => Promise<boolean> }; release?: string; /** Whether each job is alive. */ checks?: () => Record<string, boolean>; /** False while no mail may leave. */ may?: Guard }
 const MB = 2 ** 20, TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.png': 'image/png' }
 export { same }
 
@@ -262,6 +263,7 @@ export function serve(deps: Deps, config: Config) {
       if (route === '/corrections') { await changeCorrection(db, await who(req), config.founder, input, now()); return reply(req, res, 200, { ok: true }) }
       if (route === '/businesses') { const t = await opening.changeBusiness(db, await who(req), config.founder, domain, input, now()); if (t) changed(t); return reply(req, res, 200, { ok: true }) }
       if (route === '/tickets') { await changeTicket(db, await who(req), config.founder, domain, input, now()); config.kick?.(); asked(); return reply(req, res, 200, { ok: true }) }
+      if (route === '/laiby') { const w = await who(req, 'write'); if (!config.writer) throw new Problem('לייבי עוד לא מחוברת בשרת הזה', 503); return reply(req, res, 200, await write(db, config.writer, { tenant: w.tenant, by: w.id, now }, input)) }
       if (route === '/support') { const { tenant, id, email } = await who(req); await db.tenant(tenant, (q) => askSupport(q, { tenant, domain, by: { id, email } }, input, now())); asked(); return reply(req, res, 200, { ok: true }) }
       if (route === '/act') { const need = needs(input); if (!need) throw new Problem('פעולה לא מוכרת', 400); const { tenant, id, email, ...rights } = await who(req, need); if (!mayDo(rights, input.do)) throw new Problem(REFUSED, 403); const did = await db.tenant(tenant, (q) => perform(q, { tenant, domain, now: now(), base, secret: site.secret, by: { id, email } }, input)); changed(tenant); return reply(req, res, 200, { ok: true, ...did }) }
     } else if (req.method === 'GET') {
@@ -271,7 +273,7 @@ export function serve(deps: Deps, config: Config) {
         let ask = google ? nonce(req) : ''; if (google && !ask) { const c = randomBytes(32).toString('base64url'); marks.push(cookie(c, 86400, 'laiby_ask')); ask = sha('google ' + c) }
         if (marks.length) res.setHeader('set-cookie', marks)
         const o = w ? undefined : await opening.openingOf(db, crumb(req, 'laiby_open'), now())
-        return reply(req, res, 200, { stage: w?.stage ?? (o ? 'open' : 'out'), ...(w || o ? { email: (w ?? o)!.email } : { signup: await db.system(opening.signupOpen), domain }), ...(o ? { domain, invites: o.invites } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
+        return reply(req, res, 200, { stage: w?.stage ?? (o ? 'open' : 'out'), ...(w || o ? { email: (w ?? o)!.email } : { signup: await db.system(opening.signupOpen), domain, writes: !!config.writer }), ...(o ? { domain, invites: o.invites } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
       }
       if (route === '/auth/handle') {
         const ip = 'h ' + visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 }); if (k.n > 60) throw new Problem('יותר מדי ניסיונות. אפשר לנסות שוב בעוד דקה', 429)
@@ -280,7 +282,7 @@ export function serve(deps: Deps, config: Config) {
       if (route === '/businesses') return reply(req, res, 200, await opening.businesses(db, await who(req), config.founder, now()))
       if (route === '/account') return reply(req, res, 200, await account.account(site, await who(req), now()))
       if (route === '/team') return reply(req, res, 200, await team(site, await who(req)))
-      if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now())), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.pieces, ...s.trash].flatMap((x: Made & { hand?: Hand }) => [x.by, x.edited?.by, x.hand?.by]))
+      if (route === '/state') { const w = await who(req); const s = await db.tenant(w.tenant, (q) => state(q, w.tenant, domain, now(), !!config.writer)), names = await whose(w, [...s.subscribers, ...s.groups, ...s.files, ...s.campaigns, ...s.pieces, ...s.trash].flatMap((x: Made & { hand?: Hand }) => [x.by, x.edited?.by, x.hand?.by]))
         return reply(req, res, 200, { ...s, names, owner: w.email, business: w.tenant, me: { ...account.me(w), ...(config.founder && w.email === config.founder ? { founder: true, tickets: await waiting(db) } : {}) }, canConnect: !!config.carriers }) }
       if (route === '/activity') { const w = await who(req), ask = Object.fromEntries(new URL(req.url!, 'http://x').searchParams), log = await db.tenant(w.tenant, (q) => activity(q, w.role, ask)); return reply(req, res, 200, { ...log, names: await whose(w, log.items.map((x) => x.by)) }) }
       if (route === '/notices') { const w = await who(req), v = await db.tenant(w.tenant, (q) => notices(q, w, now())); return reply(req, res, 200, { ...v, names: await whose(w, v.items.map((x) => x.by)) }) }

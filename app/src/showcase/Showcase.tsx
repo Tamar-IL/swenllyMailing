@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import tokensCss from '../design/tokens.css?raw'
 import { AppShell, MenuButton } from '../shell/AppShell'
-import { Button, Calendar, Checkbox, Chip, closeDialog, confirmDialog, Dropzone, Field, Fold, FoldAll, Icon, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, Progress, Radio, SearchField, SearchTool, Select, Signature, SkeletonRows, StateMessage, Status, Switch, Tabs, toast, ToolButton, useFolds } from '../ui'
+import { Button, Calendar, Checkbox, Chip, closeDialog, confirmDialog, Dropzone, Field, Fold, FoldAll, Icon, IconButton, InlineEdit, LaibyNote, openDialog, openMenu, Progress, Radio, Range, SearchField, SearchTool, Select, Signature, SkeletonRows, StateMessage, Status, Switch, Tabs, toast, ToolButton, useFolds } from '../ui'
 import { BRAND, LINE, type IconName } from '../ui/icons'
 import { dayClosed } from '../data/calendar'
 import { installForcedStates } from './forced'
@@ -27,7 +27,7 @@ function Lists() {
 const OPTIONS = ['בני ברק', 'ירושלים', 'בית שמש', 'אלעד', 'אשדוד', 'מודיעין עילית', 'ביתר עילית', 'נתיבות', 'צפת'].map((l) => ({ value: l, label: l }))
 
 function Controls() {
-  const [on, setOn] = useState(true), [pick, setPick] = useState('ירושלים'), [radio, setRadio] = useState('a'), [tab, setTab] = useState('a'), [q, setQ] = useState('צילום'), [name, setName] = useState('סדנת צילום'), [mail, setMail] = useState('dana@example.com'), [day, setDay] = useState(new Date())
+  const [on, setOn] = useState(true), [pick, setPick] = useState('ירושלים'), [size, setSize] = useState(2), [radio, setRadio] = useState('a'), [tab, setTab] = useState('a'), [q, setQ] = useState('צילום'), [name, setName] = useState('סדנת צילום'), [mail, setMail] = useState('dana@example.com'), [day, setDay] = useState(new Date())
   return (
     <>
       <Part id="buttons" title="כפתורים" note="פעולה ראשית אחת בכל תצוגה. פעולה חלופית במסגרת, וכל השאר ללא רקע.">
@@ -57,6 +57,7 @@ function Controls() {
           <Spec label="תיבת סימון"><Checkbox checked={on} onChange={setOn}>מסומן</Checkbox><Checkbox checked={false} mixed onChange={setOn}>חלקי</Checkbox><Checkbox checked={!on} onChange={(v) => setOn(!v)}>לא מסומן</Checkbox><Checkbox checked disabled onChange={setOn}>מושבת</Checkbox></Spec>
           <Spec label="בחירה יחידה"><Radio name="r" checked={radio === 'a'} onChange={() => setRadio('a')}>כל המנויים</Radio><Radio name="r" checked={radio === 'b'} onChange={() => setRadio('b')}>קבוצה</Radio></Spec>
           <Spec label="מתג"><Switch label="שדה חובה" checked={on} onChange={setOn} /><Switch label="כבוי" checked={!on} onChange={(v) => setOn(!v)} /><Switch label="מושבת" checked disabled onChange={setOn} /></Spec>
+          <Spec label="בחירת גודל"><Range label="כמה מנויים?" value={size} max={4} text={String(size * 500)} onChange={setSize} /></Spec>
           <Spec label="מצבים"><Tabs cls="sTabs" label="מצב" value={tab} onChange={setTab} items={[{ value: 'a', label: 'תוכן' }, { value: 'b', label: 'עיצוב' }, { value: 'c', label: 'מרווחים' }]} /></Spec>
           <Spec label="תצוגות" wide><Tabs label="תצוגה" value={tab} onChange={setTab} items={[{ value: 'a', label: 'פעילים', count: 1248 }, { value: 'b', label: 'הוסרו', count: 19 }, { value: 'c', label: 'הוסרו', count: 0 }]} /></Spec>
           <Spec label="לוח שנה"><Calendar value={day} onChange={setDay} min={new Date()} blocked={dayClosed} /></Spec>

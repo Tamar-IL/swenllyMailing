@@ -4,6 +4,7 @@ import { isIPv6 } from 'node:net'
 import { MAILBOXES } from '../../app/src/data/domain.ts'
 import { addressError } from '../../app/src/data/email.ts'
 import { businessError, cleanBusiness, cleanHandle, dayRoom, handleError, PAUSED, unhealthy, type Business, type BusinessChange, type Businesses, type NewBusiness, type Offer, type Pause } from '../../app/src/data/opening.ts'
+import { isTier, PLANS } from '../../app/src/data/plans.ts'
 import { audit, enter, fresh, type Visit, type Who } from './account.ts'
 import { look } from './domains.ts'
 import { only } from './corrections.ts'
@@ -11,6 +12,7 @@ import type { Database, Q } from './db.ts'
 import type { Resolver } from './inbound.ts'
 import { enqueue, toOwner } from './mail.ts'
 import { createStudio } from './people.ts'
+import { trialEnd } from './plans.ts'
 import { sha } from './safe.ts'
 import { Problem } from './studio.ts'
 
@@ -81,7 +83,7 @@ export async function open(db: Database, site: { domain: string }, token: string
       if (!own && (n.n >= DAY_MAX || n.here >= FROM_ONE_PLACE || (!MAILBOXES.includes(house) && n.house >= FROM_ONE_DOMAIN))) throw new Problem('נפתחו היום הרבה עסקים. אפשר לנסות שוב מחר', 429)
       if (await used(q, handle)) throw new Problem(TAKEN)
       const tenant = await createStudio(q, { name, handle, owner: p.email })
-      await q('update tenants set self = $2, created_at = $3, opened_from = $4 where id = $1', [tenant, !own, now, sha(ip)])
+      await q('update tenants set self = $2, created_at = $3, opened_from = $4, plan = $5, trial_until = $6 where id = $1', [tenant, !own, now, sha(ip), own ? null : 'free', own ? null : trialEnd(now)])
       if (p.google_sub) await q('update users set google_sub = $2 where email = $1 and google_sub is null and not exists (select 1 from users where google_sub = $2)', [p.email, p.google_sub])
       const [u] = await q('select id from users where email = $1', [p.email])
       await audit(q, tenant, u.id, 'opened', { name, agreed: true }, now)
@@ -136,7 +138,7 @@ export async function businesses(db: Database, w: Who, founder: string | undefin
   only(w, founder)
   return db.system(async (q) => {
     const rows = await q(`select t.*, (select count(*)::int from subscribers s where s.tenant_id = t.id and s.status = 'active') as people, x.* from tenants t, lateral (${week}) x order by (t.paused_at is not null) desc, t.created_at desc limit 2000`, [new Date(now.getTime() - 7 * 24 * HOUR)])
-    return { open: await signupOpen(q), list: rows.map((t): Business => ({ id: t.id, name: t.name, handle: t.handle, owner: t.owner_email, at: t.created_at.toISOString(), self: t.self, trusted: t.trusted, people: t.people, sent: t.sent, bounced: t.bounced, complaints: t.complaints, ...(t.paused_at ? { paused: t.paused_why } : {}), ...(t.owner_email === founder ? { mine: true as const } : {}) })) }
+    return { open: await signupOpen(q), list: rows.map((t): Business => ({ id: t.id, name: t.name, handle: t.handle, owner: t.owner_email, at: t.created_at.toISOString(), self: t.self, trusted: t.trusted, ...(t.plan ? { plan: t.plan, tier: t.tier, ...(t.trial_until > now ? { trial: t.trial_until.toISOString() } : {}) } : {}), people: t.people, sent: t.sent, bounced: t.bounced, complaints: t.complaints, ...(t.paused_at ? { paused: t.paused_why } : {}), ...(t.owner_email === founder ? { mine: true as const } : {}) })) }
   })
 }
 /** Returns the business that changed. */
@@ -147,7 +149,11 @@ export async function changeBusiness(db: Database, w: Who, founder: string | und
     const [t] = await q('select id, name, handle, owner_email, paused_at from tenants where id = $1 for update', [String((c as { id?: unknown })?.id ?? '')]); if (!t) throw new Problem('העסק לא נמצא', 404)
     if (c.do === 'pause') { if (!t.paused_at) await stop(q, domain, t as any, 'founder', now) }
     else if (c.do === 'resume') { if (t.paused_at) { await q('update tenants set paused_at = null, paused_why = null, cleared_at = $2 where id = $1', [t.id, now]); await audit(q, t.id, 'operator', 'resumed', {}, now) } }
-    else if (c.do === 'trust') await q('update tenants set trusted = $2 where id = $1', [t.id, c.on === true])
+    else if (c.do === 'plan') {
+      // Until paying is connected, whoever runs Laiby sets it after the money came in.
+      const plan = c.plan ?? null; if (plan !== null && !(Object.hasOwn(PLANS, String(plan)) && (plan === 'free' || isTier(c.tier)))) throw new Problem('המסלול לא תקין', 400)
+      await q('update tenants set plan = $2, tier = $3, trial_until = null where id = $1', [t.id, plan, plan && plan !== 'free' ? c.tier : 0]); await audit(q, t.id, 'operator', 'package', { plan, tier: c.tier }, now)
+    } else if (c.do === 'trust') await q('update tenants set trusted = $2 where id = $1', [t.id, c.on === true])
     else if (c.do === 'remove') {
       // Only one that never had anything in it: somebody took a name and left.
       if (!(await q("select 1 from tenants t where id = $1 and self and owner_email <> $2 and not exists (select 1 from subscribers s where s.tenant_id = t.id) and not exists (select 1 from campaigns c where c.tenant_id = t.id)", [t.id, founder ?? ''])).length) throw new Problem('אפשר למחוק רק עסק שנפתח לבד ואין בו כלום')

@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { useRoute } from './shell/router'
+import { useEffect, useRef } from 'react'
+import { replaceRoute, useRoute } from './shell/router'
 import { connected } from './data/api'
 import { can, db, onArrival, useData } from './data/db'
 import { SignIn } from './screens/SignIn'
@@ -22,6 +22,8 @@ import { Groups } from './screens/Groups'
 import { Home } from './screens/Home'
 import { Legal } from './screens/Legal'
 import { Import } from './screens/Import'
+import { Plan } from './screens/Plan'
+import { Welcome } from './screens/Welcome'
 import { Showcase } from './showcase/Showcase'
 import { Team } from './screens/Team'
 import { Tickets } from './screens/Tickets'
@@ -29,7 +31,7 @@ import { Templates } from './screens/Templates'
 import { Write } from './screens/Write'
 import { Subscribers } from './screens/Subscribers'
 
-const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, tickets: Tickets, businesses: Businesses, subscribers: Subscribers, import: Import, showcase: Showcase }
+const SCREENS: Record<string, () => React.JSX.Element> = { home: Home, templates: Templates, write: Write, campaigns: Campaigns, groups: Groups, files: Files, domain: Domain, team: Team, account: Account, activity: Activity, trash: Trash, corrections: Corrections, tickets: Tickets, businesses: Businesses, subscribers: Subscribers, import: Import, plan: Plan, showcase: Showcase }
 
 export function App() {
   const { path } = useRoute(), { status } = useData()
@@ -38,6 +40,9 @@ export function App() {
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [])
+  // After coming in, the address of the door is no longer a place.
+  const inside = useRef(false); if (status === 'ready') inside.current = true
+  useEffect(() => { if (path === 'enter' && status === 'ready') replaceRoute(connected ? '' : 'home') }, [path, status])
   // Someone joined: say so once, unless another message or a dialog is in the way.
   useEffect(() => onArrival((ids) => {
     if (toastOpen() || dialogOpen()) return
@@ -45,6 +50,8 @@ export function App() {
     toast(ids.length > 1 ? `${ids.length} מנויים חדשים` : `מנוי חדש: ${s?.name || s?.email}`, { label: 'הצגה', run: () => navigate(ids.length > 1 ? 'subscribers' : 'subscribers/' + ids[0]) })
   }), [])
   if (path === 'privacy' || path === 'accessibility') return <><Legal page={path} /><OverlayHost /></>
+  // A visitor sees the homepage. Someone whose session ended in the middle of work goes back in, not out.
+  if (path === 'welcome' || path === 'pricing' || (connected && !path && status === 'signedOut' && !inside.current)) return <><Welcome key="w" at={path} /><OverlayHost /></>
   if (connected && (status === 'idle' || status === 'signedOut')) return <SignIn />
   const Screen = SCREENS[path] ?? Workspace
   // A direct link to a screen this person has no part in says so, in place of a page where nothing works.

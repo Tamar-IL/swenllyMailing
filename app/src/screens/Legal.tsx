@@ -2,6 +2,7 @@
 import { useEffect } from 'react'
 import { ready, STATEMENTS, UPDATED } from '../data/legal'
 import { fullDate, hebrewDate } from '../data/calendar'
+import { isOut } from '../data/db'
 import { Button, Logo } from '../ui'
 import { navigate } from '../shell/router'
 
@@ -11,7 +12,7 @@ export function Legal({ page }: { page: keyof typeof STATEMENTS }) {
   return (
     <main className="legal" data-scroll="">
       <article>
-        <header><Logo /><Button icon="back" cls="line" onClick={() => navigate('home')}>חזרה ל־Laiby</Button></header>
+        <header><Logo /><Button icon="back" cls="line" onClick={() => navigate(isOut() ? '' : 'home')}>חזרה ל־Laiby</Button></header>
         <h1>{s.title}</h1><p className="lead">{s.lead}</p>
         {!ready() && <p className="draftNote" role="note">טיוטה. חסרים פרטי העסק, והנוסח ממתין לבדיקה של עורך דין.</p>}
         {s.parts.map((p) => <section key={p.title}><h2>{p.title}</h2>{p.text?.map((t) => <p key={t}>{t}</p>)}{p.list && <ul>{p.list.map((t) => <li key={t}>{t}</li>)}</ul>}</section>)}

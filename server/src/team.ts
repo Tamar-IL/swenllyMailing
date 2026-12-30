@@ -1,4 +1,5 @@
 /** The team of a business: who belongs, what each may do, and who is invited. Only full managers get here. */
+import { needSeats } from './plans.ts'
 import { businessError } from '../../app/src/data/opening.ts'
 import { YOUNG } from './opening.ts'
 import { randomUUID } from 'node:crypto'
@@ -27,7 +28,7 @@ export async function team(site: Site, w: Who): Promise<Team> {
 export async function tellOthers(q: Q, site: Site, w: Who, subject: string, now: Date) {
   for (const a of await q("select u.email from members m join users u on u.id = m.user_id where m.tenant_id = $1 and m.role = 'admin' and u.id <> $2", [w.tenant, w.id])) await enqueue(q, w.tenant, 'notice', toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, a.email, subject, `${subject}.\n\nהשינוי נעשה על ידי ${w.name || w.email}.\n\nלצוות: ${site.base}/#/team`), now)
 }
-const invitation = (site: Site, w: Who, studio: string, to: string, r: Rights) => toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, to, `הזמנה לצוות של ${studio} ב־Laiby`, `קיבלת הזמנה מ־${w.name && !businessError(w.name) ? w.name : w.email} להצטרף לצוות של ${studio} ב־Laiby, בתפקיד ״${ROLES[r.role].label}״.\n\nנכנסים בכתובת הזאת, עם המייל ${to}:\n${site.base}\n\nמי שכבר נמצאים בעסק אחר יאשרו את ההזמנה במסך ״החשבון שלי״.\n\nההזמנה תקפה לשבועיים. אם לא ציפית לה, אפשר להתעלם.`, { name: w.name || w.email, email: w.email })
+const invitation = (site: Site, w: Who, studio: string, to: string, r: Rights) => toOwner({ name: 'Laiby', email: `laiby@${site.domain}` }, to, `הזמנה לצוות של ${studio} ב־Laiby`, `קיבלת הזמנה מ־${w.name && !businessError(w.name) ? w.name : w.email} להצטרף לצוות של ${studio} ב־Laiby, בתפקיד ״${ROLES[r.role].label}״.\n\nנכנסים בכתובת הזאת, עם המייל ${to}:\n${site.base}/#/enter\n\nמי שכבר נמצאים בעסק אחר יאשרו את ההזמנה במסך ״החשבון שלי״.\n\nההזמנה תקפה לשבועיים. אם לא ציפית לה, אפשר להתעלם.`, { name: w.name || w.email, email: w.email })
 
 /** Returns the people whose open pages must close or load again. */
 export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): Promise<string[]> {
@@ -53,6 +54,7 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         for (const e of emails) { const bad = addressError(e); if (bad) throw new Problem(`${e}: ${bad}`) }
         const [here] = await q('select u.email from members m join users u on u.id = m.user_id where m.tenant_id = $1 and u.email = any($2) limit 1', [w.tenant, emails])
         if (here) throw new Problem(`${here.email} כבר בצוות`)
+        await needSeats(q, w.tenant, now, emails.length - (await q('select count(*)::int as n from invitations where tenant_id = $1 and email = any($2) and expires_at > $3', [w.tenant, emails, now]))[0].n)
         for (const e of emails) {
           await q('insert into invitations (tenant_id, id, email, role, can, created_at, created_by, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (tenant_id, email) do update set role = excluded.role, can = excluded.can, created_at = excluded.created_at, created_by = excluded.created_by, expires_at = excluded.expires_at', [w.tenant, randomUUID(), e, r.role, r.can ?? null, now, w.id, new Date(now.getTime() + DAYS * DAY)])
           await enqueue(q, w.tenant, 'invite', invitation(site, w, t.name, e, r), now); await audit(q, w.tenant, w.id, 'member.invited', { email: e, role: r.role, can: abilities(r) }, now)
@@ -61,10 +63,11 @@ export async function changeTeam(site: Site, w: Who, c: TeamChange, now: Date): 
         return []
       }
       case 'cancel': case 'resend': {
-        const [i] = await q('select id, email, role, can from invitations where tenant_id = $1 and id = $2', [w.tenant, String(c.id ?? '').slice(0, 80)])
+        const [i] = await q('select id, email, role, can, expires_at from invitations where tenant_id = $1 and id = $2', [w.tenant, String(c.id ?? '').slice(0, 80)])
         if (!i) throw new Problem('ההזמנה כבר לא מחכה', 404)
         if (c.do === 'cancel') { await q('delete from invitations where tenant_id = $1 and id = $2', [w.tenant, i.id]); await audit(q, w.tenant, w.id, 'member.uninvited', { email: i.email }, now); return [] }
         if (n.n >= most) throw new Problem('נשלחו הרבה הזמנות. אפשר לנסות שוב מאוחר יותר', 429)
+        if (i.expires_at <= now) await needSeats(q, w.tenant, now, 1)
         await q('update invitations set created_at = $3, expires_at = $4 where tenant_id = $1 and id = $2', [w.tenant, i.id, now, new Date(now.getTime() + DAYS * DAY)])
         await enqueue(q, w.tenant, 'invite', invitation(site, w, t.name, i.email, rights(i.role, i.can)), now); await audit(q, w.tenant, w.id, 'member.invited', { email: i.email, again: true }, now); return []
       }

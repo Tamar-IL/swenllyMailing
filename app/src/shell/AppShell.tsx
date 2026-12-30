@@ -134,6 +134,7 @@ async function myMenu(el: HTMLElement) {
     ...(mine?.invited ?? []).map((i) => ({ icon: 'envelope' as const, label: `הזמנה מ${i.name}`, run: () => go('account') })),
     ...(me()?.role === 'admin' ? [{ icon: 'team' as const, label: 'צוות והרשאות', run: () => go('team') }] : []),
     ...(mayRead(me()?.role) ? [{ icon: 'clock' as const, label: 'יומן פעילות', run: () => go('activity') }] : []),
+    ...(me()?.role === 'admin' ? [{ icon: 'reports' as const, label: 'מסלול', run: () => go('plan') }] : []),
     { icon: 'trash', label: 'סל מחזור', run: () => go('trash') },
     ...(me()?.role === 'admin' ? [{ icon: 'import' as const, label: 'ייצוא כל הנתונים', run: openExport }] : []),
     ...(me()?.founder ? [{ icon: 'pick' as const, label: 'תיקונים', run: () => go('corrections') }] : []),

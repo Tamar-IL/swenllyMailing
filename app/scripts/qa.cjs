@@ -9,7 +9,7 @@ const ok = (v, why) => { if (!v) throw new Error(why) }
 const DESK = { w: 1440, h: 900 }, PHONE = { w: 390, h: 844, touch: true }
 
 /* Every screen and state: no page errors, no sideways scroll, every control named, no native select */
-const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'privacy', 'accessibility', 'businesses', 'businesses/b1', 'businesses/b2', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
+const STATES = ['', 'home', 'templates', 'write/0', 'subscribers', 'campaigns', 'groups', 'groups/all', 'groups/g2', 'files', 'files/f1', 'domain', 'import', 'team', 'team/u3', 'account', 'activity', 'trash', 'corrections', 'tickets', 'tickets/t1', 'tickets/t2', 'privacy', 'accessibility', 'welcome', 'pricing', 'plan', 'businesses', 'businesses/b1', 'businesses/b2', 'activity?as=staff', 'trash?as=viewer', 'home?as=viewer', 'subscribers/s1?as=viewer', 'groups/g2?as=viewer', 'campaigns?as=staff', 'showcase', ...['home', 'templates', 'subscribers', 'campaigns', 'groups', 'files', 'domain', 'import'].flatMap((s) => ['loading', 'empty', 'error'].map((x) => `${s}?state=${x}`))]
 for (const [w, h] of [[1440, 900], [1180, 800], [820, 1180], [390, 844], [340, 640]]) for (const s of STATES) test(`sound ${w} /${s}`, { w, h, touch: w < 900, hash: s }, async (p) => {
   const r = await p.evaluate(() => ({
     wide: document.documentElement.scrollWidth - innerWidth,
@@ -40,6 +40,20 @@ test('groups: new, own address, taken address, delete and undo', { ...DESK, hash
   await p.getByLabel('מחיקת הקבוצה').click(); await soon(async () => await p.locator('.joins .tr:not(.head)').count() === 5, 'deleted'); await p.locator('.toast button').click(); ok(await p.locator('.joins .tr:not(.head)').count() === 6, 'restored')
 })
 test('groups: an unverified sender waits for one click', { ...DESK, hash: 'groups' }, async (p) => { await p.getByRole('button', { name: 'לבדיקה' }).click(); await p.locator('.heldList .line').click(); ok((await DB(p)).held.length === 0, 'handled'); ok(await p.getByText('אין פניות שמחכות').isVisible(), 'said so'); await p.keyboard.press('Escape'); ok((await p.locator('.joins .tr:not(.head)').first().textContent()).includes('1,249'), 'joined') })
+
+/* The homepage and the packages */
+test('homepage: the price follows the size and the term, and a large list is asked about', { ...DESK, hash: 'pricing' }, async (p) => {
+  const lead = p.locator('.plan.lead'); ok((await lead.locator('.cost').textContent()).includes('₪44.10'), 'yearly ' + await lead.locator('.cost').textContent()); await p.getByRole('button', { name: 'חודשי' }).click(); ok((await lead.locator('.cost').textContent()).includes('₪49'), 'monthly')
+  const size = p.getByRole('slider'); await size.focus(); await p.keyboard.press('ArrowUp'); ok((await lead.locator('.cost').textContent()).includes('₪79'), 'next size'); ok((await size.getAttribute('aria-valuetext')) === 'עד 1,000', 'said in words'); await p.keyboard.press('End'); ok(await p.getByRole('button', { name: 'כתבו לנו' }).count() === 2, 'a large list'); ok(await p.locator('.plan', { hasText: '₪0' }).count() === 1, 'free stays')
+  await p.getByRole('button', { name: 'איך משלמים?' }).click(); ok(await p.getByText('עוד לא מחובר').isVisible(), 'honest about paying'); ok(await p.locator('.site .dark:visible').count() <= 1, 'one dark button')
+})
+test('plan: what is used, and a request that is honest in the demo', { ...DESK, hash: 'home' }, async (p) => {
+  await p.locator('.meButton').click(); await p.getByRole('menuitem', { name: 'מסלול' }).click(); await p.locator('.usage').waitFor(); ok((await p.locator('.usage').textContent()).includes('1,248'), 'people'); ok(await p.getByRole('button', { name: 'המסלול הנוכחי' }).isDisabled(), 'the current one'); await p.locator('.plan').first().getByRole('button').click()
+  ok((await p.locator('dialog').textContent()).includes('כולל מע״מ'), 'the price is said'); await p.locator('dialog .dark').click(); ok((await p.locator('.toast').textContent()).includes('הדגמה'), 'nothing pretends')
+})
+test('businesses: the founder sets a package', { ...DESK, hash: 'businesses/b2' }, async (p) => {
+  await p.locator('.detail .select').click(); await p.keyboard.type('מקצועי, עד 2,500'); await p.keyboard.press('Enter'); await p.locator('dialog .dark').click(); await soon(async () => (await p.locator('.detail .select').textContent()).includes('מקצועי, עד 2,500'), 'changed')
+})
 
 /* Subscribers */
 test('search, filter, clear', { ...DESK, hash: 'subscribers' }, async (p) => {
@@ -98,7 +112,7 @@ test('send now to completion', { ...DESK, hash: 'campaigns', time: '2026-12-23T1
   for (let i = 0; i < 14; i++) await p.clock.runFor(700); ok((await p.locator('.detail .status').first().textContent()) === 'נשלח', 'sent'); ok(await p.locator('.report .figures dd').count() === 4, 'results')
 })
 test('the next send leads the list, with the mail itself', { ...DESK, hash: 'campaigns' }, async (p) => {
-  const next = p.locator('.nextUp'); ok((await next.innerText()).includes('תזכורת לנרשמים'), 'earliest'); ok(await next.locator('.poster').count() === 1, 'the real mail'); await next.getByRole('button').click(); await soon(() => p.locator('.detail').isVisible(), 'opens')
+  const next = p.locator('.nextUp'); ok((await next.innerText()).includes('תזכורת לנרשמים'), 'earliest'); await soon(async () => await next.locator('.poster').count() === 1, 'the real mail'); await next.getByRole('button').click(); await soon(() => p.locator('.detail').isVisible(), 'opens')
   await search(p, 'ניוזלטר'); ok(await next.count() === 0, 'steps aside for a search')
 })
 test('results are compared with earlier mails, and each bar opens its mail', { ...DESK, hash: 'campaigns' }, async (p) => {

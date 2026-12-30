@@ -18,6 +18,8 @@ create table if not exists sessions (hash text primary key, tenant_id text not n
 alter table tenants drop constraint if exists tenants_owner_email_key;
 -- self: opened from the sign-in screen, so it starts with a daily limit; trusted lifts it. paused_at: no mail to many leaves. cleared_at: what happened before does not count again.
 alter table tenants add column if not exists self boolean not null default false, add column if not exists trusted boolean not null default false, add column if not exists paused_at timestamptz, add column if not exists paused_why text, add column if not exists cleared_at timestamptz, add column if not exists opened_from text;
+-- The package. Without one (null) nothing is limited: whoever runs Laiby, and businesses it opened itself. The rules: app/src/data/plans.ts
+alter table tenants add column if not exists plan text check (plan in ('free', 'business', 'pro')), add column if not exists tier int not null default 0, add column if not exists trial_until timestamptz;
 -- What whoever runs Laiby turned on for everyone.
 create table if not exists switches (name text primary key, is_on boolean not null);
 -- A person who proved an address and has no business yet. Lives one hour.

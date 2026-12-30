@@ -118,6 +118,11 @@ export function SkeletonRows({ rows = 9 }: { rows?: number }) {
 export function LaibyNote({ children, action, onAction, onDismiss }: { children: ReactNode; action?: string; onAction?: () => void; onDismiss?: () => void }) {
   return <div className="note" role="note"><Signature /><span className="grow">{children}</span>{action && <Button cls="link" onClick={onAction}>{action}</Button>}{onDismiss && <IconButton icon="x" label="הסתרה" onClick={onDismiss} />}</div>
 }
+/** A size chosen from a few steps. The steps are words, so a screen reader hears what the eye sees. */
+export function Range({ label, value, max, text, onChange }: { label: string; value: number; max: number; text: string; onChange: (n: number) => void }) {
+  return <label className="range"><span className="row"><span className="grow">{label}</span><output>{text}</output></span><input type="range" min={0} max={max} step={1} value={value} aria-label={label} aria-valuetext={text} style={{ '--at': max ? value / max : 0 } as never} onChange={(e) => onChange(Number(e.target.value))} /></label>
+}
+
 export function Progress({ value, max, label }: { value: number; max: number; label: string }) {
   return <div className="progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value}><i style={{ width: (max ? value / max * 100 : 0) + '%' }} /></div>
 }

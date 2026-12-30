@@ -3,19 +3,20 @@ import { useEffect, useState } from 'react'
 import { api, connected } from '../data/api'
 import { away, me, signOut } from '../data/db'
 import { PAUSED, type Business, type BusinessChange, type Businesses as All } from '../data/opening'
+import { PLANS, TIERS, type PlanId } from '../data/plans'
 import * as ops from '../data/ops'
 import { navigate, useRoute } from '../shell/router'
-import { Button, confirmDialog, Count, SkeletonRows, StateMessage, Status, Switch, toast } from '../ui'
+import { Button, confirmDialog, Count, Select, SkeletonRows, StateMessage, Status, Switch, toast } from '../ui'
 import { ListFrame, LoadError, PanelHead, rowKeys } from './frame'
 
 const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString()
 /** MOCK. Made-up businesses for the demo; what is changed lives until the page closes. */
 let demo: All = { open: false, list: [
-  { id: 'b1', name: 'חוגי דינה', handle: 'dina', owner: 'dina@example.com', at: day(2), self: true, trusted: false, people: 180, sent: 164, bounced: 31, complaints: 0, paused: 'bounce' },
-  { id: 'b2', name: 'גן הדובדבן', handle: 'gan', owner: 'rivka@example.com', at: day(6), self: true, trusted: false, people: 412, sent: 380, bounced: 4, complaints: 0 },
+  { id: 'b1', name: 'חוגי דינה', handle: 'dina', owner: 'dina@example.com', at: day(2), self: true, trusted: false, plan: 'free', tier: 0, trial: day(-12), people: 180, sent: 164, bounced: 31, complaints: 0, paused: 'bounce' },
+  { id: 'b2', name: 'גן הדובדבן', handle: 'gan', owner: 'rivka@example.com', at: day(6), self: true, trusted: false, plan: 'business', tier: 500, people: 412, sent: 380, bounced: 4, complaints: 0 },
   { id: 'b3', name: 'סטודיו אגוז', handle: 'egoz', owner: 'tamar@example.com', at: day(90), self: false, trusted: false, people: 1248, sent: 1240, bounced: 9, complaints: 1, mine: true },
 ] }
-const changed = (a: All, c: BusinessChange): All => (c.do === 'signup' ? { ...a, open: c.on } : c.do === 'remove' ? { ...a, list: a.list.filter((b) => b.id !== c.id) } : { ...a, list: a.list.map((b) => (b.id !== c.id ? b : c.do === 'trust' ? { ...b, trusted: c.on } : { ...b, paused: c.do === 'pause' ? 'founder' : undefined })) })
+const changed = (a: All, c: BusinessChange): All => (c.do === 'signup' ? { ...a, open: c.on } : c.do === 'remove' ? { ...a, list: a.list.filter((b) => b.id !== c.id) } : { ...a, list: a.list.map((b) => (b.id !== c.id ? b : c.do === 'trust' ? { ...b, trusted: c.on } : c.do === 'plan' ? { ...b, plan: c.plan, tier: c.tier, trial: undefined } : { ...b, paused: c.do === 'pause' ? 'founder' : undefined })) })
 
 export function Businesses() {
   const { id } = useRoute(), mine = me()?.founder, [all, setAll] = useState<All | 'error' | undefined>(connected ? undefined : demo)
@@ -46,6 +47,7 @@ export function Businesses() {
   )
 }
 
+const PACKAGES = [{ value: '', label: 'בלי הגבלה' }, { value: 'free-0', label: 'חינם' }, ...(['business', 'pro'] as const).flatMap((p) => TIERS.map((t) => ({ value: `${p}-${t}`, label: `${PLANS[p].name}, עד ${ops.num(t)}` })))]
 const share = (n: number, of: number) => (of ? `${ops.num(n)} (${(n / of * 100).toFixed(1)}%)` : '0')
 function Detail({ b, change }: { b: Business; change: (c: BusinessChange, said: string) => Promise<void> }) {
   return (
@@ -55,6 +57,7 @@ function Detail({ b, change }: { b: Business; change: (c: BusinessChange, said: 
         <div className="who"><h2 className="big"><bdi>{b.name}</bdi></h2><p className="quiet"><bdi dir="ltr">{b.owner}</bdi></p></div>
         {b.paused && <p className="blockedNow"><span>השליחה נעצרה: {PAUSED[b.paused]}.</span></p>}
         <dl className="facts"><dt>הכתובת</dt><dd><bdi dir="ltr">{b.handle}</bdi></dd><dt>נפתח</dt><dd>{ops.when(b.at)}</dd><dt>מנויים</dt><dd>{ops.num(b.people)}</dd><dt>נשלחו השבוע</dt><dd>{ops.num(b.sent)}</dd><dt>חזרו</dt><dd>{share(b.bounced, b.sent)}</dd><dt>סומנו כזבל</dt><dd>{share(b.complaints, b.sent)}</dd></dl>
+        <div className="signupRow"><span>מסלול</span><Select label="מסלול" search="חיפוש מסלול" value={b.plan ? `${b.plan}-${b.tier ?? 0}` : ''} options={PACKAGES} onChange={(v) => { const [p, t] = v.split('-'), name = PACKAGES.find((o) => o.value === v)!.label; confirmDialog({ title: `להעביר את ״${b.name}״ למסלול ״${name}״?`, text: 'השינוי חל מיד. תשלום עוד לא מחובר, ולכן בודקים קודם שהכסף התקבל.', action: 'שינוי המסלול', tone: 'dark', run: () => void change({ do: 'plan', id: b.id, ...(p ? { plan: p as PlanId, tier: Number(t) } : {}) }, 'המסלול השתנה') }) }} /><small>{b.trial ? `בתקופת ניסיון עד ${ops.when(b.trial)}` : 'המסלול קובע כמה מנויים, מיילים ואנשי צוות'}</small></div>
         {b.self && <div className="signupRow"><Switch label="עסק מוכר" checked={b.trusted} onChange={(on) => void change({ do: 'trust', id: b.id, on }, on ? 'ההגבלות הוסרו' : 'ההגבלות חזרו')} /><small>בלי ההגבלות של עסק חדש: מכסה יומית, גודל הרשימה ומקום לקבצים</small></div>}
       </div>
       <div className="bar">{b.self && !b.people && !b.sent && <Button cls="danger" onClick={() => confirmDialog({ title: `למחוק את ״${b.name}״?`, text: 'העסק הזה נפתח ואין בו כלום. הכתובת שלו תתפנה. אי אפשר לשחזר.', action: 'מחיקת העסק', run: () => void change({ do: 'remove', id: b.id }, 'העסק נמחק').then(() => navigate('businesses')) })}>מחיקה</Button>}{b.paused ? <Button cls="dark" onClick={() => void change({ do: 'resume', id: b.id }, 'השליחה חודשה')}>חידוש השליחה</Button>

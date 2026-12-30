@@ -8,6 +8,7 @@ import type { Action, CampaignAction } from '../../app/src/data/actions.ts'
 import type { Campaign, Results } from '../../app/src/data/types.ts'
 import type { Block, BlockType } from '../../app/src/workspace/block.ts'
 import { isPaused, room } from './opening.ts'
+import { needRoom } from './plans.ts'
 import type { Database, Q, Row } from './db.ts'
 import { attach, Busy, doubt, enqueue, Refused, toOwner, Unready, Unsure, type Provider } from './mail.ts'
 import { letterOf } from './render.ts'
@@ -92,6 +93,7 @@ async function begin(q: Q, d: Day, id: string): Promise<boolean> {
   await q("update campaigns set status = 'sending', at = $2, missed = null, audience_name = $3, results = $4 where id = $1", [id, d.now, g?.name ?? null, JSON.stringify(results)])
   return true
 }
+const countOf = async (q: Q, audience: string): Promise<number> => (await q(`select count(*)::int as n ${PEOPLE}`, [audience]))[0].n
 const need = (rows: Row[]) => { if (!rows.length) throw new Problem(GONE, 409) }
 
 /** The owner's own steps. Returns what the log should remember. */
@@ -102,6 +104,8 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
       const at = new Date(line(a.at, 40)), closed = Number.isNaN(at.getTime()) || at.getTime() > d.now.getTime() + 400 * 864e5 ? 'המועד לא תקין' : slotError(at, d.now)
       if (closed) throw new Problem(closed)
       const audience = await audienceOf(q, a.audience)
+      // By the package as it will be on that day: a trial may end before, and a new month counts anew.
+      await needRoom(q, d.tenant, at, await countOf(q, audience))
       if (a.do === 'move') { const r = await q("update campaigns set at = $2, audience = $3, updated_at = $4 where id = $1 and status = 'scheduled' returning title", [key(a.id), at, audience, d.now]); need(r); return { id: a.id, title: r[0].title, audience, at: iso(at) } }
       await store(q, d, a, audience, 'scheduled', at)
       return { id: a.id, title: a.title, audience, at: iso(at) }
@@ -110,6 +114,7 @@ export async function plan(q: Q, d: Day, a: CampaignAction): Promise<object> {
       const closed = slotError(d.now, d.now)
       if (closed) throw new Problem(closed)
       const audience = await audienceOf(q, a.audience)
+      await needRoom(q, d.tenant, d.now, await countOf(q, audience))
       await store(q, d, a, audience, 'draft', null)
       if (!(await begin(q, d, a.id))) throw new Problem(GONE, 409)
       return { id: a.id, title: a.title, audience }
@@ -160,13 +165,14 @@ export async function startDue(db: Database, domain: string, now: Date): Promise
   const due = await db.system((q) => q("select tenant_id, id from campaigns where status = 'scheduled' and at <= $1 order by at limit 200", [now])), touched = new Set<string>()
   for (const c of due) try {
     await db.tenant(c.tenant_id, async (q) => {
-      const [x] = await q("select title, at from campaigns where id = $1 and status = 'scheduled' and at <= $2 for update skip locked", [c.id, now])
+      const [x] = await q("select title, at, audience from campaigns where id = $1 and status = 'scheduled' and at <= $2 for update skip locked", [c.id, now])
       if (!x) return
       touched.add(c.tenant_id)
-      if (now.getTime() - x.at.getTime() <= GRACE && await begin(q, { tenant: c.tenant_id, domain, now }, c.id)) return void await log(q, c.tenant_id, 'started', { id: c.id }, now)
+      const why = await needRoom(q, c.tenant_id, now, await countOf(q, x.audience)).then(() => '', (e) => { if (e instanceof Problem) return `${e.message}.`; throw e })
+      if (!why && now.getTime() - x.at.getTime() <= GRACE && await begin(q, { tenant: c.tenant_id, domain, now }, c.id)) return void await log(q, c.tenant_id, 'started', { id: c.id }, now)
       await q("update campaigns set status = 'draft', missed = at, at = null where id = $1", [c.id])
       const s = await studio(q, c.tenant_id, domain)
-      await enqueue(q, c.tenant_id, 'missed', toOwner({ name: 'Laiby', email: `${s.handle}@${domain}` }, s.owner, `הדיוור ״${x.title}״ לא נשלח`, `הדיוור ״${x.title}״ לא נשלח במועד שנקבע, וחזר לטיוטות. אפשר לפתוח את Laiby ולבחור מועד חדש.`), resumesAt(now) ?? now)
+      await enqueue(q, c.tenant_id, 'missed', toOwner({ name: 'Laiby', email: `${s.handle}@${domain}` }, s.owner, `הדיוור ״${x.title}״ לא נשלח`, `הדיוור ״${x.title}״ לא נשלח במועד שנקבע, וחזר לטיוטות. ${why ? why + ' ' : ''}אפשר לפתוח את Laiby ולבחור מועד חדש.`), resumesAt(now) ?? now)
       await log(q, c.tenant_id, 'missed', { id: c.id }, now)
     })
   } catch (e) { console.error(`campaign ${c.id} did not start:`, (e as Error).message) }

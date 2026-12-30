@@ -1,13 +1,14 @@
 /** Opening a business: its name, its address, and what a new one may send. Pure, and shared with the server. */
 import { cleanSlug, slugError } from './join.ts'
+import type { PlanId } from './plans.ts'
 
 export type Offer = { handle: string; free: boolean; error?: string }
 export type NewBusiness = { name: string; handle: string; /** They promised to write only to people who asked. */ agreed: boolean }
 /** What `whoever runs Laiby` sees about each business. */
-export type Business = { id: string; name: string; handle: string; owner: string; at: string; /** Opened by itself, so it starts with a daily limit. */ self: boolean; trusted: boolean; people: number; /** In the last seven days. */ sent: number; bounced: number; complaints: number; paused?: Pause; mine?: true }
+export type Business = { id: string; name: string; handle: string; owner: string; at: string; /** Opened by itself, so it starts with a daily limit. */ self: boolean; trusted: boolean; /** Without one, nothing is limited. */ plan?: PlanId; tier?: number; trial?: string; people: number; /** In the last seven days. */ sent: number; bounced: number; complaints: number; paused?: Pause; mine?: true }
 export type Pause = 'bounce' | 'spam' | 'founder'
 export type Businesses = { open: boolean; list: Business[] }
-export type BusinessChange = { do: 'signup'; on: boolean } | { do: 'pause' | 'resume' | 'remove'; id: string } | { do: 'trust'; id: string; on: boolean }
+export type BusinessChange = { do: 'signup'; on: boolean } | { do: 'pause' | 'resume' | 'remove'; id: string } | { do: 'trust'; id: string; on: boolean } | { do: 'plan'; id: string; plan?: PlanId; tier?: number }
 
 /** Names that belong to Laiby, or that would make a stranger look like someone in charge. */
 const RESERVED = ['admin', 'administrator', 'postmaster', 'abuse', 'support', 'info', 'security', 'hostmaster', 'webmaster', 'login', 'billing', 'root', 'mail', 'www', 'noreply', 'no-reply', 'help', 'service', 'system', 'bounce', 'contact', 'office', 'news', 'team', 'account', 'accounts', 'payments', 'dmarc', 'mailer-daemon', 'privacy', 'legal', 'sales', 'gov', 'police', 'bank', 'leumi', 'bankleumi', 'hapoalim', 'poalim', 'bankhapoalim', 'discount', 'mizrahi', 'mizrahi-tefahot', 'paypal', 'google', 'gmail', 'amazon', 'cloudflare', 'btl', 'isracard', 'max', 'cal']

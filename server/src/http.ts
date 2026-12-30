@@ -271,7 +271,7 @@ export function serve(deps: Deps, config: Config) {
         let ask = google ? nonce(req) : ''; if (google && !ask) { const c = randomBytes(32).toString('base64url'); marks.push(cookie(c, 86400, 'laiby_ask')); ask = sha('google ' + c) }
         if (marks.length) res.setHeader('set-cookie', marks)
         const o = w ? undefined : await opening.openingOf(db, crumb(req, 'laiby_open'), now())
-        return reply(req, res, 200, { stage: w?.stage ?? (o ? 'open' : 'out'), ...(w || o ? { email: (w ?? o)!.email } : { signup: await db.system(opening.signupOpen) }), ...(o ? { domain, invites: o.invites } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
+        return reply(req, res, 200, { stage: w?.stage ?? (o ? 'open' : 'out'), ...(w || o ? { email: (w ?? o)!.email } : { signup: await db.system(opening.signupOpen), domain }), ...(o ? { domain, invites: o.invites } : {}), ...(google ? { google, nonce: ask } : {}), ...(w?.stage === 'second' ? { ways: await account.ways(db, w.id) } : {}) })
       }
       if (route === '/auth/handle') {
         const ip = 'h ' + visitor(req), k = knocks.get(ip) ?? { n: 0, at: 0 }; knocks.set(ip, { ...k, n: k.n + 1 }); if (k.n > 60) throw new Problem('יותר מדי ניסיונות. אפשר לנסות שוב בעוד דקה', 429)

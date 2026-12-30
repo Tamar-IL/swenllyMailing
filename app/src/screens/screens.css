@@ -716,6 +716,8 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
 .ownPick .field { margin-top: 4px; }
 .promise { display: grid; gap: 6px; font-size: var(--text-14); }
 .signupRow { display: grid; gap: 4px; margin: 8px 0 14px; padding: 12px 0; border-block: 1px solid var(--line-soft); }
+
+.signupRow + .signupRow { margin-top: -14px; border-top: 0; }
 .signupRow small { color: var(--text-muted); }
 .businesses .tr { grid-template-columns: minmax(0, 1fr) 80px 110px 130px; min-height: 54px; }
 .businesses .cName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -724,3 +726,99 @@ dialog.planDlg { width: min(800px, 94vw); padding: 22px 26px 26px; }
   .businesses .cSent { display: none; }
 }
 .offers { display: grid; gap: 10px; justify-items: start; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); font-size: var(--text-14); }
+
+/* The homepage. Bands of one measure, divided by space; the picture is only in the first one. */
+.site { display: block; overflow: auto; background: var(--surface); }
+.site > * { max-width: 1120px; margin-inline: auto; padding-inline: 28px; }
+.siteHead { display: flex; align-items: center; gap: 24px; height: 76px; }
+.siteHead .logo { width: 104px; }
+.siteHead nav { display: flex; flex: 1; gap: 4px; }
+.siteHero { position: relative; isolation: isolate; display: flex; align-items: center; gap: 48px; min-height: 480px; width: calc(100% - 56px); padding: 48px 56px 0; border-radius: var(--r-dialog); overflow: hidden; color: var(--text-inverse); background: var(--poster-shade), var(--pine) url('../assets/pine-layers.webp') center/cover; }
+.siteHero > div { flex: 1; min-width: 0; padding-bottom: 48px; }
+.siteHero h1 { max-width: 12em; font-size: var(--text-hero); line-height: 1.12; letter-spacing: var(--track-hero); text-wrap: balance; }
+.siteHero p { max-width: 30em; margin: 16px 0 8px; font-size: var(--text-17); line-height: var(--leading-read); }
+.siteHero small { display: block; margin-top: 12px; color: var(--mint); font-size: var(--text-13); }
+.siteHero .onPine { padding: 11px 22px; border-color: transparent; background: var(--surface); color: var(--text); font-size: var(--text-15); font-weight: 700; }
+.siteHero .onPine:hover { background: var(--mint); }
+.siteHero .mailArt { align-self: flex-end; height: 400px; border-end-start-radius: 0; border-end-end-radius: 0; box-shadow: var(--e-dialog); }
+.siteBand { padding-top: 88px; scroll-margin-top: -40px; }
+.siteBand > h2 { font-size: var(--text-28); letter-spacing: var(--track-title); }
+.siteBand.narrow { max-width: 776px; }
+.siteLead { margin: 5px 0 0; color: var(--text-muted); font-size: var(--text-16); }
+.siteSteps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 42px; margin: 30px 0 0; padding: 0; list-style: none; }
+.siteSteps li { display: flex; flex-direction: column; }
+.site h3, .plan h3 { color: var(--text); font-size: var(--text-16); font-weight: 700; }
+.siteHas.plain li + li, .plan .plain li + li { border-top: 0; }
+.siteSteps p, .siteHas p { margin: 4px 0 0; color: var(--text-muted); font-size: var(--text-14); line-height: 1.7; }
+.siteSteps p { flex: 1; }
+.slip { display: grid; gap: 2px; margin-top: 18px; padding: 12px 0; border-block: 1px solid var(--line); font-size: var(--text-14); }
+.slip small { color: var(--text-subtle); font-size: var(--text-12); }
+.siteHas { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 42px; margin-top: 18px; }
+.siteHas li { display: flex; gap: 15px; padding: 18px 0; border-bottom: 1px solid var(--line-soft); }
+.siteHas svg { flex: none; width: 21px; height: 21px; margin-top: 2px; }
+.siteBand .fold { border-bottom: 1px solid var(--line-soft); }
+.siteBand .foldBody p { max-width: 60ch; margin: 0; padding: 0 0 18px; padding-inline-start: 25px; font-size: var(--text-15); line-height: var(--leading-read); }
+.siteBand .foldHead { min-height: 52px; font-size: var(--text-15); white-space: normal; text-align: start; }
+.siteBand.narrow > h2 { margin-bottom: 12px; }
+.siteFoot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 88px; padding-block: 24px 42px; font-size: var(--text-13); color: var(--text-muted); }
+.siteFoot a { color: var(--text); font-weight: 700; }
+
+/* The packages: one surface with hairlines, never three cards */
+.packages { container: packages / inline-size; margin-top: 24px; }
+.sizing { display: flex; align-items: flex-end; justify-content: space-between; gap: 42px; margin-bottom: 24px; }
+.sizing .range { flex: 1; max-width: 560px; }
+.sizing .sTabs { flex: none; width: 270px; }
+.range { display: grid; gap: 8px; font-size: var(--text-14); }
+.range output { font-weight: 700; font-size: var(--text-16); }
+.range input { appearance: none; width: 100%; height: 28px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; outline-offset: 4px; }
+.range input::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: linear-gradient(var(--pine), var(--pine)) no-repeat 100% 0/calc(var(--at) * 100%) 100%, var(--surface-avatar); } /* design-ok: a two-part track, not a gradient */
+.range input::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; margin-top: -8.5px; border: 5px solid var(--pine); border-radius: 50%; background: var(--surface); }
+.range input::-moz-range-track { height: 5px; border-radius: 5px; background: var(--surface-avatar); }
+.range input::-moz-range-progress { height: 5px; border-radius: 5px; background: var(--pine); }
+.range input::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 22px; border: 5px solid var(--pine); border-radius: 50%; background: var(--surface); }
+.planRow { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: var(--r-dialog); overflow: hidden; }
+.plan { display: flex; flex-direction: column; min-width: 0; padding: 26px 24px; }
+.plan + .plan { border-inline-start: 1px solid var(--line); }
+.plan.lead { background: var(--fill-soft); }
+.plan h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--text-17); }
+.plan h3 small { font-size: var(--text-12); font-weight: 400; color: var(--text-muted); }
+.plan > p { margin: 2px 0 0; font-size: var(--text-13); color: var(--text-muted); }
+.plan > .cost { display: flex; align-items: baseline; gap: 7px; margin-top: 18px; }
+.plan .cost b { font-size: var(--text-28); letter-spacing: var(--track-title); line-height: 1.3; color: var(--text); font-variant-numeric: tabular-nums; }
+.billing { min-height: 20px; margin-bottom: 18px; font-size: var(--text-12); color: var(--text-muted); }
+.plan > button { justify-content: center; min-height: 42px; }
+.plan .line { background: var(--surface); }
+.plan ul { display: grid; gap: 9px; margin-top: 18px; font-size: var(--text-14); }
+.terms { margin: 14px 0 0; font-size: var(--text-13); color: var(--text-muted); }
+@container packages (max-width: 700px) {
+  .planRow { grid-template-columns: 1fr; }
+  .plan + .plan { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .sizing { flex-direction: column; align-items: stretch; gap: 18px; }
+  .sizing .range { max-width: none; flex: none; }
+  .sizing .sTabs { width: 100%; }
+}
+.planPage h2 { font-size: var(--text-21); letter-spacing: var(--track-title); }
+.planPage .packages { max-width: 1000px; margin-bottom: 42px; }
+.usage { max-width: 520px; margin: 9px 0 42px; }
+.usage .quiet { margin: 3px 0 0; }
+.used { margin-top: 18px; font-size: var(--text-14); }
+.used .progress { margin-top: 7px; }
+.used small { display: block; margin-top: 5px; color: var(--text-subtle); font-size: var(--text-12); }
+@media (max-width: 850px) {
+  .siteHero { min-height: 0; gap: 24px; padding: 42px 30px 0; }
+  .siteHero .mailArt { width: 250px; height: 330px; --w: 250 !important; --k: .5682 !important; }
+  .siteSteps { grid-template-columns: 1fr; gap: 24px; }
+  .slip { margin-top: 9px; }
+  .siteBand { padding-top: 64px; }
+  .siteFoot { margin-top: 64px; }
+}
+@media (max-width: 680px) {
+  .site > * { padding-inline: 18px; }
+  .siteHead { gap: 12px; }
+  .siteHead nav { justify-content: flex-end; }
+  .siteHead nav button:first-child { display: none; }
+  .siteHero { flex-direction: column; align-items: stretch; width: calc(100% - 24px); padding: 34px 22px 0; }
+  .siteHero > div { padding-bottom: 12px; }
+  .siteHero .mailArt { align-self: center; height: 230px; }
+  .siteHas { grid-template-columns: 1fr; }
+}

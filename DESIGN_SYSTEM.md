@@ -37,7 +37,7 @@ All tokens live in `app/src/design/tokens.css`, the only file allowed to hold ra
 | `--text-16` / `17` | 16 / 17 | Conversation / composer |
 | `--text-21` | 21 | Dialog title, step title |
 | `--text-28` | 28 | The one figure a view is about: replies, active people, recipients. One per view, never a row of them |
-| `--text-hero` | 35–53 | The workspace greeting only |
+| `--text-hero` | 35–53 | The workspace greeting, and the title of the homepage |
 
 **Space** `--s-1…10`: 2, 4, 7, 9, 12, 15, 18, 24, 30, 42. **Radius** grows with the object: 5 tag, 7–9 control, 12 popover, 14 card, 18 dialog, 21 composer. **Elevation** is only for things that float (`--e-menu`, `--e-dialog`, `--e-tool`). A page region never has a shadow.
 
@@ -96,7 +96,7 @@ From `design/brand`, made smaller in `app/src/assets`. One material and one elem
 | `return` | The bubble's header |
 | `orbit` (pine line, 10%) | Behind Laiby's greeting in the bubble |
 | `mint-layers` | The panel above the templates |
-| `pine-layers` | Mail covers, the panel when nothing is scheduled, sign-in |
+| `pine-layers` | The first band of the homepage, mail covers, the panel when nothing is scheduled, sign-in |
 
 ## 4. Components
 
@@ -108,6 +108,8 @@ Import only from `app/src/ui`.
 | `IconButton` | `label` is required; it is both the accessible name and the tooltip |
 | `Field` | Label above, one message below: the error replaces the hint |
 | `Select` | Replaces native selects. Pass `search` for more than about eight options |
+| `Range` | A size from a few steps. `text` says the chosen step in words |
+| `Packages` (`screens/Packages.tsx`) | The packages and prices, on the homepage and in `#/plan`. The numbers live only in `data/plans.ts` |
 | `Checkbox`, `Radio`, `Switch` | A checkbox selects or agrees; a switch applies at once |
 | `Tabs` | `views` is the underlined row that filters a list and shows counts; `sTabs` switches the content of a panel |
 | `Fold`, `useFolds`, `FoldAll` | Collapsible groups for any list that can grow: by month, stage or letter. The first groups start open, choices are remembered, and search or filter opens everything. A single group has no heading. `plain` is for sections of a detail panel |
@@ -194,6 +196,7 @@ Known exception: two approved prototype greys fall slightly short of the 4.5:1 t
 | Scheduling, sending, results, test mail | | Without a server: simulated by a timer; no mail leaves | Yes, through `server/`. The mail provider has not been tried live |
 | Files by mail: upload, the button, who received | | Without a server: only the file's name is kept, and nobody receives it | Yes, through `server/`. The mail providers have not been tried live |
 | The team and the account | | Without a server: four invented people; changes stay until the page closes | Yes, through `server/`. Google sign-in needs a client ID and was not tried live |
+| Homepage (`#/welcome`, and the plain address for a visitor), packages | | An invented business in the example mail. Without a server: an invented package | The limits: yes, through `server/src/plans.ts`. Paying: no. A request opens a ticket, and whoever runs Laiby sets the package in `#/businesses` |
 | A studio's own domain | | Without a server: invented records, and every check succeeds | Yes, through `server/`, when it has a Mailgun API key. Not tried live |
 | Import: reading CSV and XLSX, checking, fixing | | Reading and checking are real, in the browser | Saving: yes, through `server/` |
 

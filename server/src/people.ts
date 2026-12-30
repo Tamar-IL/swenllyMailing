@@ -15,6 +15,7 @@ import { freeName, keepsFrom, type Trashed } from '../../app/src/data/trash.ts'
 import { FORGOTTEN } from '../../app/src/data/forgotten.ts'
 import { handleError } from '../../app/src/data/opening.ts'
 import { isPaused, isYoung, room, YOUNG, YOUNG_FULL } from './opening.ts'
+import { allowance, needPlaces } from './plans.ts'
 import { act, made, Problem, studio, TOO_LATE, type Day } from './studio.ts'
 export { Problem }
 
@@ -38,8 +39,8 @@ export async function state(q: Q, tenant: string, domain: string, now = new Date
     return { id: p.id, email: p.email, name: p.name, status: p.status, groups: in_.get(p.id) ?? [], source: p.source, joined: iso(p.joined_at), ...(Object.keys(p.extra).length ? { extra: p.extra } : {}), ...(p.face ? { face: p.face } : {}), consent: { request: last?.request ?? { at: iso(p.joined_at), text: '' }, ...(all.length ? { past: all } : {}) }, ...(p.ended_at ? { ended: { at: iso(p.ended_at), reason: p.ended_reason ?? '', ...(p.ended_by === 'owner' ? { mine: true } : {}) } } : {}), ...made(p) }
   })
   const held = (await q("select id, sender, name, audience, at, body, reason from inbound where outcome = 'held' order by at desc limit 200")).map((h) => ({ id: h.id, email: h.sender, name: h.name, group: h.audience, at: iso(h.at), text: h.body ?? '', reason: h.reason ?? '' }))
-  const left = await room(q, tenant, now), [t] = await q('select paused_why from tenants where id = $1 and paused_at is not null', [tenant])
-  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { ...(left ? { room: left } : {}), ...(t ? { paused: t.paused_why } : {}), name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
+  const plan = await allowance(q, tenant, now), left = await room(q, tenant, now), [t] = await q('select paused_why from tenants where id = $1 and paused_at is not null', [tenant])
+  return { owner: s.owner, ...shared, fields: await fieldsOf(q), views: await viewsOf(q), studio: { ...(plan ? { plan } : {}), ...(left ? { room: left } : {}), ...(t ? { paused: t.paused_why } : {}), name: s.name, handle: s.handle, domain: s.domain, home: s.home, join: joins.get('all'), own: await ownDomain(q) }, groups: groups.map((g) => ({ id: g.id, name: g.name, join: joins.get(g.id), ...made(g) })), subscribers, held, trash: await trash(q, now), campaigns: await campaigns(q, new Set(groups.map((g) => g.id))), pieces: await campaigns(q, new Set(), true) }
 }
 
 /* Input from outside is checked for shape before anything else looks at it. */
@@ -83,6 +84,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
       const [old] = await q('select status from subscribers where email = $1', [email])
       if (old) throw new Problem(old.status === 'active' ? 'הכתובת כבר ברשימה' : 'הכתובת הוסרה או נחסמה. רק מייל חדש מהנמען יחזיר אותה')
       if ((await barred(q, d, [email])).size) throw new Problem(FORGOTTEN)
+      await needPlaces(q, tenant, now, 1)
       const s = id(a.id)
       await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at) values ($1, $2, $3, $4, 'active', 'manual', $5)", [tenant, s, email, name(a.name), now])
       for (const g of groups) await q('insert into memberships values ($1, $2, $3) on conflict do nothing', [tenant, s, await group(q, g)])
@@ -166,6 +168,7 @@ export async function perform(q: Q, d: Day, a: Action): Promise<{ /** Rows of an
       const gone = await barred(q, d, [...people.keys()]); for (const r of await q('select email from subscribers where email = any($1)', [[...gone]])) gone.delete(r.email); for (const e of gone) people.delete(e); left = gone.size
       if (await isYoung(q, tenant)) { await q('select pg_advisory_xact_lock(hashtext($1))', ['import ' + tenant]); if ((await q('select count(*)::int as n from subscribers'))[0].n + people.size > YOUNG.people) throw new Problem(`אפשר לייבא עד ${YOUNG.people.toLocaleString('en')} כתובות. ${YOUNG_FULL}`) }
       const emails = [...people.keys()], rows = [...people.values()]
+      await needPlaces(q, tenant, now, emails.length - (await q('select count(*)::int as n from subscribers where email = any($1)', [emails]))[0].n)
       // People who left or were blocked already have a row, so they are skipped here and keep their status.
       const added = await q("insert into subscribers (tenant_id, id, email, name, status, source, joined_at, extra) select $1, i, e, n, 'active', 'import', $5, x::jsonb from unnest($2::text[], $3::text[], $4::text[], $6::text[]) as y(i, e, n, x) on conflict do nothing returning id, email", [tenant, rows.map((p) => p.id), emails, rows.map((p) => p.name), now, rows.map((p) => p.extra)])
       if (added.length) await q("insert into consents (tenant_id, subscriber_id, email, at, source, body) select $1, i, e, $4, 'import', $5 from unnest($2::text[], $3::text[]) as x(i, e)", [tenant, added.map((r) => r.id), added.map((r) => r.email), now, source])
